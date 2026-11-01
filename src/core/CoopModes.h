@@ -227,6 +227,20 @@ public:
 	};
 	static bool MenuStart(int mode);
 
+	// The menu's way out of a mode, for a party that does not know about
+	// holding the end button: ends whatever is running, withdraws a ready-up
+	// card, and cancels a menu start that has not happened yet.  The ending
+	// itself waits for the menu to close.  False, with a line on the screen, when
+	// there was nothing to abandon.
+	static bool Abandon(void);
+
+	// Whether a mode is running that has not been decided yet.  The end button
+	// (− on a Wii Remote) forfeits one when it is held, and it is also the
+	// camera button, so while this is true CCoop leaves the camera button alone:
+	// every press of the one to quit used to cycle the framing and toggle the
+	// partners' camera focus on the way.
+	static bool Running(void);
+
 	// Whether a mode is running that wants the camera to hold still rather
 	// than turn with a car's nose: the derby, the toy race, Caddy football and
 	// King of the Hill.

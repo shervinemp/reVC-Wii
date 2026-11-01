@@ -319,6 +319,16 @@ static void MinigameDance(int8 action) { if (action == FEOPTION_ACTION_SELECT) M
 static void MinigameCnR(int8 action) { if (action == FEOPTION_ACTION_SELECT) MinigameStart(CCoopModes::MENU_CNR); }
 static void MinigamePitch(int8 action) { if (action == FEOPTION_ACTION_SELECT) MinigameStart(CCoopModes::MENU_PITCH); }
 static void MinigameKoth(int8 action) { if (action == FEOPTION_ACTION_SELECT) MinigameStart(CCoopModes::MENU_KOTH); }
+// The way out of one that is running.  The menu closes whether or not there was
+// anything to abandon: a press that leaves the page up and says nothing reads as
+// a dead button, and the game says "no minigame" itself when it has to.
+static void MinigameAbandon(int8 action)
+{
+	if (action == FEOPTION_ACTION_SELECT) {
+		CCoopModes::Abandon();
+		FrontEndMenuManager.RequestFrontEndShutDown();
+	}
+}
 #define WII_MINIGAME_ROW(key, fn) \
 	MENUACTION_CFO_DYNAMIC, key, { new CCFODynamic(nil, nil, nil, nil, fn) }, 0, 0, MENUALIGN_LEFT,
 #endif
@@ -1170,6 +1180,7 @@ CMenuScreenCustom aScreens[] = {
 		FRIENDLY_FIRE_TOGGLE
 		MINIGAMES_TOGGLE
 		MENUACTION_CHANGEMENU,	"WII_MGP",	{ nil, SAVESLOT_NONE, MENUPAGE_MINIGAMES }, 0, 0, MENUALIGN_LEFT,
+		WII_MINIGAME_ROW("WII_CSQ", MinigameAbandon)
 		MENUACTION_GOBACK,		"FEDS_TB", { nil, SAVESLOT_NONE, MENUPAGE_NONE }, 320, 0, MENUALIGN_CENTER,
 	},
 
@@ -1197,6 +1208,7 @@ CMenuScreenCustom aScreens[] = {
 	// after the menu closes, when the world can be streamed properly.
 
 	{ "WII_MGP", MENUPAGE_COOP, new CCustomScreenLayout({40, 78, 25, true, true}), nil,
+		WII_MINIGAME_ROW("WII_CSQ", MinigameAbandon)
 		WII_MINIGAME_ROW("WII_CSH", MinigameShift)
 		WII_MINIGAME_ROW("WII_CSR", MinigameRun)
 		WII_MINIGAME_ROW("WII_CSD", MinigameDerby)

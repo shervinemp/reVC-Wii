@@ -48,7 +48,7 @@
 #endif
 
 bool CCoop::ms_bRunning;
-int8 CCoop::ms_nFraming = 1;
+int8 CCoop::ms_nFraming = 0;
 int CCoop::ms_nCameraFocus = -1;
 int CCoop::ms_nAutoJoinPartners;
 
@@ -189,6 +189,11 @@ const float kBoardingRange = 12.0f;
 // is no seat with another player.  Matches the box CPlayerInfo::Process scans
 // for player 1's own enter/exit button.
 const float kStealRange = 10.0f;
+// A car this close to a partner is the one they are standing at: they mean to
+// get into it, from whichever door they happen to be at, and it wins over a
+// seat in another player's car if it is the nearer of the two.  A car's door is
+// at most a couple of metres from its centre, a bus's more.
+const float kDoorstepRange = 4.5f;
 
 // --- aiming ------------------------------------------------------------------
 // A pointer that has not reported for this long is one nobody is aiming with.
@@ -864,6 +869,13 @@ FindSpotBeside(const CVector &base, const CVector &right, const CVector &forward
 // gone by then reads as nil rather than dangling.
 CVehicle *s_rideInto[NUMPLAYERS];
 
+// Set when a partner is put straight into a seat, and cleared when their exit
+// button is next seen up.  The press that asked for the seat is still down when
+// the partner appears in it -- the hop is a few milliseconds, a press is a tenth
+// of a second -- and a held exit button is an order to get out, so a partner
+// who hopped onto a bike used to be told to jump off it on the next frame.
+bool s_exitLatch[NUMPLAYERS];
+
 // Which passenger seat a teleport may use.  Seat 0 is the front passenger
 // door (RF), 1 the rear left and 2 the rear right -- the seats
 // CPed::PedSetInCarCB hands to exactly those doors.  A seat whose door is
@@ -1466,6 +1478,9 @@ SpawnPartner(CPlayerPed *lead, int player)
 		RemovePartner(player, "no seat after all", false);
 		return false;
 	}
+	// Seated by the hop, with the button that asked for it very likely still
+	// down; see s_exitLatch.
+	s_exitLatch[player] = ride != nil;
 
 	s_aim[player].facing = false;
 	s_aim[player].assistHandle = -1;
@@ -1638,7 +1653,14 @@ UpdatePartnerVehicle(int player, CPlayerPed *partner, CPad *pad, CVehicle *&ride
 			}
 			return false;
 		}
-		const bool wantsOut = partner->bVehExitWillBeInstant ? pad->ExitVehicleJustDown() : pad->GetExitVehicle();
+		bool wantsOut = partner->bVehExitWillBeInstant ? pad->ExitVehicleJustDown() : pad->GetExitVehicle();
+		// The press that got them into this seat is not an order to leave it:
+		// nothing counts until the button has been let go of once.
+		if(s_exitLatch[player]){
+			if(!pad->GetExitVehicle())
+				s_exitLatch[player] = false;
+			wantsOut = false;
+		}
 		// An RC toy is not a car with doors.  Leave it through the mode's own
 		// direct detach instead of asking SetExitCar for a door that does not
 		// exist; the toy is replaced by UpdateRc after its foot grace.
@@ -1649,8 +1671,25 @@ UpdatePartnerVehicle(int player, CPlayerPed *partner, CPad *pad, CVehicle *&ride
 		return false;
 	}
 
+	// On foot there is nothing for the latch to guard.
+	s_exitLatch[player] = false;
 	if(!pad->ExitVehicleJustDown() || !partner->IsPedInControl())
 		return false;
+
+	// The car at the partner's feet, if there is one.  Worked out first because
+	// it can outrank the seats below: a partner standing at some car's passenger
+	// door and pressing the button wants that car, the way the engine does it --
+	// in at the door they are at, then across to the wheel -- and used to be
+	// whisked off to a seat in a car a player was in instead, anywhere within
+	// kBoardingRange.
+	CVehicle *steal = FindCarToSteal(partner);
+	CVehicle *doorstep = nil;
+	float stealDist = 0.0f;
+	if(steal != nil){
+		stealDist = (steal->GetPosition() - partner->GetPosition()).Magnitude();
+		if(stealDist <= kDoorstepRange)
+			doorstep = steal;
+	}
 
 	// A seat with another player first -- player 1's car ahead of the rest,
 	// because that is the car the party has always shared.  The car they are
@@ -1671,6 +1710,10 @@ UpdatePartnerVehicle(int player, CPlayerPed *partner, CPad *pad, CVehicle *&ride
 		   (!vehicle->IsCar() && !vehicle->IsBike()) ||
 		   vehicle->GetStatus() == STATUS_WRECKED || vehicle->bIsInWater ||
 		   (vehicle->GetPosition() - partner->GetPosition()).Magnitude() > kBoardingRange)
+			continue;
+		// Nearer to a car of their own than to this player's: that one first.
+		if(doorstep != nil && vehicle != doorstep &&
+		   stealDist < (vehicle->GetPosition() - partner->GetPosition()).Magnitude())
 			continue;
 		uint8 seat = 0;
 		if(!FreeTeleportSeat(vehicle, seat))
@@ -1704,8 +1747,8 @@ UpdatePartnerVehicle(int player, CPlayerPed *partner, CPad *pad, CVehicle *&ride
 		return false;
 	}
 
-	// No seat with another player.  Take a car of their own instead.
-	CVehicle *steal = FindCarToSteal(partner);
+	// No seat with another player, or a car of their own right at hand.  Take
+	// the nearest within reach.
 	if(steal != nil)
 		partner->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, steal);
 	return false;
@@ -2100,6 +2143,7 @@ CCoop::Init(void)
 		if(s_rideInto[player] != nil)
 			s_rideInto[player]->CleanUpOldReference((CEntity**)&s_rideInto[player]);
 		s_rideInto[player] = nil;
+		s_exitLatch[player] = false;
 	}
 	// The minigames hold entities of their own; a reset is the end of them.
 	CCoopModes::Init();
@@ -2339,7 +2383,11 @@ CCoop::Update(void)
 
 	// Player 1's camera button picks a framing, since the modes it normally
 	// steps through are not on offer while the view is shared.
-	if(PairActive() && leadPad->CycleCameraModeUpJustDown() && !TheCamera.m_WideScreenOn){
+	// Not while a mode is running: the same button held is the mode's forfeit
+	// (CCoopModes::UpdateModeCancel), and a camera that changed under every
+	// quitter left the view on whatever the last press had picked.
+	if(PairActive() && leadPad->CycleCameraModeUpJustDown() && !TheCamera.m_WideScreenOn &&
+	   !CCoopModes::Running()){
 		static const char *const kFramingKeys[NUM_FRAMINGS] = { "WII_CF0", "WII_CF1", "WII_CF2", "WII_CF3" };
 		ms_nFraming = (ms_nFraming + 1) % NUM_FRAMINGS;
 		if(ms_nFraming < 0)
@@ -2354,7 +2402,7 @@ CCoop::Update(void)
 	// for it with this.  Pressing it again gives the view back to the party.
 	// Only partners have this button free: player 1's camera button is the
 	// framing cycle above.
-	if(PairActive() && !TheCamera.m_WideScreenOn){
+	if(PairActive() && !TheCamera.m_WideScreenOn && !CCoopModes::Running()){
 		for(int partner = 0; partner < kNumPartners; partner++){
 			CPad *pad = CPad::GetPad(PAD_COOP + partner);
 			if(!pad->CycleCameraModeUpJustDown())

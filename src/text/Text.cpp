@@ -186,6 +186,7 @@ WiiFallbackText(const char *key)
 		{ "WII_CSN", "COPS & ROBBERS" },
 		{ "WII_CSP", "CADDY FOOTBALL" },
 		{ "WII_CSK", "KING OF THE HILL" },
+		{ "WII_CSQ", "ABANDON MINIGAME" },
 		{ "WII_P2D", "Player 2 is down - reach them to bring them back." },
 		{ "WII_P3D", "Player 3 is down - reach them to bring them back." },
 		{ "WII_P4D", "Player 4 is down - reach them to bring them back." },

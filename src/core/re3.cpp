@@ -533,7 +533,7 @@ bool LoadINISettings()
 	// row: player 1's camera button steps through them in game.
 	if (ReadIniIfExists("Controller", "CoopFraming", &CCoop::ms_nFraming) &&
 	    (CCoop::ms_nFraming < 0 || CCoop::ms_nFraming >= CCoop::NUM_FRAMINGS))
-		CCoop::ms_nFraming = 1;
+		CCoop::ms_nFraming = 0;
 	ReadIniIfExists("Audio", "SfxVolume", &FrontEndMenuManager.m_PrefsSfxVolume);
 	ReadIniIfExists("Audio", "MusicVolume", &FrontEndMenuManager.m_PrefsMusicVolume);
 	ReadIniIfExists("Audio", "MP3BoostVolume", &FrontEndMenuManager.m_PrefsMP3BoostVolume);

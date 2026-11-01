@@ -200,6 +200,19 @@ back at once line up along the road instead of piling onto one node.
   partners leaves the fare waiting until one gets out, and it retries on its
   own. A partner never drags an NPC out of a seat either: their passenger
   entry turns into a carjack exactly then, and that is cancelled.
+- **The press that gets them in does not get them out.** A partner put straight
+  into a seat appears the same frame the button was read, with the button still
+  down; a held exit button is an order to get out, and a bike's rider can
+  always jump off, so a partner who hopped onto a bike was thrown off it on the
+  next frame. The exit order is ignored until the button has been let go of once
+  after the hop (`s_exitLatch`, `Coop.cpp`).
+- **A car at their own door wins.** A free car within 4.5 m of the partner, and
+  nearer than the other player's car, is the one the button means -- even with
+  another player's car inside the 12 m above. A partner at the passenger door
+  of an empty car used to be whisked into player 1's seat instead of getting
+  in and sliding across to the wheel the way the engine does it. A car a
+  player is in that is as near as the free one, or nearer, still gets the
+  partner a seat.
 - **Taking their own car.** With no free seat beside another player -- player 1
   on foot, in a full car, or in a boat -- the same button takes the nearest car
   or bike within 10 m that another player is not driving and enters it as its
@@ -394,8 +407,8 @@ script directs.
 
   | | pitch | distance |
   |---|---|---|
-  | 0 low | 36° | 12 m |
-  | 1 middle (default) | 45° | 15 m |
+  | 0 low (default) | 36° | 12 m |
+  | 1 middle | 45° | 15 m |
   | 2 high | 55° | 19 m |
   | 3 overhead | 73° | 22 m |
 
@@ -552,6 +565,19 @@ thin state machine over the script's own machinery -- spawn recipes, locked
 mission cars, `CleanUpThisPed`/`CleanUpThisVehicle` hand-backs -- with no new
 assets:
 
+**Leaving one.** Holding the end button (− on a Wii Remote, or L1 and R1) for
+1.5 s forfeits the running mode. That button is also the camera button, so while
+a mode is running and undecided the camera button does nothing (no framing
+change, no camera focus for a partner): it used to cycle the framing on every
+press of the quit gesture and leave the view on whatever the last press had
+picked. The menu has a way out as well, for a party
+that never found the hold: ABANDON MINIGAME, the first row of the minigames
+page and a row on the co-op page. It ends whatever is running, withdraws a
+ready-up card that has not counted down, and cancels a menu start that has not
+happened yet; the ending waits for the menu to close, like a start does. With
+nothing to abandon it closes the menu and says so on the screen. A mode that has
+been decided and is only showing its result is not abandoned: the pot is paid.
+
 **Where they happen.** A mode started from the menu goes to a named venue, and
 the ready-up card names it before anybody has moved: the airport apron (the
 derby and the cop shift), the golf course (the Caddy), the stadium car park
@@ -572,7 +598,9 @@ never dropped into traffic again.
   drops, stars and Predators for heat, an Uzi for the last drop),
 - the **Bloodring derby** (park a knot of cars and honk: last car running,
   first to two rounds, weapons off),
-- the **RC race** (jump together on foot: the racers are seated directly in
+- the **RC race** (jump together on foot: the toy model is requested when the
+  ready-up card opens and loaded outright when the grid does, and asked for
+  again every frame the grid has no toy; the racers are seated directly in
   their toys, four gates in order, three laps, each driver's next gate in
   their colour; the party leash stands aside so a toy can take the far side
   of the ring without being pulled back),
@@ -943,6 +971,7 @@ Recorded because each was stated as a verified fact.
 | regroup lane per partner | `kRegroupBack` steps, `Coop.cpp` | 12 m further back each |
 | board another player's car within | `kBoardingRange`, `Coop.cpp` | 12 m |
 | own steal range | `kStealRange`, `Coop.cpp` | 10 m |
+| a car at the partner's door beats a seat in another player's car within | `kDoorstepRange`, `Coop.cpp` | 4.5 m |
 | camera's furthest | `kCoopMaxDistance`, `Cam.cpp` | 40 m |
 | revive: reach within / hold for | `kReviveRange` / `kReviveHoldMs`, `Coop.cpp` | 2 m / 1 s |
 | downed bleed-out | `kDownedBleedMs`, `Coop.cpp` | 10 s |

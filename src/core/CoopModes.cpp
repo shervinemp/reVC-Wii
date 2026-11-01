@@ -818,6 +818,10 @@ ArmStart(int mode, uint32 now, const CVector &centre, const CVector &forward, in
 	for(int i = 0; i < NUMPLAYERS; i++)
 		s_lobby.ready[i] = false;
 	COOP_LOG("WII coop: lobby armed for mode %d\n", mode);
+	// The toys take a moment to stream in on the console; the ready-up is the
+	// time to spend on it.
+	if(mode == MENU_RC && !fromMenu)
+		CStreaming::RequestModel(MI_RCBANDIT, 0);
 	return true;
 }
 
@@ -4735,8 +4739,14 @@ StartRc(uint32 now, const CVector &centre, const CVector &forward)
 		s_rc.lap[i] = 0;
 		s_rc.footSince[i] = 0;
 	}
-	CStreaming::RequestModel(MI_RCBANDIT, 0);
-	COOP_LOG("WII coop: rc race armed\n");
+	// The toys are made out of this model, and a grid it has not reached is a
+	// race with no cars.  The request used to be a plain one, and nothing
+	// afterwards asked again: a model that had not arrived by the time the grid
+	// opened, or was dropped on the way, left the racers standing at the start
+	// with no toys until the grid timed out.  Loaded now, the way a menu start
+	// does it; the grid asks again below if even that fell through.
+	const bool haveModel = MenuEnsureModel(MI_RCBANDIT);
+	COOP_LOG("WII coop: rc race armed (toy model %s)\n", haveModel ? "loaded" : "NOT loaded");
 	CCoop::Notify("WII_CSC");
 	ShowExplainer(EXPLAIN_RC, now);
 }
@@ -4850,6 +4860,10 @@ UpdateRc(uint32 now)
 			if(ped == nil)
 				continue;
 			if(s_rc.car[i] == nil){
+				// Asked for again every frame it is missing, with the flag that
+				// keeps it from being dropped as unused before the toys exist.
+				if(!CStreaming::HasModelLoaded(MI_RCBANDIT))
+					CStreaming::RequestModel(MI_RCBANDIT, STREAMFLAGS_DEPENDENCY);
 				CVector slot;
 				RcSlot(i, slot);
 				SpawnRcCar(i, slot, s_rc.forward);
@@ -4874,8 +4888,10 @@ UpdateRc(uint32 now)
 		}else{
 			s_rc.gridReadyAt = 0;
 		}
-		if(now - s_rc.gridAt > kRcGridTimeoutMs)
+		if(now - s_rc.gridAt > kRcGridTimeoutMs){
+			SetStartNotice("COULD NOT SET UP THE RACE", now);
 			EndRc(now, "no grid");
+		}
 		return;
 	}
 
@@ -7379,6 +7395,9 @@ UpdateLobby(uint32 now)
 
 uint32 s_endHold[NUMPLAYERS];
 
+// The menu's ABANDON row only asks; see CCoopModes::Abandon.
+bool s_abandonPending;
+
 void
 AbortActiveMode(uint32 now)
 {
@@ -7439,6 +7458,33 @@ UpdateModeCancel(uint32 now)
 			AbortActiveMode(now);
 			return;
 		}
+	}
+}
+
+// The other way out of a mode: the ABANDON row on the minigames page.  Holding
+// the end button is not something a party finds by itself, and a mode that
+// cannot be left except by dying is a party that has to take a wasted screen
+// to get its game back.
+//
+// It waits for the menu to close, the way a start does.  Ending a mode hands
+// cars back and puts people on foot, none of which is for a page that is still
+// drawing the world behind it.  Everything the party could be in is covered: a
+// mode that is running, a ready-up card that has not counted down, and a menu
+// start that has not been carried out yet.
+void
+UpdateAbandon(uint32 now)
+{
+	if(!s_abandonPending || FrontEndMenuManager.GetIsMenuActive())
+		return;
+	s_abandonPending = false;
+	s_menuPending.mode = -1;
+	if(s_lobby.active)
+		CloseLobby(now, "abandoned");
+	// Not one that has been decided and is only showing its result: the pot is
+	// paid, and abandoning it would only take the result off the screen.
+	if(ModeActive() && !ModeLingering()){
+		COOP_LOG("WII coop: mode abandoned from the menu\n");
+		AbortActiveMode(now);
 	}
 }
 
@@ -7510,6 +7556,7 @@ CCoopModes::Init(void)
 {
 	s_menuPending.mode = -1;
 	s_menuPending.requestedAt = 0;
+	s_abandonPending = false;
 	memset(&s_lobby, 0, sizeof(s_lobby));
 	s_lobby.mode = -1;
 	s_startNotice = nil;
@@ -7596,6 +7643,9 @@ CCoopModes::Update(void)
 {
 	const uint32 now = CTimer::GetTimeInMilliseconds();
 
+	// First, so that a start the party has just abandoned is not carried out
+	// on the same frame.
+	UpdateAbandon(now);
 	// A row on the minigame page arms a start; this is the first point after
 	// the menu has closed that can stream the destination and move anybody.
 	UpdateMenuPending(now);
@@ -7814,6 +7864,30 @@ CCoopModes::MenuStart(int mode)
 		CStreaming::RequestModel(model, 0);
 	COOP_LOG("WII coop: menu minigame %d armed\n", mode);
 	return true;
+}
+
+bool
+CCoopModes::Abandon(void)
+{
+	const uint32 now = CTimer::GetTimeInMilliseconds();
+	const bool something = s_lobby.active || s_menuPending.mode >= 0 ||
+		(ModeActive() && !ModeLingering());
+	if(!something){
+		// The row closes the menu either way, so the answer is on the screen
+		// when it does: a press that does nothing and says nothing reads as
+		// broken.
+		SetStartNotice("NO MINIGAME TO ABANDON", now);
+		return false;
+	}
+	s_abandonPending = true;
+	COOP_LOG("WII coop: abandon asked for\n");
+	return true;
+}
+
+bool
+CCoopModes::Running(void)
+{
+	return ModeActive() && !ModeLingering();
 }
 
 bool
