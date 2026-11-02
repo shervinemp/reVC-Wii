@@ -593,9 +593,10 @@ never dropped into traffic again.
   that raises the pay for eight catches in a row and then holds it at $500;
   while a case is open the takedown is not a crime),
 - the **smuggling run** (player 1 at the wheel of a boat and the horn: the
-  rest of the party are given boats of their own beside it; a crate each leg,
-  first to it carries it to the drop while the other covers; three coastal
-  drops, stars and Predators for heat, an Uzi for the last drop),
+  rest of the party are given boats of their own beside it; every boat has a
+  crate of its own each leg, all lying together, and takes it to the one drop
+  ring; three coastal drops, stars and Predators for heat, an Uzi for the last
+  drop),
 - the **Bloodring derby** (park a knot of cars and honk: last car running,
   first to two rounds, weapons off),
 - the **RC race** (jump together on foot: the toy model is requested when the
@@ -664,8 +665,8 @@ for the dance-off and cops & robbers; a road node for the cop shift; and a
 water node off the docks for the smuggling run -- after loading the
 destination's collision. If a mode needs a vehicle, the menu makes one:
 Bloodring loaners for the derby and Caddy football, a police cruiser (and a
-second if the first fills) for the cop shift, and a Squalo with one escort per
-partner for the run. A player already in an eligible car keeps it; anyone else
+second if the first fills) for the cop shift, and a Squalo with a second boat
+for each partner for the run. A player already in an eligible car keeps it; anyone else
 is put on foot at the venue, given the loaner, and seated. The mode's normal
 update then starts it from that prepared state, so the gestures still work in
 the world and the menu is only another way in.
@@ -780,70 +781,84 @@ world stopping to ask two people whether they want to play. The jump and the
 duck are taps and cannot be held -- a jump is a hop -- so they are still a
 tap, and the card still waits for both players to say yes.
 
-The smuggling run is player 1's: they are the skipper, because the world is
-streamed round player 1 and the whole party is held to them. A boat cannot carry
-the party -- no boat model has door frames, so the game gives every boat one
+The smuggling run is everyone's job. It is armed by player 1, because the world
+is streamed round player 1 and the whole party is held to them, but after that
+no player is the skipper and no player is the cover. A boat cannot carry the
+party -- no boat model has door frames, so the game gives every boat one
 passenger seat at most, drawn on top of the driver's, and a boat passenger has
-no button to get off -- so the rest of the party are each given a boat of their
-own. When a partner comes into the world with the run on and player 1 at sea,
-the run makes a boat of the lead's own model on the water to the side of it and a
-little astern, and the partner is put at its wheel (the way a script warps the
-player into a car); it is a mission boat, locked, and the save leaves it out. A
-partner who is already driving a boat of their own keeps it, and that boat is
-the escort: the run treats either the same. The
-partners then drive from their own pads; the party leash stands aside so an
-escort can race for the crate. The crew is the lead boat and the boats a player
-is driving within 80 m of it; the headline says how many ("DROP 2/3  CREW 4") and
-each boat of the crew adds $50 to a drop's $100.
+no button to get off -- so every player drives a boat of their own. When a
+partner comes into the world with the run on and player 1 at sea, the run makes
+a boat of the lead's own model on the water to the side of it and a little
+astern, and the partner is put at its wheel (the way a script warps the player
+into a car); it is a mission boat, locked, and the save leaves it out. A partner
+who is already driving a boat of their own keeps it: the run treats either the
+same, and a crate belongs to a player, not to a hull.
 
-Each leg has a crate on the water about ninety metres before the drop and sixty
-metres to the partner's side of the line, so it is not simply on player 1's
-nose: both boats race for it, and whoever reaches it first carries it. The
-screen gives each boat its distance to the crate ("CARGO  P1 120m  P2 125m"),
-so the race is legible from the sofa.
-The carrier's boat gets a green radar blip and must stop in the drop ring for
-two seconds; the other boat gets the "COVER" distance and keeps the Predators
-off. A Predator is sent out from the first leg, and the police switch to
-chasing whichever boat has the crate, so the escort has a real job on every leg.
-Because the Predators only ever shoot the carrier, the escort's job *is* the
-police: a police boat that goes down pays $100, and the headline says "POLICE
-DOWN" for a moment. The crew bonus is measured against the boat carrying the
-crate -- the boat the escort is told to stay near -- and not against the lead
-boat, which used to make the screen and the pay disagree about whether the
-escort was doing its job.
-If the carrier's boat is wrecked or left, the crate goes back to where it was
-planned, which is water, rather than staying with the wreck where the other
-boat cannot reach it. Player 1 is still the skipper -- the run ends when their
-lead boat is lost or they leave it -- but the main job changes hands each leg
-depending on who wins the crate. The run follows the skipper: it used to be
-tied to the boat it started in, so climbing into the other boat to fetch the
-crate ended the run five seconds later. The party's boats can ram or shoot the police
-like any other boat. The run ends when the lead boat is lost or wrecked, when
-player 1 is out of it for five seconds, or after the third drop, and then the
-boats are handed back: partners at their wheels are taken out of the world (as a
-change of clothes does), the boats become any other boat on the water, and the
-partners come back by the usual rules -- beside player 1 on foot, or after the
-boat ride if they are still sailing. A partner who cannot be put anywhere (no
-clear water, no room in the pools) waits for a boat ride as they always have.
-The party leash stands aside during the run so an escort boat can race for the
-crate instead of being towed back to the lead.
+**Each leg, every boat has a crate of its own.** The crates wait on the water
+about ninety metres before the drop, in a line across the route 14 m apart, each
+player's on their own side of the route so the boats do not cross to reach them.
+They lie together on purpose. The party is held to player 1 by the leash (50 m
+for anyone driving), and nothing in the run asks a player to leave the others:
+there is one place to load and one ring to unload in, so the whole crew is always
+at the same two places and the leash never has anything to say. The screen gives
+each boat its distance to its crate, then to the ring ("P1 CARGO 90m  P2 CARGO
+84m"), and each crate has a beacon, a radar dot and a tag ("P2 CARGO") in its
+player's colour. A boat within 10 m of its own crate picks it up and gets a green
+radar blip; to deliver, it stops in the drop ring for two seconds, and each boat
+unloads on its own clock. A boat that has unloaded is done ("P1 DONE") and may
+stay to fight the police; the leg is over when every boat that is still owed a
+delivery has made it, and each delivery adds $100. The headline counts it
+("DROP 2/3  LOADED 3/3  UNLOADED 1/3"). Three boats make three times the money of
+one, which is the point of bringing them.
 
-The Predators are not passive scenery. Inside 70 m, with the carrier in the arc
-ahead of the boat, a Predator fires its twin machine guns at the carrier's hull
-in bursts; the escort's job is to take its blind side, ram it, or put the boat
-down. Both pursuers get light-blue radar blips, a colour the drop,
-the crate and the carrier do not use, and the run's second line names the
-nearest live one inside 120 m ("POLICE 48m"), so the warning is on the same line
-as the cover distance. A run Predator has a 600-point hull instead of
-the stock 1,000, which keeps the one-time SMG kit useful: a concentrated burst
-can finish one, and ramming remains the other answer. Each of the two pursuers
-is sent once: a destroyed Predator is not replaced, so putting one down buys
-the rest of the run. Once a crate is aboard, the carrier is the target; during
-the race for it the lead boat is. The escort can work without being shot at,
-but is not safe from a crossfire.
+The heat is the same two Predators as ever: one from the first leg, the second
+from the second drop. They chase and shoot the **nearest boat with a crate
+aboard** (the nearest boat at all, until anybody has loaded), so the police go
+for whoever is closest and the rest of the crew, loaded or not, can take the
+blind side, ram, or put the police boat down. A police boat that goes down pays
+$100, and the headline says "POLICE DOWN" for a moment.
+
+**A boat that is lost does not end the run.** If a boat is wrecked or its player
+leaves it, its crate goes with it and the leg goes on without that player; they
+are not owed a delivery. A player who arrived mid-leg is in the same position:
+they have a boat and cover the others, but no crate until the next leg. At the
+start of every leg anyone who is up and not at the wheel of a boat is given a new
+one beside the crew (player 1 included), and then the crates are laid out, so a
+sunk boat is back in the run one leg later. If every crate of a leg goes down
+with its boat while somebody is still afloat, the leg is laid out again at once.
+The run ends after the third drop, when the whole crew has been without a boat
+for five seconds, when the party session ends, or when the party forfeits (hold
+Select, or L+R). The boats are then handed back: partners at their wheels are
+taken out of the world (as a change of clothes does), the boats become any other
+boat on the water, and the partners come back by the usual rules -- beside
+player 1 on foot, or after the boat ride if they are still sailing. A partner who
+cannot be put anywhere (no clear water, no room in the pools) waits for a boat
+ride as they always have. The party's boats can ram or shoot the police like any
+other boat.
+
+The run used to be built the other way. The first version wanted two players in
+one boat, which the game cannot do (see above), so it could never start; the fix
+for that, `c7e0dd2c`, gave each partner a boat but kept the one-crate shape: the
+first boat to the crate carried it, only that boat could unload, the Predators
+chased that boat, and every other boat was an "escort", paid a $50 crew bonus for
+staying within 80 m. One player had the objective and the rest followed it, which
+is single player with company, and the hardware test said so. The leash was also
+lifted for the run so an escort could race the lead to the crate; with every
+boat hauling it is back on.
+
+The Predators are not passive scenery. Inside 70 m, with the target in the arc
+ahead of the boat, a Predator fires its twin machine guns at the target's hull in
+bursts; the way out is to take its blind side, ram it, or put the boat down.
+Both pursuers get light-blue radar blips, a colour the drop, the crates and the
+loaded boats do not use, and the run's second line names the nearest live one
+inside 120 m of the boat they are chasing ("POLICE 48m"). A run Predator has a
+600-point hull instead of the stock 1,000, which keeps the one-time SMG kit
+useful: a concentrated burst can finish one, and ramming remains the other
+answer. Each of the two pursuers is sent once: a destroyed Predator is not
+replaced, so putting one down buys the rest of the run.
 
 Cover is from the boat: the driver has the SMG drive-by and can ram, and getting
-out at sea would abandon the cargo and the escort. The run and the cop shift
+out at sea would abandon the cargo and the boat. The run and the cop shift
 hand each player a small cover kit once when they start: an Uzi with 60 rounds
 if nobody has an SMG (or a partner's SMG kind with at least their count, so the
 shared pool is not cut down), or enough to bring an existing SMG back to a
@@ -856,12 +871,13 @@ player drives and the other shoots from the passenger seat.
 
 The camera holds still for the derby and the toy race (`SteadyView` -- spinning
 and twitchy cars would whip the shared view around), and the wall and leash
-stand aside for the cop shift, cops & robbers, the smuggling run, the RC race
-and King of the Hill (`FreeRoam` -- a pursuit nobody can outrun is not a
-pursuit, a run whose escort is towed back cannot race for the crate, a toy race
-whose cars are leashed is not a race, and a hill whose ring is smaller than the
-tether is not a fight). The cop shift's takedown exemption reaches the crime reporter
-through `OnDuty`.
+stand aside for the cop shift, cops & robbers, the RC race and King of the Hill
+(`FreeRoam` -- a pursuit nobody can outrun is not a pursuit, a toy race whose
+cars are leashed is not a race, and a hill whose ring is smaller than the tether
+is not a fight). The smuggling run is deliberately not on that list: its crates
+lie together and its ring is shared, so nobody has a reason to leave the others,
+and the leash keeps the boats inside what the shared camera can frame. The cop
+shift's takedown exemption reaches the crime reporter through `OnDuty`.
 
 ## What the first draft got wrong
 
@@ -906,7 +922,8 @@ Recorded because each was stated as a verified fact.
   one, for the reasons under "Riding along, and driving"; a bike's pillion rides
   without a drive-by, and a boat has no seat to ride in.
 - **Boats and trains**: a partner waits out of the world, except on a smuggling
-  run, where the run gives them a boat to drive. They can still be a passenger
+  run, where the run gives them a boat to drive. (The run ends only when
+  nobody has a boat; see below.) They can still be a passenger
   in another player's car or pillion on their bike.
 - **The wallet and the arsenal are player 1's.** Everyone collects pickups now,
   but weapons and ammo, money, packages and property are credited to player 1
@@ -981,6 +998,9 @@ Recorded because each was stated as a verified fact.
 | view height may trail by | `kCoopHeightLag`, `Cam.cpp` | 6 m |
 | assist cone | `kAssistMinCone` / `kAssistMaxCone` | 2.5° / 8° |
 | run cargo before the drop / pickup radius | `kCargoDistance` / `kCargoRadius`, `CoopModes.cpp` | 90 m / 10 m |
+| run crates apart, across the route | `kCargoSpacing`, `CoopModes.cpp` | 14 m |
 | run drop ring / unload hold | `kDropRadius` / `kUnloadMs`, `CoopModes.cpp` | 35 m / 2 s |
+| run pay: each boat unloaded / each police boat sunk | `kDropPay` / `kPursuerPay`, `CoopModes.cpp` | $100 / $100 |
+| run ends with nobody at a wheel for | `kCrewGraceMs`, `CoopModes.cpp` | 5 s |
 | cover gun: new / refill to | `kCoverGunAmmo` / `kCoverGunFloor`, `CoopModes.cpp` | 60 / 30 rounds |
 | player colours | `kCoopColours`, `Hud.cpp` | cyan / pink / green / amber |

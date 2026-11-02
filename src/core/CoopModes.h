@@ -36,24 +36,26 @@ class CVector;
 //
 // The second one is the smuggling run.  Player 1 at the wheel of a boat and the
 // horn arms it.  A boat cannot carry the party -- the game gives every boat one
-// passenger seat at most, on top of the driver's -- so the rest of the party
-// are each given a boat of their own: as a partner comes into the world with
-// player 1 at sea, CCoop asks EscortBoat, which makes a boat of the lead's own
-// model on the water beside it, and the partner is put at its wheel.  They
-// are the crew while they keep within range of the lead boat; the party leash
-// stands aside so an escort can race the lead to a crate.  Three drops are
+// passenger seat at most, on top of the driver's -- so every player drives a
+// boat of their own: as a partner comes into the world with player 1 at sea,
+// CCoop asks EscortBoat, which makes a boat of the lead's own model on the
+// water beside it, and the partner is put at its wheel.  Three drops are
 // planned along the coast on water path nodes, each marked by a radar blip and
-// a corona, and each unloads by holding the lead boat in the ring at rest.
-// Every drop pays (more for each boat of the crew -- measured against the boat
-// carrying the crate, which is the boat the escort is told to stay near),
-// raises the party's wanted level by one, and brings heat: a Predator, the
-// game's own police boat, with a cop at the wheel, chasing the lead boat on
-// the same drive-to-coords machinery.  The Predators only ever shoot the
-// carrier, so the escort's job is the police: a police boat that goes down
-// pays, and the screen says so.  Deliver all three for the cache -- an Uzi into the party's
-// arsenal.  The lead boat lost, wrecked, or left by player 1 for a moment is a
-// run over, and the party's boats are handed back: partners at their wheels
-// are taken out of the world, and come back by the usual rules.
+// a corona.  Each leg every boat has a crate of its own: the crates lie in a
+// line across the route a few boat lengths apart, so the whole crew loads in one
+// place, and each boat takes its crate to the one ring and holds still in it to
+// unload.  The leg is done when every boat still owed a delivery has made it;
+// each delivery pays, so more boats make more money, and the party's wanted
+// level rises by one.  The heat is a Predator, the game's own police boat, with
+// a cop at the wheel, chasing the nearest boat with a crate aboard on the same
+// drive-to-coords machinery; a police boat that goes down pays, and the screen
+// says so.  Deliver all three for the cache -- an Uzi into the party's arsenal.
+// A boat that is sunk takes its crate with it and the leg goes on without that
+// player, who is given a new boat and crate at the next leg; the run is over
+// only when nobody has a boat, and the party's boats are then handed back:
+// partners at their wheels are taken out of the world, and come back by the
+// usual rules.  The party leash stays on, which is what the clustered crates
+// and the shared ring are for: nobody needs to leave the others.
 //
 // The third is the Bloodring derby.  Two or more players parked in a knot --
 // any open ground will do; the ring is drawn around them -- and a honk held
@@ -180,16 +182,17 @@ public:
 	// caused.
 	static bool OnDuty(CEntity *criminal, CEntity *victim, bool gunfire);
 
-	// A boat for a partner to take the wheel of, while the smuggling run is on
-	// and player 1 is sailing the run's boat.  Asked by CCoop when it is about to
-	// bring a partner into the world and finds player 1 in a boat, where there
-	// would otherwise be no seat for them: a mission boat of the lead's own
-	// model, made in the water beside it, empty, and the caller seats the
-	// partner at its wheel.  The run keeps hold of it (it is a mode vehicle,
-	// so the save leaves it out) and hands it back when the run is over, with
-	// any partner still in it taken out of the world first.  Nil when the run
-	// is not on, the boat is not the run's, or there is no clear water for it.
-	// The same boat comes back until it is wrecked, taken, or left behind.
+	// A boat for a player to take the wheel of, while the smuggling run is on.
+	// Asked by CCoop when it is about to bring a partner into the world and finds
+	// player 1 in a boat, where there would otherwise be no seat for them, and by
+	// the run itself at the start of each leg for any player whose boat is gone
+	// (player 1 included): a mission boat of the given boat's own model, made in
+	// the water beside it, empty, and the caller seats the player at its wheel.
+	// The run keeps hold of it (it is a mode vehicle, so the save leaves it out)
+	// and hands it back when the run is over, with any partner still in it taken
+	// out of the world first.  Nil when the run is not on, the given vehicle is
+	// not a boat, or there is no clear water for it.  The same boat comes back
+	// until it is wrecked, taken, or left behind.
 	static CVehicle *EscortBoat(int player, CVehicle *lead);
 
 	// Get a player out of an RC toy without the engine's car-door exit path.
@@ -248,8 +251,7 @@ public:
 
 	// Whether a mode is running that needs the party able to separate: the cop
 	// shift and cops & robbers, whose pursuits the leash would otherwise
-	// catch; the smuggling run, whose escort boats have to race the lead to a
-	// crate; the RC race, whose cars have to get away from player 1 to race;
+	// catch; the RC race, whose cars have to get away from player 1 to race;
 	// and King of the Hill, whose 12 m ring leaves two players at opposite
 	// edges past the walking tether.  The wall would hold a partner on foot and
 	// the leash would pull a partner's vehicle back mid-run.

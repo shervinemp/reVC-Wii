@@ -173,11 +173,11 @@ const float kLegDistance = 320.0f;	// water between drops
 const float kDropSearch = 300.0f;	// how far a leg may look for water
 const float kDropRadius = 35.0f;	// in the ring...
 const float kDropSpeed = 3.0f * METERS_PER_SECOND_TO_GAME_SPEED;	// ...and this slow (3 m/s) to unload
-const float kCargoDistance = 90.0f;	// the crate waits this far before the drop...
-const float kCargoSide = 60.0f;		// ...and this far to the partner's side
+const float kCargoDistance = 90.0f;	// the crates wait this far before the drop...
+const float kCargoSpacing = 14.0f;	// ...in a line across the route, one a boat, this far apart...
 const float kCargoSearch = 120.0f;	// ...on water near there
 const float kCargoMinFromDrop = 40.0f;	// not on top of the ring if the side is land
-const float kCargoRadius = 10.0f;	// either boat this close picks it up
+const float kCargoRadius = 10.0f;	// a boat this close to its own crate picks it up
 // Three drops that planned out within this much of the boat, or of each other,
 // would pay out where the boat already is: a drop that near is not a drop.
 const float kMinDropSeparation = 150.0f;
@@ -189,14 +189,13 @@ const float kPursuerFireCone = 0.5f;		// ...and fire within about sixty degrees 
 const uint32 kPursuerFireMs = 600;		// a burst every this often while lined up
 const int kPursuerFireDamage = 7;		// per round; two rounds per burst
 const float kPursuerWarnRange = 120.0f;	// the HUD names a police boat this near
-const uint32 kCrewGraceMs = 5000;	// the skipper may be out of the boat this long
+const uint32 kCrewGraceMs = 5000;	// the whole crew may be without a boat this long
 const uint32 kRunResultMs = 4000;
-const float kEscortRange = 80.0f;	// a partner's boat this near the lead's is the crew
-const float kEscortGap = 14.0f;		// an escort appears this far to the side of the lead boat...
-const float kEscortBack = 8.0f;		// ...and this far astern, a boat length more for each partner
-const int kPursuerPay = 100;		// for a police boat sunk: the escort's pay
-const int kDropPay = 100;
-const int kEscortPay = 50;		// on top of it, for each boat of the crew at a drop
+const float kEscortRange = 80.0f;	// a spare boat this near the one a new boat is made beside is reused
+const float kEscortGap = 14.0f;		// a new boat appears this far to the side of the one it is made beside...
+const float kEscortBack = 8.0f;		// ...and this far astern, a boat length more for each player
+const int kPursuerPay = 100;		// for a police boat sunk
+const int kDropPay = 100;		// for each boat that unloads at a drop
 
 // The shift, and the case it may have open.  The suspect is held as
 // registered references, so the engine nils them if anything ever deletes
@@ -235,33 +234,37 @@ struct ShiftState
 };
 ShiftState s_shift;
 
-// The run: player 1's boat, the three drops planned from where it armed, the
-// boats the rest of the party is given to drive alongside it, and the two
-// police boats the heat brings.  Same rule as the shift: every entity is a
-// registered reference, and nil means gone.  Slot 0 of the escorts is player
-// 1's and stays empty.
+// The run: the three drops planned from where it armed, a boat for every player
+// -- each with a crate of its own to take to the one ring -- and the two police
+// boats the heat brings.  The boats are the players' own, or the ones the run
+// made for them.  Same rule as the shift: every entity is a registered
+// reference, and nil means gone.
 struct RunState
 {
 	bool active;
 	uint32 rearmAt;
 	int leg;
 	CVector dropPos[kDrops];
-	CVector cargoPos[kDrops];	// where this leg's cargo is waiting
-	CVector cargoPlan[kDrops];	// where it was planned to be, if the carrier's boat is lost
 	CVector drop;
 	int32 blip;
-	int32 cargoBlip;		// cargo waiting: the yellow coordinate blip
-	int32 objectiveBlip;	// cargo picked: the carrier's boat, in green
-	int32 objectiveHandle;
-	bool cargoPlanned;		// this leg's crate spot has been worked out
+	bool cargoPlanned;		// this leg's crates have been laid out
 	bool firstHeat;			// the first Predator has been sent out
 	bool pursuerSent[2];		// this slot has had its one Predator
 	bool pursuerPaid[2];		// this slot's Predator has been paid for
 	CVector pursuerPos[2];		// where it was last seen
 	bool gunGiven[NUMPLAYERS];	// the cover kit has been handed out this run
-	int carrier;			// player whose boat is carrying the cargo, or -1
-	int32 unloadBoat;	// pool index of the boat the timer belongs to
-	uint32 unloadSince;
+	// This leg's crates, one a player.  A player with none -- who came into the
+	// world after the crates were laid out, or whose boat was lost during the leg
+	// -- is not owed a delivery, and has a boat and a crate again on the next leg.
+	bool hasCrate[NUMPLAYERS];
+	bool loaded[NUMPLAYERS];	// the crate is aboard the player's boat
+	bool delivered[NUMPLAYERS];	// ...and has been unloaded in the ring
+	CVector cargoPos[NUMPLAYERS];	// where the crate is waiting, until it is aboard
+	int32 cargoBlip[NUMPLAYERS];	// waiting: the yellow coordinate blip
+	int32 objectiveBlip[NUMPLAYERS];	// aboard: the boat that has it, in green
+	int32 objectiveHandle[NUMPLAYERS];
+	int32 unloadBoat[NUMPLAYERS];	// pool index of the boat the timer belongs to
+	uint32 unloadSince[NUMPLAYERS];
 	uint32 crewLostAt;
 	uint32 policeDownAt;	// a police boat went down: say so for a moment
 	uint32 resultAt;
@@ -269,7 +272,7 @@ struct RunState
 	uint32 nextRetargetAt;
 	uint32 nextFireAt[2];
 	int32 pursuerBlip[2];
-	CVehicle *boat;
+	CVehicle *boat;		// a boat of the crew to measure from; see CrewReferenceBoat
 	CVehicle *escort[NUMPLAYERS];
 	CVehicle *pursuer[2];
 	CPed *pursuerDriver[2];
@@ -1616,13 +1619,14 @@ FindWaterNodeNear(const CVector &point, float radius, CVector &out)
 	return true;
 }
 
-// The boat player 1 is driving, if it is one a run can be sailed in.  The
-// skipper is always player 1, because the world is streamed round player 1 and
-// the whole party is held to them.  Nobody else can be aboard: a boat has no
-// door frames, so the game gives it one passenger seat at most, and that seat
-// is on top of the driver's (see CCoopModes::EscortBoat).  The Skimmer is a
-// boat that flies, and holding it "slow in the ring" means nothing.  Only the
-// arming uses this; the run itself holds its own boat.
+// The boat player 1 is driving, if it is one a run can be sailed in.  The run
+// is armed by player 1, because the world is streamed round player 1 and the
+// whole party is held to them.  Nobody else can be aboard: a boat has no door
+// frames, so the game gives it one passenger seat at most, and that seat is on
+// top of the driver's (see CCoopModes::EscortBoat).  The Skimmer is a boat that
+// flies, and holding it "slow in the ring" means nothing.  Only the arming uses
+// this; once the run is on, each player's boat is whichever one they are
+// driving.
 CVehicle *
 FindLeadBoat(void)
 {
@@ -1637,15 +1641,16 @@ FindLeadBoat(void)
 	return veh;
 }
 
-// The boat a partner is driving beside the lead, or nil.  Whether it is one the
-// run made for them or one of their own makes no difference: the run starts
-// when player 1 honks, and a partner may already be at the wheel.
+// The boat a player is driving, or nil.  Whether it is one the run made for them
+// or one of their own makes no difference: the run starts when player 1 honks,
+// and a partner may already be at the wheel.  The same goes for the boat they
+// are in later; a crate belongs to a player, not to a hull.
 CVehicle *
-PartnerBoat(int player, CVehicle *lead)
+BoatOfPlayer(int player)
 {
 	CPlayerPed *ped = CCoop::GetPlayerPed(player);
 	if(ped == nil || ped->DyingOrDead() || ped->m_nPedState == PED_ARRESTED ||
-	   !ped->bInVehicle || ped->m_pMyVehicle == nil || ped->m_pMyVehicle == lead)
+	   !ped->bInVehicle || ped->m_pMyVehicle == nil)
 		return nil;
 	CVehicle *veh = ped->m_pMyVehicle;
 	if(!veh->IsBoat() || veh->pDriver != ped || veh->GetStatus() == STATUS_WRECKED)
@@ -1653,21 +1658,32 @@ PartnerBoat(int player, CVehicle *lead)
 	return veh;
 }
 
+// A boat of the crew to measure from, for the heat that spawns round it and the
+// boats made beside it: player 1's if they are at a wheel, otherwise the first
+// partner's.  The run is the crew's and not any one boat's -- a boat that sinks
+// takes its crate with it and the others sail on -- so it ends only when there
+// is no boat at all.
 CVehicle *
-BoatOfPlayer(int player, CVehicle *lead)
+CrewReferenceBoat(void)
 {
-	if(player == 0){
-		// The skipper's own boat, if they are driving one.  The run follows
-		// its skipper, so the crate is in the boat they are in and not in
-		// the boat they started in.
-		CPlayerPed *ped = CCoop::GetPlayerPed(0);
-		if(ped != nil && !ped->DyingOrDead() && ped->bInVehicle &&
-		   ped->m_pMyVehicle != nil && ped->m_pMyVehicle->IsBoat() &&
-		   ped->m_pMyVehicle->GetStatus() != STATUS_WRECKED)
-			return ped->m_pMyVehicle;
-		return lead;
+	for(int player = 0; player < NUMPLAYERS; player++){
+		CVehicle *boat = BoatOfPlayer(player);
+		if(boat != nil)
+			return boat;
 	}
-	return PartnerBoat(player, lead);
+	return nil;
+}
+
+void
+SetRunBoat(CVehicle *boat)
+{
+	if(s_run.boat == boat)
+		return;
+	if(s_run.boat != nil)
+		s_run.boat->CleanUpOldReference((CEntity**)&s_run.boat);
+	s_run.boat = boat;
+	if(boat != nil)
+		boat->RegisterReference((CEntity**)&s_run.boat);
 }
 
 bool
@@ -1679,26 +1695,45 @@ BoatInDropRing(CVehicle *boat)
 	       boat->GetMoveSpeed().Magnitude() < kDropSpeed;
 }
 
-// The crew apart from the skipper: boats a partner is driving, near the lead
-// boat.
 int
-CountEscorts(CVehicle *lead)
+CountFlags(const bool *flags)
 {
 	int count = 0;
-	for(int player = 1; player < NUMPLAYERS; player++){
-		CVehicle *veh = PartnerBoat(player, lead);
-		if(veh != nil && (veh->GetPosition() - lead->GetPosition()).Magnitude() <= kEscortRange)
+	for(int player = 0; player < NUMPLAYERS; player++)
+		if(flags[player])
 			count++;
-	}
 	return count;
 }
 
-// Water for one partner's boat: to a side of the lead boat and astern of it,
-// further out for each partner, then the other side, then straight astern.  It
-// has to be water -- the same test the regroup uses for a boat it puts back --
-// and clear of anything standing at the surface, a pier or a moored boat, the
-// lead boat and the partners' own included; a spot that fails either is not
-// used, and a partner with none waits as they would for any boat ride.  The
+// The leg's crates are gone: a new leg, or the end of the run.
+void
+ClearLegCrates(void)
+{
+	for(int player = 0; player < NUMPLAYERS; player++){
+		s_run.hasCrate[player] = false;
+		s_run.loaded[player] = false;
+		s_run.delivered[player] = false;
+		s_run.unloadBoat[player] = -1;
+		s_run.unloadSince[player] = 0;
+	}
+}
+
+bool
+AnyUnloading(void)
+{
+	for(int player = 0; player < NUMPLAYERS; player++)
+		if(s_run.unloadSince[player] != 0)
+			return true;
+	return false;
+}
+
+// Water for one player's boat: to a side of the boat it is made beside and
+// astern of it, further out for each player, then the other side, then straight
+// astern.  It has to be water -- the same test the regroup uses for a boat it
+// puts back -- and clear of anything standing at the surface, a pier or a moored
+// boat, the boat it is beside and the other players' own included; a spot that
+// fails either is not used, and a player with none waits as they would for any
+// boat ride.  Player 1 is asked for a boat too, when theirs has been sunk.  The
 // test is a sphere that reaches two metres under the surface, no deeper: a boat
 // is not turned away from the shallows of a bay, only from what it would hit.
 // Nothing is ever cleared from the spot (CTheScripts::ClearSpaceForMissionEntity
@@ -1717,9 +1752,11 @@ FindEscortSpot(int player, CVehicle *lead, CVector &out)
 	right.Normalise();
 	forward.Normalise();
 
-	const float lane = (float)(player - 1);
+	// Player 1 shares player 2's lane, on the other side of the boat.
+	const int slot = player > 0 ? player - 1 : 0;
+	const float lane = (float)slot;
 	const float side = (player & 1) ? 1.0f : -1.0f;
-	const float wide = kEscortGap * (1.0f + 0.8f*(float)((player - 1)/2));
+	const float wide = kEscortGap * (1.0f + 0.8f*(float)(slot/2));
 	const float back = kEscortBack + 6.0f*lane;
 	const float offsets[4][2] = {
 		{ side*wide, back },
@@ -1760,7 +1797,8 @@ ReleaseEscort(int player)
 // door a change of clothes uses -- and comes back by the usual rules: beside
 // player 1 on foot, or after the boat ride if player 1 is still sailing.  Left
 // where they were they would be stuck at the wheel of a boat at sea, which has
-// no exit button for them while it floats.
+// no exit button for them while it floats.  Player 1 is not taken out; the boat
+// they are in, if the run made it, simply becomes an ordinary boat.
 void
 ReleaseEscorts(void)
 {
@@ -1768,9 +1806,9 @@ ReleaseEscorts(void)
 	for(int player = 1; player < NUMPLAYERS; player++){
 		if(s_run.escort[player] != nil && s_run.escort[player]->pDriver != nil)
 			crewed = true;
-		// PartnerBoat() also lets a partner keep their own boat for the run.
-		// It is not in s_run.escort[], but ending the run must still lift them
-		// out of it rather than leave them stranded at sea.
+		// A partner may also keep their own boat for the run.  It is not in
+		// s_run.escort[], but ending the run must still lift them out of it
+		// rather than leave them stranded at sea.
 		CPlayerPed *ped = CCoop::GetPlayerPed(player);
 		if(ped != nil && ped->bInVehicle && ped->m_pMyVehicle != nil &&
 		   ped->m_pMyVehicle->IsBoat() && ped->m_pMyVehicle->pDriver == ped)
@@ -1778,7 +1816,7 @@ ReleaseEscorts(void)
 	}
 	if(crewed)
 		CCoop::Suspend("smuggling run over");
-	for(int player = 1; player < NUMPLAYERS; player++)
+	for(int player = 0; player < NUMPLAYERS; player++)
 		ReleaseEscort(player);
 }
 
@@ -1803,65 +1841,80 @@ PlaceDropMarker(void)
 	CRadar::ChangeBlipColour(s_run.blip, RADAR_TRACE_RED);
 }
 
-// The boat carrying the crate, on the radar in the game's green.  Before a
+// A boat with its crate aboard, on the radar in the game's green.  Before a
 // pickup the crate itself is the yellow coordinate marker; once it is aboard,
-// this is the boat the other one has to stay with.
+// this is the boat that has to reach the ring.
 void
-ClearObjectiveMarker(void)
+ClearObjectiveMarker(int player)
 {
-	if(s_run.objectiveBlip >= 0){
-		CRadar::ClearBlip(s_run.objectiveBlip);
-		s_run.objectiveBlip = -1;
+	if(s_run.objectiveBlip[player] >= 0){
+		CRadar::ClearBlip(s_run.objectiveBlip[player]);
+		s_run.objectiveBlip[player] = -1;
 	}
-	s_run.objectiveHandle = -1;
+	s_run.objectiveHandle[player] = -1;
 }
 
 void
-UpdateObjectiveMarker(CVehicle *boat)
+ClearObjectiveMarkers(void)
+{
+	for(int player = 0; player < NUMPLAYERS; player++)
+		ClearObjectiveMarker(player);
+}
+
+void
+UpdateObjectiveMarker(int player, CVehicle *boat)
 {
 	const int32 handle = boat != nil ? CPools::GetVehiclePool()->GetIndex(boat) : -1;
-	if(handle == s_run.objectiveHandle && s_run.objectiveBlip >= 0)
+	if(handle == s_run.objectiveHandle[player] && s_run.objectiveBlip[player] >= 0)
 		return;
-	ClearObjectiveMarker();
+	ClearObjectiveMarker(player);
 	if(handle < 0)
 		return;
-	s_run.objectiveBlip = CRadar::SetEntityBlip(BLIP_CAR, handle,
+	s_run.objectiveBlip[player] = CRadar::SetEntityBlip(BLIP_CAR, handle,
 		RADAR_TRACE_GREEN, BLIP_DISPLAY_BOTH);
-	CRadar::ChangeBlipColour(s_run.objectiveBlip, RADAR_TRACE_GREEN);
-	s_run.objectiveHandle = handle;
+	CRadar::ChangeBlipColour(s_run.objectiveBlip[player], RADAR_TRACE_GREEN);
+	s_run.objectiveHandle[player] = handle;
 }
 
-// The crate, before either boat has it.  A coordinate blip is enough on the
-// radar; the corona is what makes it findable in the water ahead.
+// A crate nobody has yet.  A coordinate blip is enough on the radar; the corona
+// is what makes it findable in the water ahead.  Four crates a few boat lengths
+// apart are one smear on the radar and four stars on the water.
 void
-ClearCargoMarker(void)
+ClearCargoMarker(int player)
 {
-	if(s_run.cargoBlip >= 0){
-		CRadar::ClearBlip(s_run.cargoBlip);
-		s_run.cargoBlip = -1;
+	if(s_run.cargoBlip[player] >= 0){
+		CRadar::ClearBlip(s_run.cargoBlip[player]);
+		s_run.cargoBlip[player] = -1;
 	}
 }
 
 void
-UpdateCargoMarker(bool show)
+ClearCargoMarkers(void)
+{
+	for(int player = 0; player < NUMPLAYERS; player++)
+		ClearCargoMarker(player);
+}
+
+void
+UpdateCargoMarker(int player, bool show)
 {
 	if(!show){
-		ClearCargoMarker();
+		ClearCargoMarker(player);
 		return;
 	}
-	if(s_run.cargoBlip < 0){
-		s_run.cargoBlip = CRadar::SetCoordBlip(BLIP_COORD, s_run.cargoPos[s_run.leg],
+	if(s_run.cargoBlip[player] < 0){
+		s_run.cargoBlip[player] = CRadar::SetCoordBlip(BLIP_COORD, s_run.cargoPos[player],
 			RADAR_TRACE_YELLOW, BLIP_DISPLAY_BOTH);
-		CRadar::ChangeBlipColour(s_run.cargoBlip, RADAR_TRACE_YELLOW);
+		CRadar::ChangeBlipColour(s_run.cargoBlip[player], RADAR_TRACE_YELLOW);
 	}
 }
 
 void
-RegisterCargoCorona(void)
+RegisterCargoCorona(int player)
 {
-	CCoronas::RegisterCorona((uintptr)&s_run + 2,
+	CCoronas::RegisterCorona((uintptr)&s_run + 0x40 + player,
 		255, 220, 90, 255,
-		s_run.cargoPos[s_run.leg], 4.0f, 500.0f, gpCoronaTexture[CCoronas::TYPE_STAR],
+		s_run.cargoPos[player], 4.0f, 500.0f, gpCoronaTexture[CCoronas::TYPE_STAR],
 		CCoronas::FLARE_NONE, CCoronas::REFLECTION_ON,
 		CCoronas::LOSCHECK_OFF, CCoronas::STREAK_OFF, 0.0f);
 }
@@ -1918,9 +1971,9 @@ PlanRoute(CVehicle *boat)
 }
 
 // The police boats are worth seeing on the radar even when they are behind the
-// cargo boat.  They are light-blue entity blips, a colour the drop, the crate
-// and the carrier do not use, and the only marker on the run that follows a
-// moving thing besides the carrier.
+// cargo boats.  They are light-blue entity blips, a colour the drop, the crates
+// and the loaded boats do not use, and the only marker on the run that follows
+// a moving thing besides the loaded boats.
 void
 ClearPursuerBlip(int index)
 {
@@ -1999,9 +2052,10 @@ DrivePursuer(int index, uint32 now, CVehicle *boat)
 
 // A Predator's twin machine guns are its threat, not its decoration.  It only
 // fires when the target is inside the arc ahead of its nose, which leaves the
-// escort a blind side to shoot from or a hull to ram, and it pauses between
-// bursts so the boat can be driven out of range.  The carrier is the target;
-// the other player's job is to break the chase or put the police boat down.
+// crew a blind side to shoot from or a hull to ram, and it pauses between
+// bursts so the boat can be driven out of range.  The target is the nearest
+// boat with a crate aboard; the rest of the crew can break the chase or put the
+// police boat down.
 void
 FirePursuer(int index, uint32 now, CVehicle *target)
 {
@@ -2112,22 +2166,46 @@ SpawnPursuer(uint32 now, CVehicle *boat, int index)
 	COOP_LOG("WII coop: heat on the water\n");
 }
 
+// The boat the heat goes for, from where a police boat is: the nearest with a
+// crate aboard, and until anybody has one, the nearest of the crew.  A boat that
+// has unloaded is out of it.
+CVehicle *
+ChaseTarget(const CVector &from)
+{
+	CVehicle *best = nil;
+	float bestDist = 0.0f;
+	for(int pass = 0; pass < 2 && best == nil; pass++){
+		for(int player = 0; player < NUMPLAYERS; player++){
+			if(pass == 0 && !s_run.loaded[player])
+				continue;
+			CVehicle *boat = BoatOfPlayer(player);
+			if(boat == nil)
+				continue;
+			const float dist = (boat->GetPosition() - from).Magnitude2D();
+			if(best == nil || dist < bestDist){
+				best = boat;
+				bestDist = dist;
+			}
+		}
+	}
+	return best;
+}
+
 void
-UpdatePursuers(uint32 now, CVehicle *boat)
+UpdatePursuers(uint32 now)
 {
 	const bool retarget = now >= s_run.nextRetargetAt;
 	if(retarget)
 		s_run.nextRetargetAt = now + kPursuerRetargetMs;
-	if(boat == nil)
-		return;
 	for(int i = 0; i < 2; i++){
 		CVehicle *predator = s_run.pursuer[i];
 		if(predator == nil || predator->GetStatus() == STATUS_WRECKED){
-			// A police boat sunk.  The escort's job is the police: the
-			// Predators only ever shot the carrier, so the other boat could
-			// sit in a corner and still deliver all three drops, and a
-			// Predator that went down was worth nothing at all.  The money
-			// is the party's; the log says who was nearest.
+			// A police boat sunk.  Putting the heat down is worth something
+			// of its own: the Predators shoot the boats with a crate aboard,
+			// so a boat that sat in a corner would otherwise be paid the same
+			// as the ones that fought, and a Predator that went down was
+			// worth nothing at all.  The money is the party's; the log says
+			// who was nearest.
 			if(s_run.pursuerSent[i] && !s_run.pursuerPaid[i]){
 				s_run.pursuerPaid[i] = true;
 				int shooter = -1;
@@ -2151,77 +2229,96 @@ UpdatePursuers(uint32 now, CVehicle *boat)
 			continue;
 		}
 		s_run.pursuerPos[i] = predator->GetPosition();
+		CVehicle *target = ChaseTarget(predator->GetPosition());
+		if(target == nil)
+			continue;
 		if(retarget)
-			DrivePursuer(i, now, boat);
-		FirePursuer(i, now, boat);
+			DrivePursuer(i, now, target);
+		FirePursuer(i, now, target);
 	}
 }
 
 void ReleaseLoaner(int player);
 
-// The crate waits about ninety metres short of the drop, on the line from the
-// middle of the two boats: neither starts with it in their lap, and both can
-// steer for it.  It is planned when a leg actually begins, because on the menu
-// start the escort boats do not exist yet when the run arms.
+// The crates wait about ninety metres short of the drop, on the line from the
+// middle of the crew: nobody starts with one in their lap, and every boat has
+// its own to steer for.  They lie in a line across the route, a few boat
+// lengths apart, so that the whole crew gathers at one spot to load and nobody
+// has to leave the others behind to fetch theirs -- the party is held within
+// fifty metres of player 1 on the water, and this is what makes that a rule the
+// run can be played inside.  Each player is given the crate on their own side of
+// the route, so the boats do not cross to reach them.  It is planned when a leg
+// actually begins, because on the menu start the escort boats do not exist yet
+// when the run arms, and by then every player who has a boat has one.
 void
-PlanCargoForLeg(CVehicle *boat)
+PlanCargoForLeg(void)
 {
-	CVector leadPos = boat->GetPosition();
-	CVector mid = leadPos;
-	CVector partnerPos;
-	CVehicle *partner = nil;
-	for(int player = 1; player < NUMPLAYERS; player++){
-		partner = PartnerBoat(player, boat);
-		if(partner != nil){
-			partnerPos = partner->GetPosition();
-			mid = (leadPos + partnerPos) * 0.5f;
-			break;
-		}
-	}
+	ClearLegCrates();
 
-	CVector dir = s_run.dropPos[s_run.leg] - mid;
+	int haulers[NUMPLAYERS];
+	CVehicle *boats[NUMPLAYERS];
+	int count = 0;
+	CVector mid(0.0f, 0.0f, 0.0f);
+	for(int player = 0; player < NUMPLAYERS; player++){
+		CVehicle *boat = BoatOfPlayer(player);
+		if(boat == nil)
+			continue;
+		haulers[count] = player;
+		boats[count] = boat;
+		mid += boat->GetPosition();
+		count++;
+	}
+	if(count == 0)
+		return;
+	mid = mid * (1.0f/(float)count);
+
+	const CVector drop = s_run.dropPos[s_run.leg];
+	CVector dir = drop - mid;
 	dir.z = 0.0f;
 	if(dir.Magnitude() < 1.0f)
 		dir = CVector(1.0f, 0.0f, 0.0f);
 	dir.Normalise();
-	CVector candidate = s_run.dropPos[s_run.leg] - dir*kCargoDistance;
+	const CVector right(dir.y, -dir.x, 0.0f);
 
-	// Put the crate to the partner's side of the route.  Player 1's boat starts
-	// at the lead, and a crate straight ahead would simply be theirs every leg;
-	// the offset makes both boats turn for it, and the partner usually has the
-	// shorter line.  Only when the two are near each other: a partner halfway
-	// across the bay should not drag the crate off the route.
-	if(partner != nil){
-		const CVector right(dir.y, -dir.x, 0.0f);
-		const CVector offset = partnerPos - leadPos;
-		if(offset.Magnitude() <= kEscortRange*2.0f){
-			float side = DotProduct(offset, right);
-			if(Abs(side) < 1.0f)
-				side = 1.0f;
-			candidate += right * (side > 0.0f ? kCargoSide : -kCargoSide);
-		}
-	}
-
-	// The side offset can be dry near a coast.  Falling back to the nearest
-	// water would then find the drop itself, so the crate would sit in the
-	// unload ring and the race would be over before it began.  Try the same
-	// line without the offset first; the drop is the last resort.
-	const CVector drop = s_run.dropPos[s_run.leg];
+	// The middle of the line.  The nearest water to a point on the route can be
+	// the drop itself near a coast, and a crate in the unload ring would be
+	// unloaded the moment it was loaded; the drop is the last resort.
+	CVector centre = drop;
 	CVector planned;
-	if(FindWaterNodeNear(candidate, kCargoSearch, planned) &&
-	   (planned - drop).Magnitude2D() >= kCargoMinFromDrop){
-		s_run.cargoPlan[s_run.leg] = planned;
-		s_run.cargoPos[s_run.leg] = planned;
-		return;
-	}
 	if(FindWaterNodeNear(drop - dir*kCargoDistance, kCargoSearch, planned) &&
-	   (planned - drop).Magnitude2D() >= kCargoMinFromDrop){
-		s_run.cargoPlan[s_run.leg] = planned;
-		s_run.cargoPos[s_run.leg] = planned;
-		return;
+	   (planned - drop).Magnitude2D() >= kCargoMinFromDrop)
+		centre = planned;
+
+	// Left to right across the route, by where the boats are now.
+	float lateral[NUMPLAYERS];
+	int order[NUMPLAYERS];
+	for(int i = 0; i < count; i++){
+		lateral[i] = DotProduct(boats[i]->GetPosition() - mid, right);
+		order[i] = i;
 	}
-	s_run.cargoPlan[s_run.leg] = drop;
-	s_run.cargoPos[s_run.leg] = drop;
+	for(int i = 1; i < count; i++){
+		const int k = order[i];
+		int j = i - 1;
+		for(; j >= 0 && lateral[order[j]] > lateral[k]; j--)
+			order[j + 1] = order[j];
+		order[j + 1] = k;
+	}
+
+	for(int slot = 0; slot < count; slot++){
+		const int player = haulers[order[slot]];
+		CVector at = centre + right*(((float)slot - 0.5f*(float)(count - 1))*kCargoSpacing);
+		float level;
+		// A crate beside the middle can be dry near a coast, or nearer the ring
+		// than the middle is: it shares the middle's spot instead.
+		if(!CWaterLevel::GetWaterLevel(at, &level, true) ||
+		   (at - drop).Magnitude2D() < kCargoMinFromDrop)
+			at = centre;
+		else
+			at.z = level;
+		s_run.cargoPos[player] = at;
+		s_run.hasCrate[player] = true;
+	}
+	COOP_LOG("WII coop: drop %d, %d crates\n", s_run.leg + 1, count);
 }
 
 bool
@@ -2230,13 +2327,12 @@ StartRunAt(uint32 now, CVehicle *boat)
 	if(boat == nil || !PlanRoute(boat))
 		return false;
 
-	ClearObjectiveMarker();
-	ClearCargoMarker();
+	ClearObjectiveMarkers();
+	ClearCargoMarkers();
 	CStreaming::RequestModel(MI_PREDATOR, 0);
 	CStreaming::RequestModel(MI_COP, 0);
 
-	boat->RegisterReference((CEntity**)&s_run.boat);
-	s_run.boat = boat;
+	SetRunBoat(boat);
 	s_run.active = true;
 	s_run.leg = 0;
 	for(int i = 0; i < NUMPLAYERS; i++)
@@ -2245,10 +2341,11 @@ StartRunAt(uint32 now, CVehicle *boat)
 	s_run.firstHeat = false;
 	s_run.pursuerSent[0] = false;
 	s_run.pursuerSent[1] = false;
-	s_run.carrier = -1;
+	s_run.pursuerPaid[0] = false;
+	s_run.pursuerPaid[1] = false;
+	s_run.policeDownAt = 0;
 	s_run.drop = s_run.dropPos[0];
-	s_run.unloadSince = 0;
-	s_run.unloadBoat = -1;
+	ClearLegCrates();
 	s_run.crewLostAt = 0;
 	s_run.resultAt = 0;
 	s_run.resultKind = 0;
@@ -2262,24 +2359,27 @@ StartRunAt(uint32 now, CVehicle *boat)
 	return true;
 }
 
-// A world-started run has to arm the crew as well as the menu-started one.
-// Partners already driving their own boat keep it; anyone else on the dock or
-// in a car is moved to an escort boat beside player 1, the way SpawnPartner
-// does for a partner who arrives later.
+// Every player who is up gets a boat to haul in.  Anyone already driving a boat
+// keeps it; anyone else -- on the dock or in a car when a world-started run
+// begins, or in the water since their boat went down -- is moved to a boat
+// beside the one given, the way SpawnPartner does for a partner who arrives
+// later.  This is where a sunk boat is replaced: at the start of a leg, not
+// halfway through one, and the player is counted in again by the crates being
+// laid out after it.
 void
-SeatRunCrew(CVehicle *lead)
+SeatRunCrew(CVehicle *beside)
 {
-	for(int i = 1; i < NUMPLAYERS; i++){
+	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
 		if(ped == nil || ped->DyingOrDead() || ped->m_nPedState == PED_ARRESTED)
 			continue;
 		CVehicle *current = ped->bInVehicle ? ped->m_pMyVehicle : nil;
-		if(current != nil && current->IsBoat() &&
-		   current->pDriver == ped)
+		if(current != nil && current->IsBoat() && current->pDriver == ped &&
+		   current->GetStatus() != STATUS_WRECKED)
 			continue;
 		if(ped->bInVehicle)
 			MenuLeaveVehicle(ped);
-		CVehicle *escort = CCoopModes::EscortBoat(i, lead);
+		CVehicle *escort = CCoopModes::EscortBoat(i, beside);
 		if(escort != nil && !SeatMenuDriver(ped, escort))
 			COOP_LOG("WII coop: could not seat run player %d\n", i + 1);
 	}
@@ -2319,14 +2419,11 @@ void
 EndRun(uint32 now, const char *why)
 {
 	ClearDropMarker();
-	ClearObjectiveMarker();
-	ClearCargoMarker();
+	ClearObjectiveMarkers();
+	ClearCargoMarkers();
 	ReleasePursuers();
 	ReleaseEscorts();
-	if(s_run.boat != nil){
-		s_run.boat->CleanUpOldReference((CEntity**)&s_run.boat);
-		s_run.boat = nil;
-	}
+	SetRunBoat(nil);
 	// A lead boat the menu made is a loaner and goes back with the run; a
 	// player's own boat was never in this slot and is left alone.
 	ReleaseLoaner(0);
@@ -2334,32 +2431,36 @@ EndRun(uint32 now, const char *why)
 	s_run.resultAt = now;
 	s_run.resultKind = strcmp(why, "delivered") == 0 ? 1 : 2;
 	s_run.rearmAt = now + kRearmMs;
-	s_run.unloadSince = 0;
+	ClearLegCrates();
 	s_run.crewLostAt = 0;
 	COOP_LOG("WII coop: smuggling run off (%s)\n", why);
 }
 
+// One boat has unloaded in the ring.  The pay is the party's, and each boat
+// that gets its crate there earns it: three boats make three times the money of
+// one, which is what a crew is for.
 void
-CompleteDrop(uint32 now, CVehicle *boat)
+DeliverCrate(int player)
 {
-	// The pay is the party's, and the boats that kept up are what earn it.
-	//
-	// The escort is measured against the boat carrying the crate, because
-	// that is the boat the escort's job is about -- and it is the boat the
-	// screen tells the escort to stay near.  It used to be measured against
-	// the lead boat, so the two numbers disagreed: the screen said "cover,
-	// you are 120 metres off" while the pay said "you are 20 metres off,
-	// here is your fifty dollars".
-	CVehicle *crewBoat = s_run.carrier >= 0 ? BoatOfPlayer(s_run.carrier, boat) : nil;
-	if(crewBoat == nil)
-		crewBoat = boat;
-	CWorld::Players[CWorld::PlayerInFocus].m_nMoney += kDropPay + kEscortPay*CountEscorts(crewBoat);
-	// The drop is paid: the crate is in the ring and the run moves on.
+	s_run.loaded[player] = false;
+	s_run.delivered[player] = true;
+	s_run.unloadBoat[player] = -1;
+	s_run.unloadSince[player] = 0;
+	ClearObjectiveMarker(player);
+	ClearCargoMarker(player);
+	CWorld::Players[CWorld::PlayerInFocus].m_nMoney += kDropPay;
 	ModeSound(SOUND_PICKUP_MONEY);
-	s_run.carrier = -1;
-	s_run.unloadBoat = -1;
-	ClearObjectiveMarker();
-	ClearCargoMarker();
+	COOP_LOG("WII coop: player %d unloaded\n", player + 1);
+}
+
+// Every crate of the leg that is still owed has been unloaded: the leg is
+// done, and the run moves on to the next drop.
+void
+CompleteDrop(uint32 now)
+{
+	ClearObjectiveMarkers();
+	ClearCargoMarkers();
+	ClearLegCrates();
 	CPlayerPed *lead = FindPlayerPed();
 	if(lead != nil && lead->m_pWanted != nil && lead->m_pWanted->GetWantedLevel() < 3)
 		lead->m_pWanted->SetWantedLevel(lead->m_pWanted->GetWantedLevel() + 1);
@@ -2381,16 +2482,18 @@ CompleteDrop(uint32 now, CVehicle *boat)
 
 	ClearDropMarker();
 	s_run.drop = s_run.dropPos[s_run.leg];
-	s_run.unloadSince = 0;
 	PlaceDropMarker();
-	// The partner joins on the second drop.  A boat that has already been sent
-	// is not replaced if the escort put it down; the pair is the run's heat,
-	// not an endless supply.
+	// The second Predator joins on the second drop.  A boat that has already
+	// been sent is not replaced if the crew put it down; the pair is the run's
+	// heat, not an endless supply.
 	//
 	// The second Predator is not spawned here.  It used to be, on the one
 	// frame the second drop began, and if the model was not loaded or there
 	// was no water near the boat it never came at all.  The run asks for it
 	// every frame until it turns up.
+	//
+	// Neither are the crates laid out here: the next frame does it, after
+	// SeatRunCrew has given a boat to anyone who lost theirs.
 }
 
 void
@@ -2405,45 +2508,32 @@ UpdateRun(uint32 now)
 		return;
 	}
 
-	// The lead boat is the run: while it exists and its skipper is in it the run
-	// goes on; lost, wrecked, or left empty for a moment and it is over.  The
-	// partners' boats are not the run's to keep -- a partner who is down or has
-	// left is simply not in the crew -- and are handed back with it.
-	CVehicle *boat = s_run.boat;
+	// The run is the crew's, not any one boat's: it goes on while anybody is at
+	// the wheel of a boat.  A boat that is sunk takes its crate with it and its
+	// player swims until the next leg, when a new boat is made for them; the
+	// others sail on.  It used to be tied to player 1's boat -- lose it, or step
+	// ashore for five seconds, and the run was over for everybody -- and the
+	// partner only ever covered for whoever carried the one crate.
+	CVehicle *boat = CrewReferenceBoat();
+	SetRunBoat(boat);
 	if(boat == nil){
-		EndRun(now, "boat lost");
-		return;
-	}
-	if(boat->GetStatus() == STATUS_WRECKED){
-		EndRun(now, "boat wrecked");
-		return;
-	}
-
-	CPlayerPed *skipper = CCoop::GetPlayerPed(0);
-	// The skipper has to be alive and in a boat; which boat is their own.
-	// The run follows the skipper.  It used to be tied to the boat the run
-	// started in, so climbing into the other boat -- the most natural thing
-	// in the world to do when the crate is in it -- left the skipper out of
-	// the run, and the run over five seconds later.
-	const bool skipperAshore = skipper == nil || skipper->DyingOrDead() ||
-		skipper->m_nPedState == PED_ARRESTED || !skipper->bInVehicle;
-	if(skipperAshore){
 		if(s_run.crewLostAt == 0){
 			s_run.crewLostAt = now;
 		}else if(now - s_run.crewLostAt >= kCrewGraceMs){
-			EndRun(now, "skipper ashore");
+			EndRun(now, "crew lost");
 			return;
 		}
 		// A halt while nobody is aboard does not keep counting towards an
 		// unload.
-		s_run.unloadSince = 0;
-		UpdatePursuers(now, boat);
+		for(int player = 0; player < NUMPLAYERS; player++)
+			s_run.unloadSince[player] = 0;
+		UpdatePursuers(now);
 		return;
 	}
 	s_run.crewLostAt = 0;
 
-	// One Predator from the first leg: player 1 has heat on the way to the
-	// crate, so player 2 has something to cover from the start.  After this the
+	// One Predator from the first leg: the crew has heat on the way to the
+	// crates, so there is something to cover from the start.  After this the
 	// drops bring the rest of the heat.
 	if(!s_run.firstHeat && s_run.leg == 0){
 		SpawnPursuer(now, boat, 0);
@@ -2459,86 +2549,96 @@ UpdateRun(uint32 now)
 	if(s_run.leg >= 1)
 		SpawnPursuer(now, boat, 1);
 
+	// A leg begins with a boat for everyone who is up and a crate for each boat.
 	if(!s_run.cargoPlanned){
-		PlanCargoForLeg(boat);
+		SeatRunCrew(boat);
+		PlanCargoForLeg();
 		s_run.cargoPlanned = true;
-		ClearCargoMarker();
+		ClearObjectiveMarkers();
+		ClearCargoMarkers();
 	}
 
-	// The cargo: both boats race for the crate; the first within reach carries
-	// it, and the cops chase that boat.  If it is lost -- the carrier's boat is
-	// wrecked or left -- it floats where it was and the other boat can take it.
-	CVehicle *carrierBoat = nil;
-	if(s_run.carrier >= 0){
-		carrierBoat = BoatOfPlayer(s_run.carrier, boat);
-		if(carrierBoat == nil){
-			s_run.carrier = -1;
-			s_run.unloadSince = 0;
-			s_run.unloadBoat = -1;
-			// The crate goes back to where it was planned, which is water,
-			// and not to where the boat happened to die, which might be a
-			// beach.  It used to stay with the wreck, where the other boat
-			// could not reach it and the run could not end.
-			s_run.cargoPos[s_run.leg] = s_run.cargoPlan[s_run.leg];
-			ClearObjectiveMarker();
-			ClearCargoMarker();
+	// The cargo: every boat fetches its own crate and takes it to the ring, and
+	// the cops chase whichever loaded boat is nearest.  A boat that is lost
+	// during the leg -- sunk, or left -- takes its crate with it, and the leg goes
+	// on without that player; they are not owed a delivery, and have a boat and
+	// a crate again on the next leg.
+	for(int player = 0; player < NUMPLAYERS; player++){
+		if(!s_run.hasCrate[player] || s_run.delivered[player]){
+			ClearObjectiveMarker(player);
+			ClearCargoMarker(player);
+			s_run.unloadSince[player] = 0;
+			continue;
+		}
+		CVehicle *crewBoat = BoatOfPlayer(player);
+		if(crewBoat == nil){
+			s_run.hasCrate[player] = false;
+			s_run.loaded[player] = false;
+			s_run.unloadBoat[player] = -1;
+			s_run.unloadSince[player] = 0;
+			ClearObjectiveMarker(player);
+			ClearCargoMarker(player);
+			COOP_LOG("WII coop: player %d lost their boat, and their cargo\n", player + 1);
+			continue;
+		}
+
+		if(!s_run.loaded[player] &&
+		   (crewBoat->GetPosition() - s_run.cargoPos[player]).Magnitude2D() < kCargoRadius){
+			s_run.loaded[player] = true;
+			s_run.unloadBoat[player] = -1;
+			s_run.unloadSince[player] = 0;
+			ClearCargoMarker(player);
+			COOP_LOG("WII coop: player %d has the cargo\n", player + 1);
+		}
+
+		UpdateObjectiveMarker(player, s_run.loaded[player] ? crewBoat : nil);
+		UpdateCargoMarker(player, !s_run.loaded[player]);
+		if(!s_run.loaded[player]){
+			RegisterCargoCorona(player);
+			s_run.unloadBoat[player] = -1;
+			s_run.unloadSince[player] = 0;
+			continue;
+		}
+
+		// A boat unloads its own crate, and it has to hold still in the ring to
+		// do it.  The others' unloading goes on beside it.
+		const int32 handle = CPools::GetVehiclePool()->GetIndex(crewBoat);
+		if(handle != s_run.unloadBoat[player]){
+			s_run.unloadBoat[player] = handle;
+			s_run.unloadSince[player] = 0;
+		}
+		if(BoatInDropRing(crewBoat)){
+			if(s_run.unloadSince[player] == 0)
+				s_run.unloadSince[player] = now;
+			else if(now - s_run.unloadSince[player] >= kUnloadMs)
+				DeliverCrate(player);
 		}else{
-			// Remember where it would be dropped if this boat goes.
-			s_run.cargoPos[s_run.leg] = carrierBoat->GetPosition();
-		}
-	}
-	if(s_run.carrier < 0){
-		int bestPlayer = -1;
-		float bestDist = kCargoRadius;
-		for(int player = 0; player < NUMPLAYERS; player++){
-			CVehicle *candidate = BoatOfPlayer(player, boat);
-			if(candidate == nil)
-				continue;
-			const float dist = (candidate->GetPosition() - s_run.cargoPos[s_run.leg]).Magnitude2D();
-			if(dist < bestDist){
-				bestDist = dist;
-				bestPlayer = player;
-			}
-		}
-		if(bestPlayer >= 0){
-			s_run.carrier = bestPlayer;
-			carrierBoat = BoatOfPlayer(bestPlayer, boat);
-			s_run.unloadSince = 0;
-			s_run.unloadBoat = -1;
-			ClearCargoMarker();
-			COOP_LOG("WII coop: player %d has the cargo\n", bestPlayer + 1);
+			s_run.unloadSince[player] = 0;
 		}
 	}
 
-	UpdateObjectiveMarker(carrierBoat);
-	UpdateCargoMarker(s_run.carrier < 0);
-	if(s_run.carrier < 0)
-		RegisterCargoCorona();
-
-	// Only the boat carrying the crate unloads it, and it has to hold still in
-	// the ring.  The other boat's job is to keep the police off it.
-	if(carrierBoat != nil){
-		const int32 handle = CPools::GetVehiclePool()->GetIndex(carrierBoat);
-		if(handle != s_run.unloadBoat){
-			s_run.unloadBoat = handle;
-			s_run.unloadSince = 0;
+	// The leg is done when every crate that is still owed is in the ring.
+	int owed = 0;
+	int unloaded = 0;
+	for(int player = 0; player < NUMPLAYERS; player++){
+		if(!s_run.hasCrate[player])
+			continue;
+		if(s_run.delivered[player])
+			unloaded++;
+		else
+			owed++;
+	}
+	if(owed == 0){
+		if(unloaded > 0){
+			CompleteDrop(now);
+			return;
 		}
-		if(BoatInDropRing(carrierBoat)){
-			if(s_run.unloadSince == 0)
-				s_run.unloadSince = now;
-			else if(now - s_run.unloadSince >= kUnloadMs){
-				CompleteDrop(now, boat);
-				return;
-			}
-		}else{
-			s_run.unloadSince = 0;
-		}
-	}else{
-		s_run.unloadBoat = -1;
-		s_run.unloadSince = 0;
+		// Every crate of the leg went down with its boat, and somebody is
+		// still afloat: lay the leg out again, with new boats for the rest.
+		s_run.cargoPlanned = false;
 	}
 
-	UpdatePursuers(now, carrierBoat != nil ? carrierBoat : boat);
+	UpdatePursuers(now);
 	RegisterDropCorona();
 }
 
@@ -2605,9 +2705,15 @@ RegisterObjectiveBeacons(void)
 				CRGBA(255, 90, 80, 255), 3.5f);
 	}
 
+	// The ring is always marked; each crate not yet aboard is marked in the colour
+	// of the player it belongs to.
 	if(s_run.active){
-		const CVector at = s_run.carrier >= 0 ? s_run.drop : s_run.cargoPos[s_run.leg];
-		RegisterBeacon((uintptr)&s_run + 0x100, at, CRGBA(255, 190, 90, 255), 4.0f);
+		RegisterBeacon((uintptr)&s_run + 0x100, s_run.drop, CRGBA(255, 190, 90, 255), 4.0f);
+		for(int i = 0; i < NUMPLAYERS; i++){
+			if(s_run.hasCrate[i] && !s_run.loaded[i] && !s_run.delivered[i])
+				RegisterBeacon((uintptr)&s_run + 0x110 + i*8, s_run.cargoPos[i],
+					kCoopColours[i], 3.0f);
+		}
 	}
 
 	if(s_derby.active && !s_derby.finished)
@@ -5977,7 +6083,7 @@ DrawExplainer(uint32 now)
 {
 	static const char *const kLines[EXPLAIN_COUNT] = {
 		"CHASE THE RADAR BLIP. ONE DRIVES, ONE SHOOTS THE DRIVER. STOP IT OR WRECK IT. SIREN OFF TO QUIT",
-		"RACE FOR THE CARGO. FIRST TO THE CRATE CARRIES IT TO THE RING; THE OTHER COVERS WITH SMG/RAM. 3 DROPS. P1 ASHORE QUITS",
+		"EVERY BOAT FETCHES ITS OWN CRATE AND UNLOADS IT IN THE RING. 3 DROPS. SINK THE POLICE FOR CASH",
 		"RAMMING ONLY, NO SHOOTING. LAST CAR IN THE RING WINS THE ROUND. FIRST TO 2",
 		"EVERY RACER DRIVES THREE LAPS OF FOUR GATES. FIRST TO THREE LAPS WINS. NOT WHILE WANTED",
 		"THE CHIP COMES UP BEFORE THE BEAT. PRESS THE BUTTON AS IT LANDS. MOST HITS WINS. NOT WHILE WANTED",
@@ -6289,7 +6395,11 @@ ObjectiveForPlayer(int player, CVector &target)
 		return true;
 	}
 	if(s_run.active){
-		target = s_run.carrier >= 0 ? s_run.drop : s_run.cargoPos[s_run.leg];
+		// Your crate until it is aboard, the ring after.  A player with no crate
+		// this leg is with the others at the ring.
+		const bool fetching = s_run.hasCrate[player] && !s_run.loaded[player] &&
+			!s_run.delivered[player];
+		target = fetching ? s_run.cargoPos[player] : s_run.drop;
 		return true;
 	}
 	if(s_derby.active && !s_derby.finished){
@@ -6378,15 +6488,20 @@ DrawObjectiveMarks(void)
 			CPlayerPed *ped = CCoop::GetPlayerPed(i);
 			if(ped == nil)
 				continue;
+			// What each player is doing about their own crate.  A player with
+			// no crate this leg is still afloat and covering the others, or
+			// in the water until the next leg gives them a boat.
 			const char *role;
-			if(i == 0)
-				role = "SKIPPER";
-			else if(s_run.carrier == i)
-				role = "CARRIER";
-			else if(ped->bInVehicle && ped->m_pMyVehicle != nil && ped->m_pMyVehicle->pDriver == ped)
-				role = "ESCORT";
-			else
+			if(s_run.hasCrate[i] && s_run.delivered[i])
+				role = "DELIVERED";
+			else if(s_run.hasCrate[i] && s_run.loaded[i])
+				role = "TO THE DROP";
+			else if(s_run.hasCrate[i])
+				role = "FETCH CARGO";
+			else if(BoatOfPlayer(i) != nil)
 				role = "COVER";
+			else
+				role = "NO BOAT";
 			DrawPlayerRole(i, role);
 		}
 	}
@@ -6400,11 +6515,14 @@ DrawObjectiveMarks(void)
 	}
 
 	if(s_run.active){
-		if(s_run.carrier >= 0)
-			DrawObjectiveTag(s_run.drop, 0, "DROP", CRGBA(255, 190, 90, 255), 1.0f);
-		else
-			DrawObjectiveTag(s_run.cargoPos[s_run.leg], 0, "CARGO",
-				CRGBA(255, 220, 90, 255), 1.0f);
+		DrawObjectiveTag(s_run.drop, 0, "DROP", CRGBA(255, 190, 90, 255), 1.0f);
+		for(int i = 0; i < NUMPLAYERS; i++){
+			if(!s_run.hasCrate[i] || s_run.loaded[i] || s_run.delivered[i])
+				continue;
+			char name[16];
+			sprintf(name, "P%d CARGO", i + 1);
+			DrawObjectiveTag(s_run.cargoPos[i], 0, name, kCoopColours[i], 0.8f);
+		}
 	}
 
 	if(s_derby.active && !s_derby.finished)
@@ -6541,72 +6659,60 @@ DrawModeMarks(uint32 now)
 	// The cop shift: the streak, the case's clock, and what the last case came to.
 	DrawShiftMarks(now);
 
-	// The smuggling run: which drop, when the boat is unloading, and how many
-	// boats are keeping up -- each of them pays at the drop.
+	// The smuggling run: which drop, how many of the crates have been loaded and
+	// how many unloaded, and when a boat is unloading.
 	if(s_run.active){
-		const int crew = 1 + (s_run.boat != nil ? CountEscorts(s_run.boat) : 0);
-		CVehicle *carrierBoat = nil;
-		if(s_run.carrier >= 0 && s_run.boat != nil)
-			carrierBoat = BoatOfPlayer(s_run.carrier, s_run.boat);
-		if(s_run.unloadSince != 0)
-			sprintf(line, "UNLOADING %d/%d  CREW %d", s_run.leg + 1, kDrops, crew);
-		else if(carrierBoat != nil)
-			sprintf(line, "DROP %d/%d  P%d HAS CARGO  CREW %d",
-				s_run.leg + 1, kDrops, s_run.carrier + 1, crew);
-		else
-			sprintf(line, "DROP %d/%d  RACE FOR CARGO  CREW %d", s_run.leg + 1, kDrops, crew);
-		// A police boat going down is the escort's job done, and the screen
+		const int crates = CountFlags(s_run.hasCrate);
+		int aboard = 0;
+		for(int i = 0; i < NUMPLAYERS; i++)
+			if(s_run.hasCrate[i] && (s_run.loaded[i] || s_run.delivered[i]))
+				aboard++;
+		const int unloaded = CountFlags(s_run.delivered);
+		sprintf(line, "%s %d/%d  LOADED %d/%d  UNLOADED %d/%d",
+			AnyUnloading() ? "UNLOADING" : "DROP", s_run.leg + 1, kDrops,
+			aboard, crates, unloaded, crates);
+		// A police boat going down is the crew's job done, and the screen
 		// should say so: the money goes into a wallet nobody is watching.
 		if(s_run.policeDownAt != 0 && now - s_run.policeDownAt < 3000)
 			sprintf(line + strlen(line), "  POLICE DOWN");
-		DrawStatus(line, s_run.unloadSince != 0 ? CRGBA(255, 200, 90, 255) : white);
+		DrawStatus(line, AnyUnloading() ? CRGBA(255, 200, 90, 255) : white);
 
-		// The carrier has the drop to steer for and the other boat has to stay
-		// with it.  Before the pickup the same line gives both boats their
-		// distance to the crate, because the race for it is the job.
-		if(s_run.boat != nil){
-			char sub[96];
-			bool away = false;
-			if(carrierBoat != nil){
-				const float dropDist = (carrierBoat->GetPosition() - s_run.drop).Magnitude2D();
-				sprintf(sub, "DROP IN %dm", (int)dropDist);
-				for(int i = 0; i < NUMPLAYERS; i++){
-					if(i == s_run.carrier)
-						continue;
-					CVehicle *escort = BoatOfPlayer(i, s_run.boat);
-					if(escort == nil)
-						continue;
-					const float dist = (escort->GetPosition() - carrierBoat->GetPosition()).Magnitude2D();
-					char part[24];
-					sprintf(part, "  P%d COVER %dm", i + 1, (int)dist);
-					strcat(sub, part);
-					away = away || dist > kEscortRange;
-				}
+		// Where each boat stands: the distance to its crate before it has one,
+		// to the ring after, and DONE once it has unloaded.  A player with no
+		// crate this leg is not in it.
+		char sub[96];
+		sub[0] = '\0';
+		for(int i = 0; i < NUMPLAYERS; i++){
+			if(!s_run.hasCrate[i])
+				continue;
+			char part[24];
+			if(s_run.delivered[i]){
+				sprintf(part, "P%d DONE  ", i + 1);
 			}else{
-				sprintf(sub, "CARGO");
-				for(int i = 0; i < NUMPLAYERS; i++){
-					CVehicle *boat = BoatOfPlayer(i, s_run.boat);
-					if(boat == nil)
-						continue;
-					const float dist = (boat->GetPosition() - s_run.cargoPos[s_run.leg]).Magnitude2D();
-					char part[24];
-					sprintf(part, "  P%d %dm", i + 1, (int)dist);
-					strcat(sub, part);
-				}
+				CVehicle *crewBoat = BoatOfPlayer(i);
+				if(crewBoat == nil)
+					continue;
+				const CVector &to = s_run.loaded[i] ? s_run.drop : s_run.cargoPos[i];
+				sprintf(part, "P%d %s %dm  ", i + 1, s_run.loaded[i] ? "DROP" : "CARGO",
+					(int)(crewBoat->GetPosition() - to).Magnitude2D());
 			}
-			// The chase is only a cover job if the crew can see it coming.
-			const CVector chased = carrierBoat != nil ? carrierBoat->GetPosition() :
-				s_run.boat->GetPosition();
-			const float policeDist = NearestPursuerDistance(chased);
+			strcat(sub, part);
+		}
+		// The chase is only a cover job if the crew can see it coming.
+		bool away = false;
+		CVehicle *chased = s_run.boat != nil ? ChaseTarget(s_run.boat->GetPosition()) : nil;
+		if(chased != nil){
+			const float policeDist = NearestPursuerDistance(chased->GetPosition());
 			if(policeDist >= 0.0f && policeDist <= kPursuerWarnRange){
 				char part[24];
-				sprintf(part, "  POLICE %dm", (int)policeDist);
+				sprintf(part, "POLICE %dm", (int)policeDist);
 				strcat(sub, part);
-				away = away || policeDist <= kPursuerFireRange;
+				away = policeDist <= kPursuerFireRange;
 			}
+		}
+		if(sub[0] != '\0')
 			PrintCentred(SCREEN_WIDTH*0.5f, SCREEN_SCALE_Y(58.0f), sub,
 				away ? CRGBA(255, 200, 90, 255) : white, 0.45f, 0.7f);
-		}
 	}
 
 	// A run that just ended leaves its result on screen for a moment; the HUD
@@ -7582,15 +7688,16 @@ CCoopModes::Init(void)
 	memset(&s_run, 0, sizeof(s_run));
 	// A cleared blip has to read as "none": id 0 is a real blip.
 	s_run.blip = -1;
-	s_run.cargoBlip = -1;
-	s_run.objectiveBlip = -1;
-	s_run.objectiveHandle = -1;
+	for(int i = 0; i < NUMPLAYERS; i++){
+		s_run.cargoBlip[i] = -1;
+		s_run.objectiveBlip[i] = -1;
+		s_run.objectiveHandle[i] = -1;
+		s_run.unloadBoat[i] = -1;
+	}
 	s_run.pursuerBlip[0] = -1;
 	s_run.pursuerBlip[1] = -1;
 	s_run.cargoPlanned = false;
 	s_run.firstHeat = false;
-	s_run.carrier = -1;
-	s_run.unloadBoat = -1;
 
 	for(int i = 0; i < NUMPLAYERS; i++){
 		if(s_derby.loaner[i] != nil)
@@ -7778,12 +7885,12 @@ CCoopModes::OnDuty(CEntity *criminal, CEntity *victim, bool gunfire)
 CVehicle *
 CCoopModes::EscortBoat(int player, CVehicle *lead)
 {
-	if(!s_run.active || lead == nil || lead != s_run.boat || player < 1 || player >= NUMPLAYERS)
+	if(!s_run.active || lead == nil || !lead->IsBoat() || player < 0 || player >= NUMPLAYERS)
 		return nil;
 	if(lead->GetStatus() == STATUS_WRECKED || !CStreaming::HasModelLoaded(lead->GetModelIndex()))
 		return nil;
 
-	// The one this partner was given before, if it is still afloat, empty, and
+	// The one this player was given before, if it is still afloat, empty, and
 	// with the lead; a retry after a failed arrival must not make a boat each
 	// time.
 	CVehicle *old = s_run.escort[player];
@@ -7798,9 +7905,9 @@ CCoopModes::EscortBoat(int player, CVehicle *lead)
 	if(!FindEscortSpot(player, lead, spot))
 		return nil;
 
-	// The same model as the lead's, which is in memory because the lead is in
+	// The same model as the lead's, which is in memory because somebody is in
 	// it.  A mission boat, locked and with nobody in it, made the way the
-	// Predators are; the partner is put at its wheel by the caller.
+	// Predators are; the player is put at its wheel by the caller.
 	CBoat *boat = new CBoat(lead->GetModelIndex(), MISSION_VEHICLE);
 	if(boat == nil)
 		return nil;
@@ -7893,39 +8000,25 @@ CCoopModes::Running(void)
 bool
 CCoopModes::FreeRoam(void)
 {
-	// The cop shift, cops & robbers and the smuggling run are all pursuits:
-	// the wall that holds the party together has to stand aside or nobody can
-	// outrun anybody, and an escort boat must be able to race the lead to a
-	// crate instead of being towed back at 50 m.  The RC race needs the same
-	// room: a toy can be a hundred metres from player 1 on the far side of the
-	// ring, and the leash must not pull it back mid-lap.  King of the Hill is a
-	// fight over a 12 m ring; two players at opposite edges are already at the
-	// walking tether's limit, so the wall must not settle the fight for them.
-	// See CCoop::LimitSeparation and NeedsRegroup.
-	return s_shift.active || s_run.active || s_cnr.active ||
+	// The cop shift and cops & robbers are pursuits: the wall that holds the
+	// party together has to stand aside or nobody can outrun anybody.  The RC
+	// race needs the same room: a toy can be a hundred metres from player 1 on
+	// the far side of the ring, and the leash must not pull it back mid-lap.
+	// King of the Hill is a fight over a 12 m ring; two players at opposite
+	// edges are already at the walking tether's limit, so the wall must not
+	// settle the fight for them.  The smuggling run is not on the list: its
+	// crates lie together and its ring is shared, so nobody has a reason to
+	// leave the others, and the leash keeps the boats within the shared
+	// camera's reach.  See CCoop::LimitSeparation and NeedsRegroup.
+	return s_shift.active || s_cnr.active ||
 	       s_rc.active || s_koth.active;
 }
 
 bool
 CCoopModes::CameraHint(CVector &target)
 {
-	// The cargo carrier is the thing the escort has to keep in view; without
-	// this the shared camera can stay with the lead boat while the partner
-	// carries the crate off the side of the screen.
-	if(s_run.active){
-		if(s_run.carrier >= 0 && CCoop::GetPlayerPed(s_run.carrier) != nil){
-			target = PlayerCoors(s_run.carrier);
-			return true;
-		}
-		// Otherwise the lead boat.  The escorts are allowed eighty metres of
-		// spread -- the range at which a boat still counts as crew -- and the
-		// shared camera cannot frame that, so the view leans toward the boat
-		// everybody is trying to keep up with.
-		if(s_run.boat != nil){
-			target = s_run.boat->GetPosition();
-			return true;
-		}
-	}
+	// The smuggling run needs no hint: the boats keep together, and the shared
+	// camera frames the party.
 	if(!s_cnr.active || s_cnr.finished)
 		return false;
 	if(s_cnr.carrier >= 0 && CCoop::GetPlayerPed(s_cnr.carrier) != nil)
