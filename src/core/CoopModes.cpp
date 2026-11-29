@@ -2178,6 +2178,10 @@ ChaseTarget(const CVector &from)
 		for(int player = 0; player < NUMPLAYERS; player++){
 			if(pass == 0 && !s_run.loaded[player])
 				continue;
+			/* The fallback pass must still respect the comment above: a boat
+			 * that already unloaded, or lost its crate, is out of the hunt. */
+			if(pass == 1 && (s_run.delivered[player] || !s_run.hasCrate[player]))
+				continue;
 			CVehicle *boat = BoatOfPlayer(player);
 			if(boat == nil)
 				continue;
