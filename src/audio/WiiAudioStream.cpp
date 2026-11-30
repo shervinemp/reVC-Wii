@@ -262,9 +262,16 @@ WiiAudioStream::Service()
 void
 WiiAudioStream::SetLoop(bool loop)
 {
-	if(loop && !m_loop && m_decoderEnded)
+	/* Enabling loop on a stream that already finished must restart playback;
+	 * clearing the flag alone left m_playing=false and the stream silent. */
+	bool restart = loop && !m_loop && m_decoderEnded && m_playing;
+	if(loop && !m_loop && m_decoderEnded){
 		m_decoderEnded = false;
+		m_finishLogged = false;
+	}
 	m_loop = loop;
+	if(restart && !BeginVoice())
+		m_playing = false;
 }
 
 void
