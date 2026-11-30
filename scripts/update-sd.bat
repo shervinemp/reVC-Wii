@@ -21,7 +21,7 @@ if not exist "%BASH%" (
     echo ERROR: MSYS2 bash not found.
     exit /b 1
 )
-"%BASH%" -lc "source /etc/profile.d/devkit-env.sh; export PATH=/opt/devkitpro/portlibs/wii/bin:/opt/devkitpro/devkitPPC/bin:$PATH; cd /c/Users/vhoda/Desktop/revc-wii && powerpc-eabi-cmake -S . -B build-wii -DREVC_VENDORED_LIBRW=ON -DWII_GAME_BOOT=ON -DCMAKE_DEPENDS_USE_COMPILER=FALSE && cmake --build build-wii -j4"
+"%BASH%" -lc "source /etc/profile.d/devkit-env.sh; export PATH=/opt/devkitpro/portlibs/wii/bin:/opt/devkitpro/devkitPPC/bin:$PATH; cd /d "%~dp0.." && powerpc-eabi-cmake -S . -B build-wii -DREVC_VENDORED_LIBRW=ON -DWII_GAME_BOOT=ON -DCMAKE_DEPENDS_USE_COMPILER=FALSE && cmake --build build-wii -j4"
 if errorlevel 1 (
     echo ERROR: build failed.
     exit /b 1
