@@ -301,6 +301,11 @@ const uint32 kDerbyMinAwardMs = 5000;
 const uint32 kDerbyRearmMs = 10000;
 const uint32 kDerbyHornHoldMs = 600;	// the horn is held, not tapped
 const int kDerbyWinsNeeded = 2;
+// A bell refused this many times (a minute) brings the parked stragglers back
+// into the ring.  The co-op design already brings an idle partner back in free
+// roam -- "nobody can be pinned for good" -- and the alternative here is the
+// match cap ending a match nobody was racing.
+const unsigned int kDerbyBringBackBells = 6;
 
 // The derby: a ring drawn wherever the party parked, the running order, and
 // the cars the mod provided for anyone who needed one.
@@ -324,6 +329,7 @@ struct DerbyState
 	int matchWinner;
 	uint32 hornSince[NUMPLAYERS];	// the horn has been held this long
 	CVehicle *loaner[NUMPLAYERS];
+	unsigned int bells;	// bells refused since the last round started
 };
 DerbyState s_derby;
 
@@ -3221,6 +3227,7 @@ StartDerby(uint32 now, const CVector &centre)
 	s_derby.round = 0;
 	s_derby.roundStartAt = 0;
 	s_derby.matchWinner = -1;
+	s_derby.bells = 0;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		s_derby.roundWins[i] = 0;
 		s_derby.running[i] = false;
@@ -3294,6 +3301,31 @@ GiveDerbyLoaners(void)
 	}
 }
 
+// A partner parked outside the ring keeps the bell refused for ever, and the
+// match cap is then the only thing that ends the match.  Put them back in the
+// ring instead -- their own car where they are the driver of one, themselves
+// otherwise -- in distinct spots so two do not land on each other.
+void
+BringStragglersBack(void)
+{
+	for(int i = 0; i < NUMPLAYERS; i++){
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(ped == nil || s_derby.running[i])
+			continue;
+		const float angle = PI * 0.5f * (float)i;
+		const CVector at = s_derby.centre + CVector(Cos(angle), Sin(angle), 0.0f)*5.0f;
+		CVehicle *veh = (ped->bInVehicle && ped->m_pMyVehicle != nil) ?
+			ped->m_pMyVehicle : nil;
+		if(veh != nil && veh->pDriver == ped){
+			MenuPlaceCar(veh, at, veh->GetForward().Heading());
+			COOP_LOG("WII coop: derby put player %d's car back in the ring\n", i + 1);
+		}else if(veh == nil){
+			MenuPlacePed(ped, at, ped->GetForward().Heading());
+			COOP_LOG("WII coop: derby put player %d back in the ring\n", i + 1);
+		}
+	}
+}
+
 void
 StartDerbyRound(uint32 now)
 {
@@ -3342,7 +3374,13 @@ StartDerbyRound(uint32 now)
 			s_derby.counting = true;
 			s_derby.countdownAt = now + kDerbyIntermissionMs;
 			GiveDerbyLoaners();
-			COOP_LOG("WII coop: derby waiting for a car (%d in the ring)\n", running);
+			const unsigned int bells = ++s_derby.bells;
+			if(bells >= kDerbyBringBackBells){
+				s_derby.bells = 0;
+				BringStragglersBack();
+			}
+			COOP_LOG("WII coop: derby waiting for a car (%d in the ring, bell %u)\n",
+			         running, bells);
 			return;
 		}
 		// Nobody to race; the match goes to whoever has wins.
@@ -3354,6 +3392,7 @@ StartDerbyRound(uint32 now)
 	// first real round after a wait was announced as round six.
 	s_derby.round++;
 	s_derby.roundStartAt = now;
+	s_derby.bells = 0;
 	COOP_LOG("WII coop: derby round %d\n", s_derby.round);
 }
 
