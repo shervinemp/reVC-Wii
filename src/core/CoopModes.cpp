@@ -3076,6 +3076,8 @@ MenuPlaceCar(CVehicle *car, const CVector &at, float heading)
 	car->bEngineOn = true;
 }
 
+#define WII_PITCH_FIX_WHEELCONTACT 1
+
 // Candidate fixes for the "menu-seated car does not move" diagnostic.  Every
 // branch below is compiled out by default; DOLPHIN-DEBUGGING.md, "Why a
 // menu-seated car may not move", says which branch of the decision tree each

@@ -17,6 +17,7 @@
 #include "PlayerPed.h"
 #include "Timer.h"
 #include "Vehicle.h"
+#include "Automobile.h"
 #include "WiiPad.h"
 #include "SeekMath.h"
 #include "WiiPointerAim.h"
@@ -2529,7 +2530,11 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		//   acc > 0 but gas 0          -> the car zeroed it itself (ped state, brake)
 		//   gas > 0, upz < 0.7         -> the car is not on its wheels
 		//   gas > 0, upz ~ 1, speed 0  -> thrust is not reaching the ground
-		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f cross=%d acc=%d gas=%.2f gear=%d eng=%d hb=%d speed=%.2f upz=%.2f z=%.2f status=%d pedstate=%d at t=%u\n",
+		bool groundFound = false;
+		const float groundZ = veh != nullptr ?
+			CWorld::FindGroundZFor3DCoord(veh->GetPosition().x, veh->GetPosition().y, veh->GetPosition().z + 5.0f, &groundFound) : 0.0f;
+		CAutomobile *auto_ = (veh != nullptr && veh->IsCar()) ? (CAutomobile*)veh : nullptr;
+		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f cross=%d acc=%d gas=%.2f gear=%d eng=%d hb=%d speed=%.2f upz=%.2f z=%.2f ground=%.2f wheels=%d ratio0=%.2f status=%d pedstate=%d at t=%u\n",
 		           step.player, distance, solution.error*180.0f/PI, solution.steer,
 		           state.Cross, CPad::GetPad(0)->GetAccelerate(),
 		           veh != nullptr ? veh->m_fGasPedal : -1.0f,
@@ -2539,6 +2544,9 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		           veh != nullptr ? veh->GetMoveSpeed().Magnitude() : -1.0f,
 		           veh != nullptr ? veh->GetUp().z : 0.0f,
 		           veh != nullptr ? veh->GetPosition().z : 0.0f,
+		           groundFound ? groundZ : -999.0f,
+		           auto_ != nullptr ? (int)auto_->m_nWheelsOnGround : -1,
+		           auto_ != nullptr ? auto_->m_aSuspensionSpringRatio[0] : -1.0f,
 		           veh != nullptr ? (int)veh->GetStatus() : -1,
 		           ped != nullptr ? (int)ped->m_nPedState : -1, t);
 	}
