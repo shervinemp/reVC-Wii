@@ -4476,6 +4476,14 @@ UpdatePitch(uint32 now)
 		CVehicle *touchCar = nil;
 		if(!PlayerInPitchCar(i, &touchCar))
 			continue;
+		// A touch is a collision, not just being near the ball: a car parked
+		// on the line used to steal the credit for a ball it never touched.
+		bool contacted = false;
+		for(int k = 0; k < ball->m_nCollisionRecords; k++)
+			if(ball->m_aCollisionRecords[k] == touchCar)
+				contacted = true;
+		if(!contacted)
+			continue;
 		const float dist = (touchCar->GetPosition() - ball->GetPosition()).Magnitude2D();
 		if(dist < bestDist){
 			bestDist = dist;

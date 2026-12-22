@@ -554,6 +554,25 @@ the car's contact is off-centre, and another parked car joins at times (the
 touch read 3 at one point).  Aiming the contact, or pushing from further back
 on the line, is the next cut.
 
+### Aiming the push (REVC-35)
+
+- Touch credit is now a collision, not proximity: a car is credited only
+  when it appears in the ball's collision records that frame.  The parked car
+  had been taking the credit for a ball it never touched.
+- The other cars were parked 12-16 m to the side to clear the ball line
+  (25-40 m was tried first).  Both distances ended the match as "session", so
+  that part was reverted; the rebound off a parked car remains.
+- Ball track in the last two runs: -1510.3 -1090.5 -> -1515.8 -1088.5 ->
+  reset -> -1529.1 -1080.2, speed up to 0.140, touch 0 while the pushing car
+  was in contact.  The closest logged approach to goal1 is 9.5 m (radius is
+  4.5), and no goal line prints.
+
+Next step: the ball is pushed past the goal rather than into it (the push
+vector is a few degrees off and it overshoots in x), and the match can end as
+"session" when the partners' cars are moved.  Aiming the contact from the
+measured car-to-ball offset, without touching the partners' cars, is the next
+cut.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
