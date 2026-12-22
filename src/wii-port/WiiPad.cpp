@@ -1272,6 +1272,23 @@ resolveDevices(void)
 		s_leadChosen = false;
 	}
 
+	// Debug aid (coop-debug worktree only): what each WPAD channel reports,
+	// at most every two seconds.
+	{
+		static u64 s_dbgNext;
+		const u64 now = gettime();
+		if(ticks_to_millisecs(now - s_dbgNext) >= 2000){
+			s_dbgNext = now;
+			for(int channel = 0; channel < WPAD_MAX_WIIMOTES; channel++){
+				u32 expansion = WPAD_EXP_NONE;
+				const bool ready = wiimoteReady(channel, expansion);
+				WiiTraceReport("WII pad dbg: ch%d ready=%d exp=%u playable=%d gc=0x%x\n",
+				               channel, ready ? 1 : 0, expansion,
+				               playable[channel] ? 1 : 0, s_connectedGameCubePads);
+			}
+		}
+	}
+
 	// Player 1: the GameCube pad in port 1, or the first playable Wii Remote to
 	// arrive.  Once a remote is chosen, player 1 keeps that channel while it is
 	// around, so a partner joining later cannot take their character.

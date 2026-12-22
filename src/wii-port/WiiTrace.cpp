@@ -4,6 +4,11 @@
 #include <malloc.h>
 #include <unistd.h>
 
+// Debug run aid: mirror every trace line through SYS_Report so Dolphin's
+// OSReport HLE puts it in dolphin.log.  On real hardware this draws on the
+// framebuffer, so it stays a local debug define, not a build option.
+#define WII_CONSOLE_REPORT 1
+
 #include <gccore.h>
 #include <ogc/lwp.h>
 #include <ogc/lwp_watchdog.h>

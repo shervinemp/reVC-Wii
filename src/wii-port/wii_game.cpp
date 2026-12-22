@@ -228,7 +228,9 @@ selectUserFilesDirectory()
 bool
 initializeVideo()
 {
+	SYS_Report("WII dbg: video init enter\n");
 	VIDEO_Init();
+	SYS_Report("WII dbg: VIDEO_Init done\n");
 	s_renderMode = VIDEO_GetPreferredMode(nullptr);
 	for(void *&frameBuffer : s_frameBuffers){
 		frameBuffer = MEM_K0_TO_K1(SYS_AllocateFramebuffer(s_renderMode));
@@ -245,7 +247,9 @@ initializeVideo()
 	VIDEO_SetBlack(FALSE);
 	VIDEO_SetPostRetraceCallback(onVerticalRetrace);
 	VIDEO_Flush();
+	SYS_Report("WII dbg: pre first WaitVSync\n");
 	VIDEO_WaitVSync();
+	SYS_Report("WII dbg: first WaitVSync done\n");
 	if(s_renderMode->viTVMode & VI_NON_INTERLACE)
 		VIDEO_WaitVSync();
 
@@ -289,6 +293,7 @@ initializeVideo()
 	GX_SetDispCopyGamma(GX_GM_1_0);
 	GX_CopyDisp(s_frameBuffers[1], GX_TRUE);
 	std::printf("[boot] GX framebuffer ready\n");
+	SYS_Report("WII dbg: video init done\n");
 
 	return true;
 }
@@ -1116,6 +1121,8 @@ startFreshGame(bool teardownFirst)
 int
 main(int argc, char **argv)
 {
+	// coop-debug bisect: how far does a DOL get before it wedges?
+	SYS_Report("WII dbg: main entered\n");
 	// Print the banner as the very first area on the television once the
 	// console exists: a build with the wrong devkitPro/libogc pairing then
 	// announces itself (GCC rev mirrors the toolchain install) instead of
