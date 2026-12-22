@@ -54,6 +54,15 @@
 #include "Wanted.h"
 #include "SaveBuf.h"
 
+// Debug-only: where the drive force goes, once a second, for the player's car
+// (REVC-28).  A normal build leaves it out; the coop-debug build defines it.
+#ifdef NINTENDO_WII
+#define WII_DRIVE_DEBUG 1
+#endif
+#ifdef WII_DRIVE_DEBUG
+#include "WiiTrace.h"
+#endif
+
 bool bAllCarCheat;
 
 #if defined ANDROID
@@ -954,6 +963,43 @@ CAutomobile::ProcessControl(void)
 			}
 		}
 
+#ifdef WII_DRIVE_DEBUG
+		// REVC-28: where the drive force goes, once a second, for the player's
+		// car.  The pedal in, the acceleration the transmission computed, the
+		// multiplier it is divided by, the brake/handbrake/static/water gates,
+		// the per-wheel contact timers, and what the car actually did.
+		if(this == FindPlayerVehicle()){
+			static uint32 lastDriveLog;
+			const uint32 driveNow = CTimer::GetTimeInMilliseconds();
+			if(driveNow - lastDriveLog >= 1000){
+				lastDriveLog = driveNow;
+				WiiTraceReport("WII drive: model=%d gas=%.2f brake=%.2f accel=%.5f fmult=%.2f engAcc=%.5f gear=%d chg=%.1f fwd=%.2f burnout=%d hb=%d wheels=%d drive=%d dtype=%c timers=%.1f,%.1f,%.1f,%.1f static=%d waitcol=%d water=%d eng=%d locked=%d frozen=%d statFrames=%d speed=%.4f fric=%.4f coll=%d recs=%d hitwall=%d mass=%.0f t=%u\n",
+				               GetModelIndex(), m_fGasPedal, m_fBrakePedal, acceleration,
+				               m_fForceMultiplier, pHandling->Transmission.fEngineAcceleration,
+				               (int)m_nCurrentGear, m_fChangeGearTime, fwdSpeed,
+				               (int)m_doingBurnout, (int)bIsHandbrakeOn,
+				               (int)m_nWheelsOnGround, (int)m_nDriveWheelsOnGround,
+				               pHandling->Transmission.nDriveType,
+				               m_aWheelTimer[0], m_aWheelTimer[1], m_aWheelTimer[2], m_aWheelTimer[3],
+				               (int)bIsStatic, (int)bIsStaticWaitingForCollision, (int)bIsInWater,
+				               (int)bEngineOn, (int)bIsLocked, (int)bIsFrozen, (int)m_nStaticFrames,
+				               m_vecMoveSpeed.Magnitude(), m_vecMoveFriction.Magnitude(),
+				               (int)bHasCollided,
+				               (int)m_nCollisionRecords, (int)bHasHitWall, m_fMass, driveNow);
+				const CVector &carPos = GetPosition();
+				WiiTraceReport("WII drive geo: base=%.3f z=%.3f colz=%.2f,%.2f,%.2f,%.2f nz=%.2f,%.2f,%.2f,%.2f ratio=%.2f,%.2f,%.2f,%.2f spring=%.2f line=%.2f t=%u\n",
+				               GetDistanceFromCentreOfMassToBaseOfModel(), carPos.z,
+				               m_aWheelColPoints[0].point.z - carPos.z, m_aWheelColPoints[1].point.z - carPos.z,
+				               m_aWheelColPoints[2].point.z - carPos.z, m_aWheelColPoints[3].point.z - carPos.z,
+				               m_aWheelColPoints[0].normal.z, m_aWheelColPoints[1].normal.z,
+				               m_aWheelColPoints[2].normal.z, m_aWheelColPoints[3].normal.z,
+				               m_aSuspensionSpringRatio[0], m_aSuspensionSpringRatio[1],
+				               m_aSuspensionSpringRatio[2], m_aSuspensionSpringRatio[3],
+				               m_aSuspensionSpringLength[0], m_aSuspensionLineLength[0], driveNow);
+			}
+		}
+#endif
+
 		float traction;
 		if(GetStatus() == STATUS_PHYSICS)
 			traction = 0.004f * m_fTraction;
@@ -1397,6 +1443,22 @@ CAutomobile::ProcessControl(void)
 			}
 		}
 		}
+
+#ifdef WII_DRIVE_DEBUG
+		// REVC-28: the speed right after this frame's wheel forces, against the
+		// friction the collision phase will apply to it before the next frame.
+		if(this == FindPlayerVehicle()){
+			static uint32 lastDriveAfter;
+			const uint32 afterNow = CTimer::GetTimeInMilliseconds();
+			if(afterNow - lastDriveAfter >= 1000){
+				lastDriveAfter = afterNow;
+				WiiTraceReport("WII drive after: speed=%.4f fwd=%.4f fric=%.4f turn=%.4f frozen=%d t=%u\n",
+				               m_vecMoveSpeed.Magnitude(), DotProduct(m_vecMoveSpeed, GetForward()),
+				               m_vecMoveFriction.Magnitude(), m_vecTurnSpeed.Magnitude(),
+				               (int)bIsFrozen, afterNow);
+			}
+		}
+#endif
 
 		for(i = 0; i < 4; i++){
 			float wheelPos = colModel->lines[i].p0.z;

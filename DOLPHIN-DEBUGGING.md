@@ -331,6 +331,52 @@ speed never rises.  Whatever remains is downstream of contact - the drive
 force itself (the car may be blocked by collision, or the engine force may not
 reach the wheels) - not the seating.
 
+### Where the drive force goes (REVC-28)
+
+The drive path itself is instrumented in `CAutomobile::ProcessControl` (behind
+a local `WII_DRIVE_DEBUG`, once a second, for the player's car only).  Next to
+the pedals it prints the `CalculateDriveAcceleration` result,
+`m_fForceMultiplier`, `fEngineAcceleration`, the
+brake/handbrake/static/frozen/water gates, the wheel timers and drive-wheel
+count, the speed, the friction vector and the collision records; a second line
+carries the geometry (centre-of-mass to base offset, wheel contact heights and
+normals, spring ratios).
+
+Readings from the Bloodring loaner (170 drive lines, both seeks):
+
+- `gas=1.00 brake=0.00`, `accel=0.0031`, `fmult=1.00`, `engAcc=0.00192` -
+  BLOODRA's handling 24.0 through the game's own conversion (x0.4, /2500,
+  /2 for rear drive), not a zero.  `gear=1`, `hb=0`, `frozen=0`, `static=0`,
+  `waitcol=0`, `statFrames=0`, `water=0`; `dtype=R` with two drive wheels on
+  ground about half the time.
+- `speed` never leaves a 0.003-0.012 band.  The post-thrust sample is no
+  larger than the next pre-thrust one, and the seek distance does not fall.
+- Geometry: the origin is 1.47 m above the ground under the car's centre
+  (COM to base 0.94).  The front wheel contact points sit about 0.9 m above
+  the base with spring ratio 0.79; the rear (drive) wheels hang at ratio
+  ~1.0.  `upz=0.92`: the car is pitched about 22 degrees nose-up, front
+  wheels pressed up a 36 degree slope, drive wheels unloaded.
+
+So the pedal reaches the transmission, the acceleration is computed, the
+multiplier is 1 and no frozen, static or blocked gate is set.  The force is
+applied and then absorbed, because the car is wedged nose-up on a terrain
+step with its drive wheels carrying no weight.  This is a placement/physics
+wedge, not a force-starved pedal or transmission.
+
+Two placement variants were tried and re-run, both behind the wheel-contact
+define; neither moved the car (`speed` 0.00-0.01, `z` 29.86, `ratio` 0.86-0.95):
+
+1. Seat above the highest ground under the footprint, with a 0.3 m drop.
+2. Seat the pitch cars in a line through the venue centre.
+
+Next step: validate a seat spot before putting a car on it.  Query the ground
+under the four wheel positions and accept only a spot where they agree on one
+surface, retrying elsewhere otherwise, so the car cannot be seated on a step.
+
+(Two leftovers of earlier runs also have to be cleared before a run: an
+orphaned Dolphin instance keeps the SD image open exclusively, and the next
+instance then fails to boot with "Failed to open SD Card image".)
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
