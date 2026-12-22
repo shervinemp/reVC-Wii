@@ -29,11 +29,8 @@
 25500 150 1 down
 26500 200 1 a
 #
-# Measure the stick directions in the car
-calibrate 42000 1
-#
-# Airport pitch (REVC-30): ball -1520.3 -1090.5, goal1 -1520.3 -1076.5,
-# i.e. 14 m north of the ball.  Park close behind the ball (the seek brakes
-# there), then push straight at the goal centre.
-seek 48000 1 -1524 -1100 2 20000
-seek 72000 1 -1520.3 -1076.5 2 18000
+# REVC-31: the pitch setup places player 1 behind the ball facing the goal,
+# so there is no steering left to do.  Hold the gas across a wide window: the
+# script clock is wall time and the emulator runs at anywhere from 1x to 6x,
+# so a single long hold is what guarantees a sustained push at every speed.
+35000 25000 1 a

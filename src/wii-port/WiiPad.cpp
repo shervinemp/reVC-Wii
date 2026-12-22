@@ -2682,6 +2682,9 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 	if(s_scriptSteps == 0)
 		return;
 	if(s_scriptBase == 0){
+		// Wall time: the script is the run's clock and the emulator's speed
+		// varies, so the autotest duration (game time) has to be long enough
+		// that the whole script fits at the fastest speed seen.
 		s_scriptBase = gettime();
 		SYS_Report("WII input: base set\n");
 	}

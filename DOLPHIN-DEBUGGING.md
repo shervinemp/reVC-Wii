@@ -441,6 +441,36 @@ needs slow, sustained contact with the ball, not a pass.  Next step: place the
 pitch car behind the ball in the mode's own setup (`s_pitch.ball` is right
 there) instead of steering to it, then push with a short forward seek.
 
+### Placing the pitch car behind the ball (REVC-31)
+
+The pitch setup now seats player 1's car on the ball-to-goal line when the
+Caddy first exists (once per match, behind `WII_PITCH_FIX_WHEELCONTACT`): 2.8 m
+behind the ball, facing goal 1, then the validated seat from REVC-29.  The
+script drops the seeks: the menu route, then one long gas hold.  The script
+clock is the emulated timebase and a run's speed varies, so short bursts fall
+between the once-a-second samples; the autotest is raised to 400 s so the
+script fits the match at the speeds seen.
+
+Readings (4 players, airport apron):
+
+- The placement put the car at -1520.3 -1093.3 facing the goal, but the
+  validated seat could not accept the spot: the ground query from above finds
+  an overhead surface at 23.14 m over the pitch middle while the four wheels
+  see 13.83, so it reports BEST with no candidate accepted.  The car settles
+  at -1520,-1095, 4.5 m from the ball.
+- The ball never moves: 60 identical lines at -1520.3 -1090.5, status 4
+  (STATUS_ABANDONED), static 0.
+- `touch` stays -1 for the whole match and no goal line is printed; the match
+  ends "caddy football abandoned, +$0".
+- With gas held (`gas=1.00` in 25 samples) the car's speed peaks at 0.07 and
+  decays to about 0.01, and its position does not change.
+
+Remaining wedge: the car holds at ~4.5 m from the ball, outside the 4 m touch
+radius, so a touch can never register - and the ball does not move from the
+push.  Next step: find what stops the car at 4.5 m (the ball's own collision,
+or something in the pitch) and either close that gap or widen the touch credit
+to the real contact distance.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

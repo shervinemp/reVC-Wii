@@ -3996,9 +3996,16 @@ FinishPitch(uint32 now, int winner, int winnerTeam)
 		COOP_LOG("WII coop: caddy football abandoned, +$%d\n", s_resultPot);
 }
 
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+bool s_pitchCarPlaced;
+#endif
+
 void
 StartPitch(uint32 now, const CVector &centre, const CVector &forward, int players)
 {
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+	s_pitchCarPlaced = false;
+#endif
 	if(s_pitch.ball != nil)
 		ReleasePitchBall();
 
@@ -4099,6 +4106,43 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 	CCoop::Notify("WII_CSP");
 	ShowExplainer(EXPLAIN_PITCH, now);
 }
+
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+// REVC-31 debug aid: put player 1's car just behind the ball on the
+// ball-to-goal line, facing the goal, and let the validated seat put it on
+// flat ground.  A short forward push then tests the goal machinery without
+// the blind seek.  Once per match.
+void
+PlacePitchCarBehindBall(void)
+{
+	if(s_pitchCarPlaced || s_pitch.ball == nil)
+		return;
+	s_pitchCarPlaced = true;
+	CPlayerPed *ped = CCoop::GetPlayerPed(0);
+	if(ped == nil || !ped->bInVehicle || ped->m_pMyVehicle == nil)
+		return;
+	CVehicle *car = ped->m_pMyVehicle;
+	const CVector ball = s_pitch.ball->GetPosition();
+	CVector toGoal(s_pitch.goal[1].x - ball.x, s_pitch.goal[1].y - ball.y, 0.0f);
+	if(toGoal.MagnitudeSqr() < 1.0f)
+		return;
+	toGoal.Normalise();
+	// 2.8 m, not 4.0: the touch credit is a strict `< 4 m` from the car's
+	// origin, and at 4.0 the car is already against the ball's collision box,
+	// so it can never get closer and a touch can never register.
+	CVector spot = ball - toGoal*2.8f;
+	spot.z = ball.z;
+	car->Teleport(spot);
+	car->SetOrientation(0.0f, 0.0f, toGoal.Heading());
+	car->GetMatrix().UpdateRW();
+	car->UpdateRwFrame();
+	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+	MenuSettleCar(ped, car);
+	COOP_LOG("WII coop dbg: pitch car behind the ball at %.1f %.1f facing %.0f\n",
+	         spot.x, spot.y, toGoal.Heading()*180.0f/PI);
+}
+#endif
 
 void
 TryStartPitch(uint32 now, bool held, bool menuStart = false)
@@ -4247,6 +4291,9 @@ UpdatePitch(uint32 now)
 			s_pitch.countdownAt = now + kPitchCountdownMs;
 			return;
 		}
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+		PlacePitchCarBehindBall();
+#endif
 		CountdownBeep(s_pitch.countdownAt, kCountdownBeepMs, now);
 		if(now >= s_pitch.countdownAt)
 			s_pitch.counting = false;
@@ -4332,9 +4379,10 @@ UpdatePitch(uint32 now)
 		static uint32 s_ballLogAt;
 		if(now - s_ballLogAt >= 5000){
 			s_ballLogAt = now;
-			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d\n",
+			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d\n",
 			         ball->GetPosition().x, ball->GetPosition().y,
-			         s_pitch.goal[1].x, s_pitch.goal[1].y, s_pitch.lastTouch);
+			         s_pitch.goal[1].x, s_pitch.goal[1].y, s_pitch.lastTouch,
+			         (int)ball->GetStatus(), ball->GetIsStatic() ? 1 : 0);
 		}
 	}
 	for(int g = 0; g < goals; g++){
