@@ -2522,8 +2522,14 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	state.Cross = 255;
 	if(t >= step.logAt){
 		step.logAt = t + 1000;
-		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f at t=%u\n",
-		           step.player, distance, solution.error*180.0f/PI, solution.steer, t);
+		CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+		CVehicle *veh = (ped != nullptr && ped->bInVehicle) ? ped->m_pMyVehicle : nullptr;
+		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f cross=%d acc=%d speed=%.2f status=%d upz=%.2f at t=%u\n",
+		           step.player, distance, solution.error*180.0f/PI, solution.steer,
+		           state.Cross, CPad::GetPad(0)->GetAccelerate(),
+		           veh != nullptr ? veh->GetMoveSpeed().Magnitude() : -1.0f,
+		           veh != nullptr ? (int)veh->GetStatus() : -1,
+		           veh != nullptr ? veh->GetUp().z : 0.0f, t);
 	}
 }
 
@@ -2552,16 +2558,20 @@ loadInputScript(void)
 			                         &tolerance, &maxMs);
 		ScriptedStep &step = s_script[s_scriptSteps];
 		step = ScriptedStep();
-		step.start = start;
-		step.player = player;
 		step.state.Clear();
-		if(player < 1 || player > 4)
-			continue;
 		if(calFields == 2){
+			if(player < 1 || player > 4)
+				continue;
 			step.kind = SCRIPT_CALIBRATE;
+			step.start = start;
+			step.player = player;
 			step.duration = 4*1200 + 200;
 		}else if(seekFields >= 4){
+			if(player < 1 || player > 4)
+				continue;
 			step.kind = SCRIPT_SEEK;
+			step.start = start;
+			step.player = player;
 			step.targetX = targetX;
 			step.targetY = targetY;
 			step.tolerance = tolerance;
@@ -2570,7 +2580,7 @@ loadInputScript(void)
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
-			if(fields < 4 || duration == 0)
+			if(fields < 4 || player < 1 || player > 4 || duration == 0)
 				continue;
 			step.kind = SCRIPT_INPUT;
 			step.start = start;
