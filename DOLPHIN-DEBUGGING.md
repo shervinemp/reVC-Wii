@@ -151,6 +151,42 @@ stick). Use GameCube pads.
 - If crash-proof logs ever matter for the port, the pattern that works with
   this filesystem is a periodic close-and-reopen, not fsync.
 
+## Menu route to a minigame
+
+Gesture-started modes need open ground where the party stands, so a spawn in a
+street refuses them ("NEED OPEN GROUND") and a wanted party refuses every mode.
+The menu start has no such check and is the route that always works. With the
+party joined and clean, from the pause menu:
+
+1. Start opens the pause menu (row 0 is Resume).
+2. Six downs to "Enhancements", A.
+3. One down to "Couch co-op", A.
+4. Six downs to "Minigames", A.
+5. Choose a row - abandon, cop shift, smuggling run, Bloodring derby, RC race,
+   dance-off, cops & robbers, Caddy football, King of the Hill - and A.
+
+Choosing a row logs "menu minigame N armed" and closes the menu; the mode
+teleports and makes its vehicles afterwards. Verified with four players and the
+Bloodring derby: "lobby armed for mode 2", "derby on", "derby round 1", and
+"derby round 2" after the 90 s round cap, with every perf window at 59.9 fps and
+players 4-4.
+
+Driving it unattended uses input-script.txt (a debug build reads it from the
+install directory): one step per line,
+`<start_ms> <duration_ms> <player 1..4> <buttons> [stickX stickY]`, with buttons
+from a,b,x,y,z,start,select,up,down,left,right,l,r,zl,zr,none. Times start at the
+first frame the game is playing. For example:
+
+    8000 280 1 start
+    10000 150 1 down          # repeat six times
+    13500 200 1 a            # into Enhancements
+    15000 150 1 down
+    16000 200 1 a            # into Couch co-op
+    17500 150 1 down         # repeat six times
+    21000 200 1 a            # into Minigames
+    22500 150 1 down         # three times for the derby
+    24500 200 1 a
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

@@ -2502,6 +2502,16 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 	}
 	// Once every five seconds, where the game is, so the trace reads on its own.
 	static u32 lastReport;
+	static int lastMenu = -1, lastScreen = -1, lastOption = -1;
+	const int menu = FrontEndMenuManager.m_bMenuActive ? 1 : 0;
+	const int screen = FrontEndMenuManager.m_nCurrScreen;
+	const int option = FrontEndMenuManager.m_nCurrOption;
+	if(padID == PAD1 && (menu != lastMenu || screen != lastScreen || option != lastOption)){
+		lastMenu = menu;
+		lastScreen = screen;
+		lastOption = option;
+		SYS_Report("WII input: t=%u menu=%d screen=%d option=%d\n", t, menu, screen, option);
+	}
 	if(padID == PAD1 && t >= lastReport + 5000){
 		lastReport = t;
 		CPlayerPed *lead = FindPlayerPed();
