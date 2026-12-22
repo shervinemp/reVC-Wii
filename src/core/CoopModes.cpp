@@ -292,6 +292,12 @@ const uint32 kDerbyFootGraceMs = 5000;	// out of the car this long = out
 const uint32 kDerbyIntermissionMs = 10000;
 const uint32 kDerbyRoundCapMs = 90000;	// a round that will not end
 const uint32 kDerbyMatchCapMs = 300000;	// a match that will not end either
+// A round that is decided sooner than this never had a race in it: the bell
+// can go with two cars in, one of them wrecked or flipped on the first frame,
+// and the survivor was then handed the round 1.3 s later.  A real round -- the
+// partners driving out, a car wrecked in the ring -- takes seconds to settle,
+// so this only catches the ones that were over before they started.
+const uint32 kDerbyMinAwardMs = 5000;
 const uint32 kDerbyRearmMs = 10000;
 const uint32 kDerbyHornHoldMs = 600;	// the horn is held, not tapped
 const int kDerbyWinsNeeded = 2;
@@ -3539,10 +3545,14 @@ UpdateDerby(uint32 now)
 	         s_derby.outSince[2] ? 1 : 0, s_derby.outSince[3] ? 1 : 0,
 	         s_derby.footSince[0] ? 1 : 0, s_derby.footSince[1] ? 1 : 0,
 	         s_derby.footSince[2] ? 1 : 0, s_derby.footSince[3] ? 1 : 0);
-	if(alive == 1 && survivor >= 0){
+	if(alive == 1 && survivor >= 0 &&
+	   now - s_derby.roundStartAt >= kDerbyMinAwardMs){
 		s_derby.roundWins[survivor]++;
 		CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 150;
 		COOP_LOG("WII coop: derby round to player %d, $150 to the party\n", survivor + 1);
+	}else if(alive == 1 && survivor >= 0){
+		COOP_LOG("WII coop: derby round void, over before it raced (%ums)\n",
+		         now - s_derby.roundStartAt);
 	}
 
 	int bestWins = 0;
