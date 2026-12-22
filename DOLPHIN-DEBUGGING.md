@@ -187,6 +187,31 @@ first frame the game is playing. For example:
     22500 150 1 down         # three times for the derby
     24500 200 1 a
 
+## Caddy football: how a goal can happen
+
+- The ball is a Caddy spawned as a mission vehicle at the pitch centre with
+  `STATUS_ABANDONED`, `bIsLocked = true`, `m_nDoorLock = CARLOCK_LOCKED`, the
+  engine off, the handbrake OFF, bulletproof and fireproof, health 1000. The
+  code's own comment says why: "locked so the world leaves it alone ... and
+  handbrake off so it rolls when it is hit".
+- So it cannot be entered or driven. It moves only when something hits it -
+  a player's car - and `PlayerInDerbyCar`/`PlayerInPitchCar` exclude the ball
+  explicitly, so sitting in it would not even count as a player car.
+- A touch is the nearest eligible pitch car within 4 m of the ball, recorded
+  in `s_pitch.lastTouch` and kept until the next touch or a goal.
+- A goal needs the ball within 4.5 m (2D) of a goal centre AND
+  `lastTouch >= 0`, checked after a 2 s reset gate; a goal resets the ball to
+  the spot, clears the touch and scores for the team defending the other goal.
+  Traffic can push the ball in, but with no touch it scores nothing.
+- Supported strategy: push. The script should first put a car behind the ball
+  on the line to the goal, then seek past the ball towards the goal:
+    seek <t> 1 -696 994 2 15000      # behind the ball (goal is +y here)
+    seek <t> 1 -696 1014 2 30000     # through the ball into goal 1
+  Expected lines: "WII seek: p1 d=..." falling, "WII coop dbg: pitch ball ...
+  touch 0", then "WII coop: pitch goal to team 1".  If the ball rolls off the
+  line, read its position from the debug line and aim the next seek behind
+  wherever it is now.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
