@@ -1118,6 +1118,32 @@ startFreshGame(bool teardownFirst)
 	WiiTraceHeap("post-load");
 }
 
+// coop-debug probe: which layer of the SD write path actually persists?
+// A: write + fclose.  B: write + fsync, left open.  C: write only.
+static void
+sdWriteProbe(const char *tag)
+{
+	FILE *a = std::fopen("sd:/apps/reVC/probe_a.txt", "w");
+	if(a != nullptr){
+		std::fprintf(a, "probe A %s\n", tag);
+		const int r = std::fclose(a);
+		SYS_Report("WII probe: A fclose=%d errno=%d\n", r, errno);
+	}else
+		SYS_Report("WII probe: A open failed errno=%d\n", errno);
+	FILE *b = std::fopen("sd:/apps/reVC/probe_b.txt", "w");
+	if(b != nullptr){
+		std::fprintf(b, "probe B %s\n", tag);
+		const int r = fsync(fileno(b));
+		SYS_Report("WII probe: B fsync=%d errno=%d\n", r, errno);
+	}else
+		SYS_Report("WII probe: B open failed errno=%d\n", errno);
+	FILE *c = std::fopen("sd:/apps/reVC/probe_c.txt", "w");
+	if(c != nullptr)
+		std::fprintf(c, "probe C %s\n", tag);
+	else
+		SYS_Report("WII probe: C open failed errno=%d\n", errno);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1140,6 +1166,9 @@ main(int argc, char **argv)
 
 	if(!fatInitDefault())
 		haltBoot("storage mount");
+
+	// coop-debug probe: which layer of the SD write path actually persists?
+	sdWriteProbe("boot");
 
 	char launchPath[128];
 	const char *launchDirectory =
@@ -1425,6 +1454,7 @@ main(int argc, char **argv)
 	}
 
 	WiiTraceReport("WII game boot: exiting\n");
+	sdWriteProbe("exit");
 	// A present no longer waits for the GPU, so the last frame may still be
 	// drawing, with librw's interrupt handlers waiting to put it on screen.
 	// Nothing closes the engine on the way out, so finish that here.
