@@ -24,6 +24,15 @@ namespace
 // quiet, short enough to notice a stall while watching.
 constexpr unsigned int kStallSeconds = 5;
 
+// The window after start-up in which a single frame may legitimately take
+// seconds, and the bound used there.  The initial world load under Dolphin
+// measured ~4.9s in one frame (the SD reads and the model work behind them run
+// far slower than the console), which is a slow frame, not a freeze: reporting
+// it as one is noise.  A real boot hang is still reported, just after 30s
+// instead of 5, and the ordinary threshold returns once the window is over.
+constexpr unsigned int kBootGraceMs = 60000;
+constexpr unsigned int kBootStallSeconds = 30;
+
 // Thresholds for the livelock check -- frames completing while the streaming
 // request count refuses to fall.  kStallPendingFloor is deliberately far above
 // anything real hardware has shown: logs from actual play put the pending count
@@ -172,6 +181,7 @@ watchdogMain(void*)
 
 	unsigned int stalledSeconds = 0;
 	unsigned int secondsSinceHeap = 0;
+	const u64 watchdogStart = gettime();
 	// For the livelock check, which is on the frame-turning path and so is
 	// independent of the no-frame one above.
 	int lastPending = 0;
@@ -349,13 +359,16 @@ watchdogMain(void*)
 			continue;
 		}
 
-		if(++stalledSeconds < kStallSeconds)
+		const unsigned int stallLimit =
+			ticks_to_millisecs(gettime() - watchdogStart) < kBootGraceMs ?
+			kBootStallSeconds : kStallSeconds;
+		if(++stalledSeconds < stallLimit)
 			continue;
 		stalledSeconds = 0;
 		WiiTraceReport("WII watchdog: no frame for %us, stuck in [%s] zone#%u,"
 		               " streaming %d pending / %d loaded, resident %uKB,"
 		               " last log [%s]\n",
-		               kStallSeconds, s_zone, s_zoneSerial,
+		               stallLimit, s_zone, s_zoneSerial,
 		               s_streamPending, s_streamLoaded, s_residentK, s_step);
 		// Sampled here, on the way out, rather than on a timer while healthy.  A
 		// hang is exactly when the heap is worth having, and this is the one moment
