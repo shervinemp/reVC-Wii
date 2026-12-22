@@ -21,6 +21,16 @@
 #include "Pickups.h"
 #include "Physical.h"
 
+// Debug-only: what the collision phase does to the player's car speed
+// (REVC-29).  Same switch as the drive-path lines in Automobile.cpp.
+#ifdef NINTENDO_WII
+#define WII_DRIVE_DEBUG 1
+#endif
+#ifdef WII_DRIVE_DEBUG
+#include "WiiTrace.h"
+#include "PlayerInfo.h"
+#endif
+
 #ifdef WALLCLIMB_CHEAT
 bool gGravityCheat;
 #endif
@@ -2105,6 +2115,25 @@ CPhysical::ProcessCollision(void)
 	m_bIsVehicleBeingShifted = false;
 	bSkipLineCol = false;
 
+#ifdef WII_DRIVE_DEBUG
+	bool colLog = false;
+	uint32 colNow = 0;
+	float colInSpeed = 0.0f;
+	if(this == FindPlayerVehicle()){
+		colNow = CTimer::GetTimeInMilliseconds();
+		static uint32 lastColLog;
+		if(colNow - lastColLog >= 1000){
+			lastColLog = colNow;
+			colLog = true;
+			colInSpeed = m_vecMoveSpeed.Magnitude();
+			WiiTraceReport("WII coll in: speed=%.4f fwd=%.4f recs=%d hitwall=%d stuck=%d safepos=%d postponed=%d frozen=%d\n",
+			               colInSpeed, DotProduct(m_vecMoveSpeed, GetForward()),
+			               (int)m_nCollisionRecords, (int)bHasHitWall, (int)bIsStuck,
+			               (int)bIsInSafePosition, (int)bWasPostponed, (int)bIsFrozen);
+		}
+	}
+#endif
+
 	if(!bUsesCollision){
 		bIsStuck = false;
 		bIsInSafePosition = true;
@@ -2281,6 +2310,19 @@ CPhysical::ProcessCollision(void)
 		if(CheckCollision()){
 			GetMatrix() = savedMatrix;
 			m_fElasticity = savedElasticity;
+#ifdef WII_DRIVE_DEBUG
+			if(colLog){
+				int hit[4] = { -1, -1, -1, -1 };
+				for(int k = 0; k < m_nCollisionRecords && k < 4; k++)
+					hit[k] = m_aCollisionRecords[k] != nil ? (int)m_aCollisionRecords[k]->GetModelIndex() : -2;
+				WiiTraceReport("WII coll blocked: in=%.4f speed=%.4f fwd=%.4f recs=%d hitwall=%d hits=%d,%d,%d,%d pos=%.1f,%.1f,%.1f\n",
+				               colInSpeed, m_vecMoveSpeed.Magnitude(),
+				               DotProduct(m_vecMoveSpeed, GetForward()),
+				               (int)m_nCollisionRecords, (int)bHasHitWall,
+				               hit[0], hit[1], hit[2], hit[3],
+				               GetPosition().x, GetPosition().y, GetPosition().z);
+			}
+#endif
 			return;
 		}
 	}
@@ -2291,5 +2333,12 @@ CPhysical::ProcessCollision(void)
 	bIsStuck = false;
 	bIsInSafePosition = true;
 	m_fElasticity = savedElasticity;
+#ifdef WII_DRIVE_DEBUG
+	if(colLog)
+		WiiTraceReport("WII coll out: in=%.4f speed=%.4f fwd=%.4f recs=%d hitwall=%d moved=%.4f\n",
+		               colInSpeed, m_vecMoveSpeed.Magnitude(),
+		               DotProduct(m_vecMoveSpeed, GetForward()),
+		               (int)m_nCollisionRecords, (int)bHasHitWall, m_fDistanceTravelled);
+#endif
 	RemoveAndAdd();
 }

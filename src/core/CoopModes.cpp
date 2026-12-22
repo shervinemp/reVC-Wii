@@ -20,6 +20,7 @@
 #include "Sprite.h"
 #include "maths.h"
 #include "ModelIndices.h"
+#include "ModelInfo.h"
 #include "Pad.h"
 #include "PathFind.h"
 #include "Ped.h"
@@ -34,6 +35,7 @@
 #include "Text.h"
 #include "Timer.h"
 #include "Vehicle.h"
+#include "VehicleModelInfo.h"
 #include "Wanted.h"
 #include "WaterLevel.h"
 #include "WeaponInfo.h"
@@ -692,7 +694,11 @@ const MenuVenue kKothMenu = kDocksMenu;
 const MenuVenue kCnRMenu = kBeachMenu;
 const MenuVenue kDanceMenu = kBeachMenu;
 const MenuVenue kDerbyMenu = kAirportMenu;
-const MenuVenue kCaddyMenu = kGolfMenu;
+// REVC-29: Caddy football is a vehicle mode like the derby, and the golf
+// course is a hillside: the seat search put cars on a flat shelf and they
+// rolled 20 m down a terrace edge before the seek could even start.  The
+// airport apron is the documented flat venue for vehicle modes.
+const MenuVenue kCaddyMenu = kAirportMenu;
 const MenuVenue kRcMenu = kStadiumMenu;
 const CVector kShiftMenuBase = kAirportMenu.pos;
 const CVector kRunMenuBase(-850.0f, -1250.0f, 0.0f);
@@ -3112,17 +3118,120 @@ MenuSettleCar(CPlayerPed *ped, CVehicle *car)
 	}
 #endif
 #ifdef WII_PITCH_FIX_WHEELCONTACT
-	// Branch: gas > 0, upz ~ 1, speed 0 -- no wheel contact.  Put the base on
-	// the ground exactly and let the suspension settle from rest.
+	// Branch: gas > 0, upz ~ 1, speed 0 -- no wheel contact.
+	//
+	// REVC-29: the readings showed the seat itself can be the trap.  A car put
+	// down where the terrain steps (front wheels on a slope 1.5 m higher, drive
+	// wheels hanging at rest ratio) never gets load on its drive wheels, and no
+	// amount of pedal moves it.  So validate the spot before seating: project
+	// the four wheel offsets from the car's heading, query the ground under
+	// each, and take the first spot (nearest first, in rings) where the four
+	// agree within kSeatTolerance.
+	//
+	// Two more rules come from the first validated run, which put a car on a
+	// flat spot and then watched it roll off a 20 m terrace edge:
+	// - every query starts from kGroundProbeZ, not from the car's own z, because
+	//   FindGroundZFor3DCoord only looks down and a low car misses the terrace
+	//   it stands on;
+	// - the spot must be on the car's own terrace and must not have a drop
+	//   within a car length of its footprint.
 	{
-		CVector pos = MenuGround(car->GetPosition(), 0.0f);
-		pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel();
-		car->Teleport(pos);
+		constexpr float kSeatTolerance = 0.05f;
+		constexpr float kSeatClearance = 6.0f;
+		constexpr float kGroundProbeZ = 200.0f;
+		constexpr float kTerraceStep = 2.0f;
+		CVehicleModelInfo *mi = (CVehicleModelInfo*)CModelInfo::GetModelInfo(car->GetModelIndex());
+		CVector wheel[4];
+		for(int i = 0; i < 4; i++)
+			mi->GetWheelPosn(i, wheel[i]);
+		const CVector base = car->GetPosition();
+		const float heading = car->GetForward().Heading();
+		const float ch = Cos(heading);
+		const float sh = Sin(heading);
+		bool baseFound = false;
+		const float baseGround = CWorld::FindGroundZFor3DCoord(base.x, base.y, kGroundProbeZ, &baseFound);
+		const float halfLen = car->GetColModel()->boundingBox.max.y;
+		const float halfWid = car->GetColModel()->boundingBox.max.x;
+		CVector seat = base;
+		float seatGround = base.z;
+		float seatSpread = 1.0e9f;
+		float seatHeight[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		bool accepted = false;
+		for(int ring = 0; ring <= 6 && !accepted; ring++){
+			const float radius = ring*2.0f;
+			const int steps = ring == 0 ? 1 : 8;
+			for(int step = 0; step < steps && !accepted; step++){
+				const float angle = step*(2.0f*PI/steps);
+				const CVector spot = base + CVector(Cos(angle)*radius, Sin(angle)*radius, 0.0f);
+				bool clear = true;
+				for(int k = 0; k < NUMPLAYERS; k++){
+					CPlayerPed *other = CCoop::GetPlayerPed(k);
+					if(other == nil || other == ped || other->m_pMyVehicle == nil)
+						continue;
+					if((other->m_pMyVehicle->GetPosition() - spot).Magnitude2D() < kSeatClearance){
+						clear = false;
+						break;
+					}
+				}
+				if(!clear)
+					continue;
+				float height[4];
+				float low = 1.0e9f, high = -1.0e9f;
+				bool allFound = true;
+				for(int i = 0; i < 4; i++){
+					bool found = false;
+					const float x = spot.x + wheel[i].x*ch - wheel[i].y*sh;
+					const float y = spot.y + wheel[i].x*sh + wheel[i].y*ch;
+					height[i] = CWorld::FindGroundZFor3DCoord(x, y, kGroundProbeZ, &found);
+					if(!found){
+						allFound = false;
+						break;
+					}
+					low = Min(low, height[i]);
+					high = Max(high, height[i]);
+				}
+				if(!allFound)
+					continue;
+				const float mid = (low + high)*0.5f;
+				if(baseFound && Abs(mid - baseGround) > kTerraceStep)
+					continue;
+				bool edge = false;
+				for(int corner = 0; corner < 4 && !edge; corner++){
+					bool found = false;
+					const CVector at = spot + CVector(ch, sh, 0.0f)*((corner & 2) ? halfWid + 3.0f : -(halfWid + 3.0f))
+					                        + CVector(-sh, ch, 0.0f)*((corner & 1) ? halfLen + 3.0f : -(halfLen + 3.0f));
+					const float g = CWorld::FindGroundZFor3DCoord(at.x, at.y, kGroundProbeZ, &found);
+					if(found && g < low - kTerraceStep)
+						edge = true;
+				}
+				if(edge)
+					continue;
+				const float spread = high - low;
+				if(spread < seatSpread){
+					seatSpread = spread;
+					seat = spot;
+					seatGround = mid;
+					for(int i = 0; i < 4; i++)
+						seatHeight[i] = height[i];
+				}
+				if(spread <= kSeatTolerance){
+					accepted = true;
+					seat = spot;
+					seatGround = mid;
+					for(int i = 0; i < 4; i++)
+						seatHeight[i] = height[i];
+				}
+			}
+		}
+		seat.z = seatGround + car->GetDistanceFromCentreOfMassToBaseOfModel();
+		car->Teleport(seat);
 		car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 		car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 		car->GetMatrix().UpdateRW();
 		car->UpdateRwFrame();
-		COOP_LOG("WII coop dbg: car settled on the ground\n");
+		COOP_LOG("WII coop dbg: seat %s at %.1f %.1f ground %.2f base %.2f wheels %.2f %.2f %.2f %.2f spread %.2f\n",
+		         accepted ? "OK" : "BEST", seat.x, seat.y, seatGround, baseGround,
+		         seatHeight[0], seatHeight[1], seatHeight[2], seatHeight[3], seatSpread);
 	}
 #endif
 	(void)ped;

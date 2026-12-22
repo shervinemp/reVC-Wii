@@ -377,6 +377,38 @@ surface, retrying elsewhere otherwise, so the car cannot be seated on a step.
 orphaned Dolphin instance keeps the SD image open exclusively, and the next
 instance then fails to boot with "Failed to open SD Card image".)
 
+### Validating the seat, and the venue that could not be fixed (REVC-29)
+
+Seat validation.  The wheel-contact branch of MenuSettleCar now searches rings
+around the slot and accepts a spot only when the ground under the four wheel
+positions (projected from the car's heading) agrees within 0.05 m.  Three rules
+were learned here: every query starts from a fixed high z (200), because
+FindGroundZFor3DCoord only looks down and a low car misses the terrace it
+stands on; the spot must be on the car's own terrace (within 2 m of the slot's
+ground); and no ground more than 2 m below the seat may be found within a car
+length of the footprint (no cliff beside the car).
+
+First validated run: all four cars accepted with spread 0.00 (two slots at
+ground 30.42, two at 10.22 - the pitch straddles a 20 m terrace edge).  p1's
+car then rolled off the shelf with no gas (speed 0 -> 0.43 in five seconds),
+fell 20 m and wedged on world objects at -674,1038,11.1.  The collision
+instrumentation (CPhysical::ProcessCollision, same WII_DRIVE_DEBUG flag)
+showed it blocked every frame: hits 1811, 2062, 1893, hitwall 1.
+
+Then the venue.  The code's own rule says the airport apron is the flat venue
+for vehicle modes, and only Caddy football pointed at the golf course.
+With kCaddyMenu = kAirportMenu the same script gives: all four seats at ground
+13.83 (spread 0.00), and the car DRIVES - speed 0.25, 0.42, 0.39, 0.53, 0.67,
+0.71 with gear 2-4, and the seek distance falls 2147.6 -> 2042.4, 105 m in five
+seconds.  It then hits airport structures (blocked with hits 243, 1028, 962,
+933 at -1470.8,-895.7): the script's seek targets are still the golf-course
+coordinates, 2 km away, so the car drove blind across the apron and crashed.
+That wedge is the script's stale target, not the car.
+
+Verdict: the drive chain was never broken.  The pitch car could not move
+because every seat put it on a hillside.  A validated seat on flat ground
+moves it.  kCaddyMenu stays on the airport apron.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
