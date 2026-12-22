@@ -531,6 +531,29 @@ contact is about 0.01) does not move it.  Next step: give the car a clear
 runway so it hits with real speed, or have the mode keep its own ball rolling
 (it is a mode-owned mission vehicle; the brake is the mode's to clear).
 
+### The Caddy's anchor, and the first ball movement (REVC-34)
+
+- The 0.2 brake is `m_fBrakePedal`, set in `CAutomobile::ProcessControl`'s
+  STATUS_ABANDONED case while the speed is under 0.1.  The mode now clears it
+  for its own ball (`CCoopModes::IsPitchBall`), and the ball line confirms
+  `brake 0.00`.
+- Cleared, the ball still did not move, and `bIsStuck` read 1: it spawns
+  embedded in geometry and the collision resolver never finds it a safe
+  position.  The stuck reset kept putting it back into the same place.
+- So the stuck reset now advances through the candidate spots (middle, +5, -5
+  m ... along the pitch's right axis), and player 1's car is re-placed behind
+  the ball on every reset.
+- Result: the ball moves.  Track: -1510.3 -1090.5 -> -1514.6 -1082.5 (8.3 m
+  from goal1) -> back to -1515.5 -1089.0, speed up to 0.119, touch registers
+  (3, then 0).  Then it returns to the middle and the cycle repeats.
+- No goal: the closest logged approach is 8.3 m from the goal centre (radius
+  4.5) and the ball rebounds before reaching it.
+
+Next step: the push is off-line - the ball travels north-east, not north:
+the car's contact is off-centre, and another parked car joins at times (the
+touch read 3 at one point).  Aiming the contact, or pushing from further back
+on the line, is the next cut.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

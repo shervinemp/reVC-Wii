@@ -580,6 +580,13 @@ CAutomobile::ProcessControl(void)
 		else
 			m_fBrakePedal = 0.0f;
 		bIsHandbrakeOn = false;
+		// The pitch's own ball is meant to roll.  The 0.2 parking brake above
+		// holds it while its speed is under 0.1, which a pushed Caddy never
+		// passes - so a mode-owned mission vehicle keeps no parking brake.
+		if(CCoopModes::IsPitchBall(this)){
+			m_fBrakePedal = 0.0f;
+			bIsHandbrakeOn = false;
+		}
 
 		m_fSteerAngle = 0.0f;
 		m_fGasPedal = 0.0f;

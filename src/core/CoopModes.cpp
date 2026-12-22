@@ -406,6 +406,9 @@ struct PitchState
 	CVehicle *ball;
 };
 PitchState s_pitch;
+// Which candidate ball spot to try first; a ball that keeps being reset as
+// stuck moves to the next one instead of back into the same geometry.
+int s_pitchBallShift;
 
 // --- King of the Hill's numbers ----------------------------------------------
 
@@ -3840,12 +3843,16 @@ PitchBallSpot(void)
 	// Seven tries: the middle, then five, ten and fifteen metres either side.
 	// The last is still inside the ring; a twentieth metre would spawn the
 	// ball outside the out-of-play line and reset it forever.
+	// The shift moves the whole sequence one candidate on: a ball that keeps
+	// being reset as stuck tries the next spot instead of the same one.
 	for(int attempt = 0; attempt < 7; attempt++){
-		if(attempt != 0){
-			const int step = (attempt + 1)/2;
-			const float offset = (attempt & 1 ? 1.0f : -1.0f)*(float)step*(kPitchClearance + 1.0f);
+		const int index = attempt + s_pitchBallShift;
+		if(index != 0){
+			const int step = (index + 1)/2;
+			const float offset = (index & 1 ? 1.0f : -1.0f)*(float)step*(kPitchClearance + 1.0f);
 			spot = s_pitch.centre + right*offset;
-		}
+		}else
+			spot = s_pitch.centre;
 		bool clear = true;
 		for(int i = 0; i < NUMPLAYERS; i++){
 			if(CCoop::GetPlayerPed(i) == nil)
@@ -3912,6 +3919,11 @@ SpawnPitchBall(void)
 	if(ball == nil)
 		return false;
 	pos.z += ball->GetDistanceFromCentreOfMassToBaseOfModel();
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+	// A car seated with its base exactly on the surface starts penetrated and
+	// is collision-blocked every frame; give the ball a little air to settle.
+	pos.z += 0.3f;
+#endif
 	ball->SetPosition(pos);
 	ball->SetOrientation(0.0f, 0.0f, s_pitch.forward.Heading());
 	// The pitch spot is chosen clear of the players.  Do not delete an empty
@@ -4090,6 +4102,7 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 {
 #ifdef WII_PITCH_FIX_WHEELCONTACT
 	s_pitchCarPlaced = false;
+	s_pitchBallShift = 0;
 #endif
 	if(s_pitch.ball != nil)
 		ReleasePitchBall();
@@ -4432,10 +4445,22 @@ UpdatePitch(uint32 now)
 				nearestPlayer = i;
 			}
 		}
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+		// A ball that is stuck in geometry goes to the next candidate spot, not
+		// back into the same one.
+		if(ball->bIsStuck)
+			s_pitchBallShift++;
+#endif
 		ResetPitchBall();
 		s_pitch.lastTouch = -1;
-		COOP_LOG("WII coop: the ball was stuck at %.1f %.1f (nearest player %d at %.1f m), back to the middle\n",
-		         ball->GetPosition().x, ball->GetPosition().y, nearestPlayer + 1, nearest);
+		COOP_LOG("WII coop: the ball was stuck at %.1f %.1f (nearest player %d at %.1f m), back to the middle (spot %d)\n",
+		         ball->GetPosition().x, ball->GetPosition().y, nearestPlayer + 1, nearest, s_pitchBallShift);
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+		// The ball may have moved: put the pushing car back behind it, or the
+		// push lines up with nothing.
+		s_pitchCarPlaced = false;
+		PlacePitchCarBehindBall();
+#endif
 		return;
 	}
 	int best = -1;
@@ -4474,13 +4499,15 @@ UpdatePitch(uint32 now)
 			int ballHit[4] = { -1, -1, -1, -1 };
 			for(int k = 0; k < ball->m_nCollisionRecords && k < 4; k++)
 				ballHit[k] = ball->m_aCollisionRecords[k] != nil ? (int)ball->m_aCollisionRecords[k]->GetModelIndex() : -2;
-			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d speed %.3f model %d recs %d hits %d,%d,%d,%d\n",
+			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d speed %.3f model %d recs %d hits %d,%d,%d,%d brake %.2f frozen %d stuck %d safepos %d\n",
 			         ball->GetPosition().x, ball->GetPosition().y,
 			         s_pitch.goal[1].x, s_pitch.goal[1].y, s_pitch.lastTouch,
 			         (int)ball->GetStatus(), ball->GetIsStatic() ? 1 : 0,
 			         ball->GetMoveSpeed().Magnitude(), (int)ball->GetModelIndex(),
 			         (int)ball->m_nCollisionRecords,
-			         ballHit[0], ballHit[1], ballHit[2], ballHit[3]);
+			         ballHit[0], ballHit[1], ballHit[2], ballHit[3],
+			         ball->m_fBrakePedal, (int)ball->bIsFrozen, (int)ball->bIsStuck,
+			         (int)ball->bIsInSafePosition);
 			// REVC-32: is player 1's car actually in contact with the Caddy?
 			CPlayerPed *carPed = CCoop::GetPlayerPed(0);
 			CVehicle *car1 = (carPed != nil && carPed->bInVehicle) ? carPed->m_pMyVehicle : nil;
