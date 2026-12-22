@@ -4115,9 +4115,24 @@ UpdatePitch(uint32 now)
 		s_pitch.ballStillPos = ball->GetPosition();
 		s_pitch.ballStillSince = now;
 	}else if(now - s_pitch.ballStillSince > kPitchStuckMs){
+		float nearest = 9999.0f;
+		int nearestPlayer = -1;
+		for(int i = 0; i < NUMPLAYERS; i++){
+			CPlayerPed *ped = CCoop::GetPlayerPed(i);
+			if(ped == nil)
+				continue;
+			const CVector at = (ped->bInVehicle && ped->m_pMyVehicle != nil) ?
+				ped->m_pMyVehicle->GetPosition() : ped->GetPosition();
+			const float distance = (at - ball->GetPosition()).Magnitude2D();
+			if(distance < nearest){
+				nearest = distance;
+				nearestPlayer = i;
+			}
+		}
 		ResetPitchBall();
 		s_pitch.lastTouch = -1;
-		COOP_LOG("WII coop: the ball was stuck, back to the middle\n");
+		COOP_LOG("WII coop: the ball was stuck at %.1f %.1f (nearest player %d at %.1f m), back to the middle\n",
+		         ball->GetPosition().x, ball->GetPosition().y, nearestPlayer + 1, nearest);
 		return;
 	}
 	int best = -1;
