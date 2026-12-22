@@ -2334,11 +2334,16 @@ CPhysical::ProcessCollision(void)
 	bIsInSafePosition = true;
 	m_fElasticity = savedElasticity;
 #ifdef WII_DRIVE_DEBUG
-	if(colLog)
-		WiiTraceReport("WII coll out: in=%.4f speed=%.4f fwd=%.4f recs=%d hitwall=%d moved=%.4f\n",
+	if(colLog){
+		int hit[4] = { -1, -1, -1, -1 };
+		for(int k = 0; k < m_nCollisionRecords && k < 4; k++)
+			hit[k] = m_aCollisionRecords[k] != nil ? (int)m_aCollisionRecords[k]->GetModelIndex() : -2;
+		WiiTraceReport("WII coll out: in=%.4f speed=%.4f fwd=%.4f recs=%d hitwall=%d moved=%.4f hits=%d,%d,%d,%d\n",
 		               colInSpeed, m_vecMoveSpeed.Magnitude(),
 		               DotProduct(m_vecMoveSpeed, GetForward()),
-		               (int)m_nCollisionRecords, (int)bHasHitWall, m_fDistanceTravelled);
+		               (int)m_nCollisionRecords, (int)bHasHitWall, m_fDistanceTravelled,
+		               hit[0], hit[1], hit[2], hit[3]);
+	}
 #endif
 	RemoveAndAdd();
 }

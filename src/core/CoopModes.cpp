@@ -3149,7 +3149,17 @@ MenuSettleCar(CPlayerPed *ped, CVehicle *car)
 		const float ch = Cos(heading);
 		const float sh = Sin(heading);
 		bool baseFound = false;
-		const float baseGround = CWorld::FindGroundZFor3DCoord(base.x, base.y, kGroundProbeZ, &baseFound);
+		float baseGround = CWorld::FindGroundZFor3DCoord(base.x, base.y, kGroundProbeZ, &baseFound);
+		// An overhead structure is not the terrace the car stands on: the
+		// apron has bridges over it (a query from 200 m finds the bridge deck
+		// at 23.14 while every wheel sees the apron at 13.83).  When the
+		// surface from high up is far above the car, ask again from just
+		// above the car.
+		if(baseFound && baseGround > base.z + 2.0f){
+			baseGround = CWorld::FindGroundZFor3DCoord(base.x, base.y, base.z + 2.0f, &baseFound);
+			if(!baseFound)
+				baseGround = base.z;
+		}
 		const float halfLen = car->GetColModel()->boundingBox.max.y;
 		const float halfWid = car->GetColModel()->boundingBox.max.x;
 		CVector seat = base;
@@ -3842,6 +3852,22 @@ PitchBallSpot(void)
 				break;
 			}
 		}
+		if(clear){
+			// The world has to be clear too.  At the airport apron the pitch
+			// middle sits against map objects 959 and 868: the Caddy spawns
+			// wedged between them, never moves, and is reset to the same spot
+			// forever (REVC-32).  The objects are beside the ball, not above
+			// it, so probe out in four directions at the ball's height.
+			bool found = false;
+			const float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
+			const CVector at(spot.x, spot.y, (found ? ground : spot.z) + 1.0f);
+			for(int side = 0; side < 4 && clear; side++){
+				const CVector to = at + CVector(side == 0 ? 2.5f : side == 1 ? -2.5f : 0.0f,
+				                                side == 2 ? 2.5f : side == 3 ? -2.5f : 0.0f, 0.0f);
+				if(!CWorld::GetIsLineOfSightClear(at, to, true, false, false, true, false, true))
+					clear = false;
+			}
+		}
 		if(clear)
 			break;
 	}
@@ -4379,10 +4405,28 @@ UpdatePitch(uint32 now)
 		static uint32 s_ballLogAt;
 		if(now - s_ballLogAt >= 5000){
 			s_ballLogAt = now;
-			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d\n",
+			int ballHit[4] = { -1, -1, -1, -1 };
+			for(int k = 0; k < ball->m_nCollisionRecords && k < 4; k++)
+				ballHit[k] = ball->m_aCollisionRecords[k] != nil ? (int)ball->m_aCollisionRecords[k]->GetModelIndex() : -2;
+			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d speed %.3f model %d recs %d hits %d,%d,%d,%d\n",
 			         ball->GetPosition().x, ball->GetPosition().y,
 			         s_pitch.goal[1].x, s_pitch.goal[1].y, s_pitch.lastTouch,
-			         (int)ball->GetStatus(), ball->GetIsStatic() ? 1 : 0);
+			         (int)ball->GetStatus(), ball->GetIsStatic() ? 1 : 0,
+			         ball->GetMoveSpeed().Magnitude(), (int)ball->GetModelIndex(),
+			         (int)ball->m_nCollisionRecords,
+			         ballHit[0], ballHit[1], ballHit[2], ballHit[3]);
+			// REVC-32: is player 1's car actually in contact with the Caddy?
+			CPlayerPed *carPed = CCoop::GetPlayerPed(0);
+			CVehicle *car1 = (carPed != nil && carPed->bInVehicle) ? carPed->m_pMyVehicle : nil;
+			if(car1 != nil){
+				int carHit[4] = { -1, -1, -1, -1 };
+				for(int k = 0; k < car1->m_nCollisionRecords && k < 4; k++)
+					carHit[k] = car1->m_aCollisionRecords[k] != nil ? (int)car1->m_aCollisionRecords[k]->GetModelIndex() : -2;
+				COOP_LOG("WII coop dbg: pitch car1 d %.2f speed %.3f recs %d hits %d,%d,%d,%d\n",
+				         (car1->GetPosition() - ball->GetPosition()).Magnitude2D(),
+				         car1->GetMoveSpeed().Magnitude(), (int)car1->m_nCollisionRecords,
+				         carHit[0], carHit[1], carHit[2], carHit[3]);
+			}
 		}
 	}
 	for(int g = 0; g < goals; g++){

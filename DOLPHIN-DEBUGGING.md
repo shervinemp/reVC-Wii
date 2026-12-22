@@ -471,6 +471,38 @@ push.  Next step: find what stops the car at 4.5 m (the ball's own collision,
 or something in the pitch) and either close that gap or widen the touch credit
 to the real contact distance.
 
+### What the records show: no contact, and a seat off the line (REVC-32)
+
+More instrumentation: collision-record model indices on the live collision
+line, the ball's model, status, speed and collision records on the pitch line,
+and player 1's car distance, speed and records next to it.
+
+Readings (4 players, airport apron, gas held):
+
+- The Caddy (model 187) never appears in the car's collision records.  The
+  car's partners are airport map objects (1028, 962, 933 for 57 of 60
+  samples, 959 twice).  The closest the car ever gets to the ball is 4.88 m,
+  and for most of the match it is wedged 200 m away against the terminal.
+  Its speed does reach 0.63 - the car drives, it just never touches the ball.
+- The ball stays at -1520.3 -1090.5 for every sample (STATUS_ABANDONED, not
+  static), speed oscillating up to 0.084, its only records 959 and 868, and
+  it is reset as stuck 49 times.  959 is also a car partner, so at least one
+  of the two is ordinary ground contact - either way the ball is never hit.
+- `touch` stays -1 and no goal line prints; the match ends "caddy football
+  abandoned, +$0".
+
+The seat fix does land: the apron has a structure over the pitch middle (a
+query from 200 m finds 23.14 m where every wheel sees 13.83), and MenuSettleCar
+now re-queries from just above the car when the surface from high up is more
+than 2 m above it.  But that same structure is why the validated search moves
+the car four metres east of the goal line: it cannot seat the car under the
+bridge, so the straight push misses the ball by 4 m.
+
+Next step: move the pitch off the structure (the ball spot and the car's line
+both need clear overhead space), or let the placement keep the car on the line
+when no validated spot exists there.  The touch range is not the problem: there
+was never contact to credit.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
