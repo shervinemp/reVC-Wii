@@ -592,6 +592,22 @@ cut.
 This closes the Caddy football chain at the airport: the ball is seated
 clear, its brake is off, a real touch is credited, and a pushed ball scores.
 
+### One goal counts; the loop does not close yet (REVC-37)
+
+- The goal line carries the score now: "pitch goal to team 1 (score 1-0)".
+  `teamScore[scoringTeam]` is incremented before the log, so the goal counts
+  in the mode's state.  The "+$0" end line is not the goal's doing: the match
+  cap (`kPitchMatchCapMs`, 300 s) ends a match nobody has reached 3 goals in,
+  and that finish is "abandoned" with a $0 pot.
+- After a goal the ball resets and the car is re-placed behind it; the script
+  runs three capped seeks at goal1.  One goal scored (1-0).  The reset leaves
+  the ball free and playable (`stuck 0`) at spot 1, but the scripted car
+  delivered no second push - a second goal is possible in state, not yet
+  demonstrated.
+- Aim: lat -0.029 at along 0.078, about 20 degrees left of the goal line.  The
+  goal registers with the shift at 0.  A shift of -1.0 m was tried: lat
+  -0.031 and no goal, so it is reverted to 0.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

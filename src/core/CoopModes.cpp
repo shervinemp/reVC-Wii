@@ -4237,6 +4237,8 @@ PlacePitchCarBehindBall(void)
 	//
 	// REVC-36: the push measured off-line, so the start is shifted laterally
 	// by the error the last run showed (positive is right of the goal line).
+	// Measured lat -0.029 at along 0.078 (about 20 degrees left); a -1.0 m
+	// shift was tried and made it worse (lat -0.031, no goal), so it stays 0.
 	constexpr float kPitchAimShift = 0.0f;
 	CVector spot = ball - toGoal*6.0f + CVector(toGoal.y, -toGoal.x, 0.0f)*kPitchAimShift;
 	bool found = false;
@@ -4578,7 +4580,8 @@ UpdatePitch(uint32 now)
 			const int scoringTeam = 1 - s_pitch.goalTeam[g];
 			s_pitch.lastGoalOwn = shooter >= 0 && s_pitch.team[shooter] == s_pitch.goalTeam[g];
 			s_pitch.teamScore[scoringTeam]++;
-			COOP_LOG("WII coop: pitch goal to team %d\n", scoringTeam + 1);
+			COOP_LOG("WII coop: pitch goal to team %d (score %d-%d)\n",
+			         scoringTeam + 1, s_pitch.teamScore[0], s_pitch.teamScore[1]);
 			if(s_pitch.teamScore[scoringTeam] >= kPitchGoalsToWin){
 				int winner = -1;
 				for(int i = 0; i < NUMPLAYERS; i++)
@@ -4594,6 +4597,12 @@ UpdatePitch(uint32 now)
 		ResetPitchBall();
 		s_pitch.resetAt = now + kPitchResetMs;
 		s_pitch.lastTouch = -1;
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+		// The ball is back in the middle: line the pushing car up again so the
+		// next seek can score too.
+		s_pitchCarPlaced = false;
+		PlacePitchCarBehindBall();
+#endif
 		return;
 	}
 
