@@ -1,69 +1,146 @@
 # Running the co-op build under Dolphin
 
-What works, what does not, and why. Written from a debugging session on the
-co-op branch (`coop`, tip e673dc46) against Dolphin 2503a.
+What works, what does not, and why. Written from the debugging of the co-op
+branch (`coop`, tip e673dc46) against Dolphin 2503a. Everything below was
+verified on this machine unless it says otherwise.
 
 ## Boot the ELF, not the DOL
 
 Dolphin loads `build-wii/src/reVC.elf` fine. The packaged `reVC.dol` hangs at
 about 3% CPU with a black screen, while the same build as an ELF runs at full
-speed. The DOL is a byte-exact image of the ELF's loadable segments, so this is
-not a bad DOL: Dolphin applies its HLE function patches (printf, puts,
-DEBUGPrint) only when the boot executable carries an ELF symbol table, and
+speed.
+
+The DOL is not the problem: it is a byte-exact image of the ELF's loadable
+segments (entry and every section compared by hash), with no overlaps. Dolphin
+applies its HLE function patches (printf, puts, DEBUGPrint in this build) only
+when the boot executable yields an ELF symbol table, and
 `DolReader::LoadSymbols` always returns false. A symbol-stripped ELF reproduces
-the hang exactly, and renaming `printf` or `DEBUGPrint` in the ELF reproduces it
-while renaming `puts` does not. On the console the DOL boots normally. There is
-nothing to fix in the DOL generation for this; it is a Dolphin limitation.
+the hang exactly; renaming `printf` or `DEBUGPrint` in the ELF reproduces it
+while renaming `puts` does not. On the console the DOL boots normally.
+
+So: in Dolphin, boot the ELF. There is nothing to fix in the DOL generation
+for this.
 
 ## The SD card
 
 The game needs a writable SD card with the game data on it:
 
-- `sd:/apps/reVC` must hold the GTA VC assets (`DATA/GTA_VC.DAT` and the rest),
-  because a DOL launched from a host path gets no usable launch directory.
-- Leave free space on the card. With a completely full FAT image every write
-  fails: `fclose` returns -1, `fsync` returns 0 but persists nothing, and
-  `debug.log` stays at 0 bytes. This cost a whole session once.
+- `sd:/apps/reVC` must hold the GTA VC assets (`DATA/GTA_VC.DAT` and the rest).
+  A DOL/ELF launched from a host path gets no usable launch directory, and the
+  stock install list is `sd:/apps/reVC`, `usb:/apps/reVC`, ... so the card is
+  the only place a Dolphin run can find the data.
+- Leave free space on the card. This is not a detail: with a completely full
+  FAT image every write fails. `fclose` returns -1, `fsync` returns 0 but
+  persists nothing, and `debug.log` stays at 0 bytes after a complete run
+  including a clean exit. The card must have free clusters.
 - Dolphin's SD folder sync (folder -> image on boot, image -> folder on exit)
-  is the easy way to change the card's contents.
+  is the easy way to change the card's contents, but see the persistence note
+  below before trusting the exit direction.
 
-## Reading the game's log
+## Profile and log
 
-`apps/reVC/debug.log` is the port's log, but under Dolphin only data flushed by
-`fclose` is reliable (libfat's `fsync` does not update the directory entry).
-The practical channel is OSReport: define `WII_CONSOLE_REPORT` locally in
-`WiiTrace.cpp` (a debug-only define, never in a shipped build) and every trace
-line appears in Dolphin's own log, which can be read while the game runs.
+- Do not run against the player's real profile: copy the user folder and pass
+  it with `-u <profile>`. The whole configuration (NAND, Wiimote mappings, SD
+  path) is then a sandbox copy.
+- Dolphin's log is `<user folder>/Logs/dolphin.log`; with `-u` it is inside the
+  profile, not `%APPDATA%`.
+- If `Dolphin.ini` has `GDBPort` set, the emulator blocks in `accept()` before
+  the CPU starts ("Waiting for gdb to connect...") and the game never runs.
+  Remove the setting unless a debugger is actually attached.
 
-Dolphin's log is in `<user folder>/Logs/dolphin.log`; with `-u <profile>` it is
-in the profile, not `%APPDATA%`.
+## The working co-op configuration
 
-## Controllers: GameCube pads are the Dolphin route
+Emulated Wii Remote extensions are never reported to the game under Dolphin
+(see below), so under Dolphin partners join through GameCube pads:
 
-Emulated Wii Remote extensions are never reported to the game under Dolphin:
-with `Extension = Nunchuk` or `Classic` configured and an input device present,
-`WPAD_Probe` returns an error and both the probe and `data.exp.type` read 0 on
-every channel. A minimal libogc program that only calls `WPAD_Init` shows the
-same, so it is the emulator, not this port (hardware testing used Nunchuks and
-worked).
+- `Dolphin.ini`, `[Core]`: `SIDevice1..3 = 6` (Standard Controller; port 0 is
+  one by default).
+- `GCPad2..4` mapped to any input device (the mapping only matters for real
+  input; presence is what the game sees).
+- Boot the ELF with the assets on the SD card.
 
-The co-op join path needs a controller with something to walk with, so under
-Dolphin a Wii Remote partner can never join. GameCube pads take the same path:
-set `SIDevice1..3 = 6` in `Dolphin.ini` (port 0 is a GC controller by default)
-and map `GCPad2..4` to any input device. Partners then join and the shared
-camera reports them:
+Partners then join and the shared camera reports them:
 
     WII coop: partner 2 controller present
     WII coop: partner 2 joined
     WII coop: player 2 in
     WII coop: camera players=2 ...
-    WII perf: ... players 2-2 state=9
+    WII perf: ... | players 2-2 state=9
 
-Four pads gave a four-player session (`players 4-4`, 59.9 fps, clean quit).
+Verified: two players (`players 2-2`) and four players (`players 4-4`, 59.9 fps,
+skin repeats 3, stalls 0) with a clean quit.
 
-## Unattended runs
+### Unattended runs
 
 Put `autotest.txt` in `sd:/apps/reVC` with `<players> <seconds>` (e.g. `2 40`).
-The game then skips the frontend, starts the free-roam script, joins that many
-players as their controllers are there, plays, and quits itself. The run's
-perf line lands in the log every ten seconds.
+The game skips the frontend, starts the free-roam script, joins that many players
+as their controllers are present, plays, and quits itself. A perf line lands in
+the log every ten seconds.
+
+## Wii Remote extensions: a Dolphin limitation
+
+With `Extension = Nunchuk` or `Classic` configured for a Wiimote
+(`WiimoteNew.ini`), `Source = 1`, and an input device present, the game still
+logs:
+
+    WII pad dbg: ch0 ready=1 exp=0 playable=0 gc=0x0
+
+`WPAD_Probe` returns an error and both the probe and `data.exp.type` read 0 on
+every channel. The settings are correct as written - `Extension = <name>` is
+the key Dolphin's own UI writes (`Attachments::LoadConfig`).
+
+Minimal reproduction: `wpad.elf`, a ~40-line libogc program that only does
+`WPAD_Init`, `WPAD_SetDataFormat(WPAD_CHAN_ALL, WPAD_FMT_BTNS_ACC_IR)` and prints
+`WPAD_Probe`, `data.exp.type`, `err` and buttons per channel through
+`SYS_Report`. It prints `probe=-1 exp=0 data.exp=0 err=0` for every channel under
+Dolphin. The same API returns NUNCHUK/CLASSIC on hardware (the hardware co-op
+test used Nunchuks), so this is the emulator, not this port.
+
+Consequence: the co-op join path needs "something to walk with", so a Wii
+Remote partner can never join under Dolphin. A bare remote cannot play (no
+stick). Use GameCube pads.
+
+## The watchdog, and the 4.9 s first frame
+
+- A watchdog thread wakes every second. Liveness is a serial bumped at the end
+  of every completed frame; after 5 s without a change it reports the current
+  zone, the streaming counters and a heap sample.
+- The initial world load under Dolphin spends about 4.9 s in one frame (the
+  emulated SD/IPC and the model work behind it run far slower than the
+  console). It is a slow frame, not a freeze: the frame completes, partners
+  join, and the next windows report worst 17 ms.
+- Classified as an emulator-speed artifact: identical with the Vulkan and Null
+  video backends, identical on repeated runs with the SD image warm in the OS
+  cache, and `cdwait` is 7 ms of the 4945 ms (the port's own CD/SD wait is not
+  where the time goes).
+- The diagnostic is now bounded instead of removed: for the first 60 s after
+  the watchdog starts the no-frame alarm uses a 30 s threshold, then the
+  ordinary 5 s returns (`1ac8b860`). The per-frame "WII stall" line is
+  unchanged and still carries the measurement.
+
+## debug.log persistence
+
+- `WiiTraceLogLine` writes and flushes into libfat; `commitLog` (once a second,
+  from the watchdog) calls `fsync`.
+- On this SD path `fsync` returns 0 without persisting anything: the data and
+  the directory entry are only written on `fclose`. A file written and fsynced
+  but not closed reads back as 0 bytes; a file that is closed reads back whole.
+- Practical consequence: after a crash or a kill, the tail of `debug.log` (and
+  even its size field) may be missing. The reliable way to read the game's
+  output while debugging is OSReport: define `WII_CONSOLE_REPORT` locally in
+  `WiiTrace.cpp` (debug-only, never in a shipped build) and every trace line
+  appears in Dolphin's log.
+- If crash-proof logs ever matter for the port, the pattern that works with
+  this filesystem is a periodic close-and-reopen, not fsync.
+
+## What remains
+
+- The 4.9 s first frame itself: emulator speed at the initial load. Removing it
+  would mean profiling inside the frame (streaming update vs model parsing),
+  not changing the watchdog.
+- Wii Remote extension detection under Dolphin: if Dolphin ever reports
+  emulated extensions to libogc, the Wiimote partner path becomes testable
+  again; `wpad.elf` is the reproduction to re-run.
+- The exact PPC PC of the DOL wedge: it needs a working GDB stub (the stub
+  blocks in `accept()` before the CPU starts, and gdb could not connect in
+  this setup).
