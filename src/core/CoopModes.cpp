@@ -793,7 +793,17 @@ ArmStart(int mode, uint32 now, const CVector &centre, const CVector &forward, in
 		default: break;
 		}
 		if(!AreaOpen(centre, radius)){
-			COOP_LOG("WII coop: mode %d needs open ground\n", mode);
+			// Once, not every frame: the gesture that asks (a held nod, a pair of
+			// jumps) stays true for a second and a half, and this line was written
+			// on all ~90 frames of it -- 180 copies across two jump windows in one
+			// session.  The notice below is what the player sees; this is for the log.
+			static uint32 s_refusedAt;
+			static int s_refusedMode = -1;
+			if(s_refusedMode != mode || now - s_refusedAt >= 1000){
+				s_refusedMode = mode;
+				s_refusedAt = now;
+				COOP_LOG("WII coop: mode %d needs open ground\n", mode);
+			}
 			SetStartNotice("NEED OPEN GROUND", now);
 			return false;
 		}
@@ -803,7 +813,11 @@ ArmStart(int mode, uint32 now, const CVector &centre, const CVector &forward, in
 			if(dir.Magnitude() > 0.01f){
 				dir.Normalise();
 				if(!AreaOpen(centre + dir*kCnRGetawayDist, 8.0f)){
-					COOP_LOG("WII coop: cops & robbers getaway is blocked\n");
+					static uint32 s_getawayAt;
+					if(now - s_getawayAt >= 1000){
+						s_getawayAt = now;
+						COOP_LOG("WII coop: cops & robbers getaway is blocked\n");
+					}
 					SetStartNotice("GETAWAY IS BLOCKED", now);
 					return false;
 				}
