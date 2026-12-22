@@ -3291,9 +3291,7 @@ GiveDerbyLoaners(void)
 void
 StartDerbyRound(uint32 now)
 {
-	s_derby.round++;
 	s_derby.counting = false;
-	s_derby.roundStartAt = now;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		s_derby.running[i] = false;
 		s_derby.outSince[i] = 0;
@@ -3340,6 +3338,11 @@ StartDerbyRound(uint32 now)
 		FinishDerby(now);
 		return;
 	}
+	// Counted only once the round can actually start: the wait above re-enters
+	// here every ten seconds, and it used to bump the number each time, so the
+	// first real round after a wait was announced as round six.
+	s_derby.round++;
+	s_derby.roundStartAt = now;
 	COOP_LOG("WII coop: derby round %d\n", s_derby.round);
 }
 
@@ -3528,6 +3531,14 @@ UpdateDerby(uint32 now)
 
 	// The round is over: the survivor takes it, a round that ran out of time
 	// or ends with only a player in their foot-grace takes nobody.
+	COOP_LOG("WII coop dbg: derby round end alive=%d survivor=%d running=%d%d%d%d out=%d%d%d%d foot=%d%d%d%d\n",
+	         alive, survivor,
+	         s_derby.running[0] ? 1 : 0, s_derby.running[1] ? 1 : 0,
+	         s_derby.running[2] ? 1 : 0, s_derby.running[3] ? 1 : 0,
+	         s_derby.outSince[0] ? 1 : 0, s_derby.outSince[1] ? 1 : 0,
+	         s_derby.outSince[2] ? 1 : 0, s_derby.outSince[3] ? 1 : 0,
+	         s_derby.footSince[0] ? 1 : 0, s_derby.footSince[1] ? 1 : 0,
+	         s_derby.footSince[2] ? 1 : 0, s_derby.footSince[3] ? 1 : 0);
 	if(alive == 1 && survivor >= 0){
 		s_derby.roundWins[survivor]++;
 		CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 150;
