@@ -118,6 +118,24 @@ stick). Use GameCube pads.
   ordinary 5 s returns (`1ac8b860`). The per-frame "WII stall" line is
   unchanged and still carries the measurement.
 
+## Long unattended sessions
+
+- `autotest.txt` with a long time (`4 600`, `2 300`) runs a full session, but it
+  presses nothing: it is a steady-state check (stability, partner life-cycle,
+  frame cost), not a mechanics test. Input-driven things (walking, the tether,
+  vehicles, minigames) cannot be exercised this way.
+- Measured under Dolphin: four players over 600 s - every perf window after the
+  load at 59.9 fps, update ~4.1 ms, render ~4.2 ms, `skin repeats 3`,
+  `stalls 0`, pads constant (`gc=0xe`, `exp=0`), no exceptions, clean quit to
+  the system menu. Two players over 300 s: 59.9 fps, update ~3.5 ms, render
+  ~3.6 ms. The four-player cost over two is about +0.6 ms update and +0.6 ms
+  render.
+- Turn frame dumping off for long runs: the XFB dump costs ~80 ms per frame and
+  writes hundreds of MB, and the session then runs at roughly 0.2x real time.
+- The heap trend is only visible with `CREATE_LOG >= 2` (the arena sampler is
+  compiled out at the default level 1), so a slow leak cannot be seen in a
+  default long run.
+
 ## debug.log persistence
 
 - `WiiTraceLogLine` writes and flushes into libfat; `commitLog` (once a second,
