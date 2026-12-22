@@ -330,6 +330,8 @@ struct DerbyState
 	uint32 hornSince[NUMPLAYERS];	// the horn has been held this long
 	CVehicle *loaner[NUMPLAYERS];
 	unsigned int bells;	// bells refused since the last round started
+	uint32 waitStart;	// when the current run of refused bells began
+	uint32 lastInput[NUMPLAYERS];	// last frame each player touched their pad
 };
 DerbyState s_derby;
 
@@ -3304,7 +3306,10 @@ GiveDerbyLoaners(void)
 // A partner parked outside the ring keeps the bell refused for ever, and the
 // match cap is then the only thing that ends the match.  Put them back in the
 // ring instead -- their own car where they are the driver of one, themselves
-// otherwise -- in distinct spots so two do not land on each other.
+// otherwise -- in distinct spots so two do not land on each other.  Only the
+// ones who have done nothing on their pad since the bells started: a partner
+// pressing things is sitting it out on purpose, and is left where they are
+// (the bell then waits to the match cap, as it did before).
 void
 BringStragglersBack(void)
 {
@@ -3312,6 +3317,10 @@ BringStragglersBack(void)
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
 		if(ped == nil || s_derby.running[i])
 			continue;
+		if(s_derby.lastInput[i] >= s_derby.waitStart){
+			COOP_LOG("WII coop: derby player %d stays out (pressing)\n", i + 1);
+			continue;
+		}
 		const float angle = PI * 0.5f * (float)i;
 		const CVector at = s_derby.centre + CVector(Cos(angle), Sin(angle), 0.0f)*5.0f;
 		CVehicle *veh = (ped->bInVehicle && ped->m_pMyVehicle != nil) ?
@@ -3374,6 +3383,8 @@ StartDerbyRound(uint32 now)
 			s_derby.counting = true;
 			s_derby.countdownAt = now + kDerbyIntermissionMs;
 			GiveDerbyLoaners();
+			if(s_derby.bells == 0)
+				s_derby.waitStart = now;
 			const unsigned int bells = ++s_derby.bells;
 			if(bells >= kDerbyBringBackBells){
 				s_derby.bells = 0;
@@ -3511,8 +3522,14 @@ UpdateDerby(uint32 now)
 	// Ramming only, for everyone, for the whole match.
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
-		if(ped != nil)
-			SuppressFire(GetPadFromPlayer(ped));
+		if(ped == nil)
+			continue;
+		SuppressFire(GetPadFromPlayer(ped));
+		// When each player last did anything on their pad.  The bring-back
+		// below leaves alone a partner who is pressing things, the same
+		// "just stands there" the free-roam regroup acts on.
+		if(GetPadFromPlayer(ped)->NewState.IsAnyButtonPressed())
+			s_derby.lastInput[i] = now;
 	}
 
 	if(s_derby.counting){
