@@ -2515,13 +2515,17 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 	if(padID == PAD1 && t >= lastReport + 5000){
 		lastReport = t;
 		CPlayerPed *lead = FindPlayerPed();
-		SYS_Report("WII input: t=%u menu=%d screen=%d option=%d veh=%d wanted=%d pos=%.0f,%.0f\n",
+		SYS_Report("WII input: t=%u menu=%d screen=%d option=%d wanted=%d\n",
 		           t, FrontEndMenuManager.m_bMenuActive ? 1 : 0,
 		           FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption,
-		           lead != nullptr && lead->InVehicle() ? 1 : 0,
-		           lead != nullptr && lead->m_pWanted != nullptr ? lead->m_pWanted->GetWantedLevel() : -1,
-		           lead != nullptr ? lead->GetPosition().x : 0.0f,
-		           lead != nullptr ? lead->GetPosition().y : 0.0f);
+		           lead != nullptr && lead->m_pWanted != nullptr ? lead->m_pWanted->GetWantedLevel() : -1);
+		for(int i = 0; i < NUMPLAYERS; i++){
+			CPlayerPed *ped = CCoop::GetPlayerPed(i);
+			SYS_Report("WII input:   p%d pos=%.0f,%.0f veh=%d\n", i + 1,
+			           ped != nullptr ? ped->GetPosition().x : 0.0f,
+			           ped != nullptr ? ped->GetPosition().y : 0.0f,
+			           ped != nullptr && ped->InVehicle() ? 1 : 0);
+		}
 	}
 }
 
