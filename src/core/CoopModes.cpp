@@ -4163,6 +4163,16 @@ UpdatePitch(uint32 now)
 	}
 
 	const int goals = s_pitch.players == 3 ? 3 : 2;
+	// Debug aid: where the ball is against goal 1, and the last touch.
+	{
+		static uint32 s_ballLogAt;
+		if(now - s_ballLogAt >= 5000){
+			s_ballLogAt = now;
+			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d\n",
+			         ball->GetPosition().x, ball->GetPosition().y,
+			         s_pitch.goal[1].x, s_pitch.goal[1].y, s_pitch.lastTouch);
+		}
+	}
 	for(int g = 0; g < goals; g++){
 		if((ball->GetPosition() - s_pitch.goal[g]).Magnitude2D() >= kPitchGoalRadius)
 			continue;
