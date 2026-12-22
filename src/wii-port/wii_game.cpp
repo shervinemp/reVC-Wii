@@ -563,6 +563,7 @@ CapturePad(RwInt32 padID)
 	CControllerState &state = pad->PCTempJoyState;
 	state.Clear();
 	WiiPadCapture(padID, state);
+	WiiPadScriptedInput(padID, state);
 }
 
 // The single exit door, and the reason it is worth a log line of its own: a run

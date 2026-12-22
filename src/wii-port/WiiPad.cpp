@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include <gccore.h>
 #include <ogc/consol.h>
@@ -21,6 +22,8 @@
 #include "WiiSpeaker.h"
 #include "WiiTrace.h"
 #include "World.h"
+#include "Wanted.h"
+#include "crossplatform.h"
 #include "platform.h"
 #include "skeleton.h"
 
@@ -2349,3 +2352,167 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 	}
 }
 
+
+// Debug-only scripted input for unattended runs (coop-debug worktree).
+//
+// The install directory holds input-script.txt, one step per line:
+//
+//   <start_ms> <duration_ms> <player> <buttons> [stickX stickY]
+//
+// player 1..4 (1 is the lead, 2..4 the co-op partners), buttons a comma list
+// of a,b,x,y,z,start,select,up,down,left,right,l,r,zl,zr or "none", and the
+// optional stick is a percentage (-100..100) applied while the step runs.
+// Times start at the first frame the game is playing, so a slow boot or a
+// menu does not shift the script.  '#' starts a comment.  Without the file
+// on the card nothing here does anything, so an ordinary card is unaffected.
+
+#define WII_SCRIPTED_INPUT 1
+
+#ifdef WII_SCRIPTED_INPUT
+
+namespace {
+
+struct ScriptedStep
+{
+	u32 start;
+	u32 duration;
+	int player;
+	CControllerState state;
+	bool hasStick;
+	int16 stickX;
+	int16 stickY;
+	bool applied;
+};
+
+constexpr int kMaxScriptSteps = 64;
+ScriptedStep s_script[kMaxScriptSteps];
+int s_scriptSteps = -1;	// -1: not read yet
+u64 s_scriptBase;
+
+int
+PadForPlayer(int player)
+{
+	return player <= 1 ? PAD1 : PAD_COOP + (player - 2);
+}
+
+void
+loadInputScript(void)
+{
+	s_scriptSteps = 0;
+	FILE *file = std::fopen("input-script.txt", "r");
+	if(file == nullptr){
+		SYS_Report("WII input: no input-script.txt\n");
+		return;
+	}
+	char line[256];
+	while(s_scriptSteps < kMaxScriptSteps && std::fgets(line, sizeof(line), file) != nullptr){
+		if(char *hash = std::strchr(line, '#'))
+			*hash = '\0';
+		unsigned int start, duration;
+		int player, stickX = 0, stickY = 0;
+		char buttons[128];
+		const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
+		                               &start, &duration, &player, buttons, &stickX, &stickY);
+		if(fields < 4 || player < 1 || player > 4 || duration == 0)
+			continue;
+		ScriptedStep &step = s_script[s_scriptSteps];
+		step.start = start;
+		step.duration = duration;
+		step.player = player;
+		step.state.Clear();
+		step.hasStick = fields >= 6;
+		step.stickX = (int16)(stickX * 327);
+		step.stickY = (int16)(stickY * 327);
+		step.applied = false;
+		for(char *token = std::strtok(buttons, ","); token != nullptr; token = std::strtok(nullptr, ",")){
+			if(std::strcmp(token, "a") == 0) step.state.Cross = 255;
+			else if(std::strcmp(token, "b") == 0) step.state.Circle = 255;
+			else if(std::strcmp(token, "x") == 0) step.state.Square = 255;
+			else if(std::strcmp(token, "y") == 0) step.state.Triangle = 255;
+			else if(std::strcmp(token, "z") == 0) step.state.RightShock = 255;
+			else if(std::strcmp(token, "start") == 0) step.state.Start = 255;
+			else if(std::strcmp(token, "select") == 0) step.state.Select = 255;
+			else if(std::strcmp(token, "up") == 0) step.state.DPadUp = 255;
+			else if(std::strcmp(token, "down") == 0) step.state.DPadDown = 255;
+			else if(std::strcmp(token, "left") == 0) step.state.DPadLeft = 255;
+			else if(std::strcmp(token, "right") == 0) step.state.DPadRight = 255;
+			else if(std::strcmp(token, "l") == 0) step.state.RightShoulder1 = 255;
+			else if(std::strcmp(token, "r") == 0) step.state.LeftShoulder1 = 255;
+			else if(std::strcmp(token, "zl") == 0) step.state.LeftShock = 255;
+			else if(std::strcmp(token, "zr") == 0) step.state.RightShoulder2 = 255;
+		}
+		s_scriptSteps++;
+	}
+	std::fclose(file);
+	SYS_Report("WII input: script loaded, %d steps\n", s_scriptSteps);
+}
+
+void
+applyScriptedStep(const ScriptedStep &step, CControllerState &state)
+{
+	state.Cross |= step.state.Cross;
+	state.Circle |= step.state.Circle;
+	state.Square |= step.state.Square;
+	state.Triangle |= step.state.Triangle;
+	state.Start |= step.state.Start;
+	state.Select |= step.state.Select;
+	state.DPadUp |= step.state.DPadUp;
+	state.DPadDown |= step.state.DPadDown;
+	state.DPadLeft |= step.state.DPadLeft;
+	state.DPadRight |= step.state.DPadRight;
+	state.LeftShoulder1 |= step.state.LeftShoulder1;
+	state.LeftShoulder2 |= step.state.LeftShoulder2;
+	state.RightShoulder1 |= step.state.RightShoulder1;
+	state.RightShoulder2 |= step.state.RightShoulder2;
+	state.LeftShock |= step.state.LeftShock;
+	state.RightShock |= step.state.RightShock;
+	if(step.hasStick){
+		state.LeftStickX = step.stickX;
+		state.LeftStickY = step.stickY;
+	}
+}
+
+} // namespace
+
+void
+WiiPadScriptedInput(int padID, CControllerState &state)
+{
+	if(gGameState != GS_PLAYING_GAME)
+		return;
+	if(s_scriptSteps < 0)
+		loadInputScript();
+	if(s_scriptSteps == 0)
+		return;
+	if(s_scriptBase == 0){
+		s_scriptBase = gettime();
+		SYS_Report("WII input: base set\n");
+	}
+	const u32 t = (u32)ticks_to_millisecs(gettime() - s_scriptBase);
+	for(int i = 0; i < s_scriptSteps; i++){
+		ScriptedStep &step = s_script[i];
+		if(PadForPlayer(step.player) != padID)
+			continue;
+		if(t < step.start || t >= step.start + step.duration)
+			continue;
+		applyScriptedStep(step, state);
+		if(!step.applied){
+			step.applied = true;
+			SYS_Report("WII input: step %d (player %d) at t=%u\n", i, step.player, t);
+		}
+	}
+	// Once every five seconds, where the game is, so the trace reads on its own.
+	static u32 lastReport;
+	if(padID == PAD1 && t >= lastReport + 5000){
+		lastReport = t;
+		CPlayerPed *lead = FindPlayerPed();
+		SYS_Report("WII input: t=%u menu=%d screen=%d option=%d veh=%d wanted=%d pos=%.0f,%.0f\n",
+		           t, FrontEndMenuManager.m_bMenuActive ? 1 : 0,
+		           FrontEndMenuManager.m_nCurrScreen, FrontEndMenuManager.m_nCurrOption,
+		           lead != nullptr && lead->InVehicle() ? 1 : 0,
+		           lead != nullptr && lead->m_pWanted != nullptr ? lead->m_pWanted->GetWantedLevel() : -1,
+		           lead != nullptr ? lead->GetPosition().x : 0.0f,
+		           lead != nullptr ? lead->GetPosition().y : 0.0f);
+	}
+}
+
+#endif // WII_SCRIPTED_INPUT

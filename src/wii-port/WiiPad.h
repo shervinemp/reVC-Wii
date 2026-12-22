@@ -49,6 +49,11 @@ void WiiPadScan(void);
 // controller exists, so it is done every frame.  Any other padID reads nothing.
 void WiiPadCapture(int padID, CControllerState &state);
 
+// Debug-only scripted input for unattended runs (coop-debug worktree): ORs
+// the steps of input-script.txt that are active at the current time into the
+// captured state.  Does nothing in a normal build or without the script.
+void WiiPadScriptedInput(int padID, CControllerState &state);
+
 // The Nunchuk's lean, in the right stick's units (-128..128), when the ped the
 // pad drives is in a helicopter, the Rhino or the fire truck -- the vehicles
 // where that axis is the yaw, the turret or the hose.  Zero in anything else,
