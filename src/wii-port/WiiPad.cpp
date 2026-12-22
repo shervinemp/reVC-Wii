@@ -18,6 +18,7 @@
 #include "Timer.h"
 #include "Vehicle.h"
 #include "WiiPad.h"
+#include "SeekMath.h"
 #include "WiiPointerAim.h"
 #include "WiiSpeaker.h"
 #include "WiiTrace.h"
@@ -2516,19 +2517,13 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		}
 		return;
 	}
-	const float desired = std::atan2(-delta.x, delta.y);
-	const float error = WrapAngle(desired - heading);
-	float turn = error*(180.0f/PI)*1.2f;
-	if(turn > 100.0f)
-		turn = 100.0f;
-	if(turn < -100.0f)
-		turn = -100.0f;
-	state.LeftStickX = (int16)(s_turnSign * turn * 3.27f);
+	const SeekSolution solution = SolveSeek(pos.x, pos.y, heading, step.targetX, step.targetY);
+	state.LeftStickX = (int16)(s_turnSign * solution.steer * 3.27f);
 	state.Cross = 255;
 	if(t >= step.logAt){
 		step.logAt = t + 1000;
 		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f at t=%u\n",
-		           step.player, distance, error*180.0f/PI, turn, t);
+		           step.player, distance, solution.error*180.0f/PI, solution.steer, t);
 	}
 }
 
