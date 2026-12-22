@@ -285,7 +285,7 @@ const float kDerbyGatherRange = 12.0f;	// parked this close to arm it
 const float kDerbyParkedSpeed = 1.5f * METERS_PER_SECOND_TO_GAME_SPEED;	// "parked": 1.5 m/s or less
 const float kDerbyRadius = 14.0f;	// the ring itself
 const int kDerbyRingMarks = 10;		// coronas round it
-const float kDerbyJoinRange = 24.0f;	// cars this close to the middle at the bell are in
+const float kDerbyJoinRange = 24.0f;	// a parked partner this close gets a loaner Banger
 const uint32 kDerbyCountdownMs = 3000;
 const uint32 kDerbyOutGraceMs = 3000;	// outside the ring this long = out
 const uint32 kDerbyFootGraceMs = 5000;	// out of the car this long = out
@@ -3313,7 +3313,12 @@ StartDerbyRound(uint32 now)
 			continue;
 		if(veh->GetStatus() == STATUS_WRECKED)
 			continue;
-		if((veh->GetPosition() - s_derby.centre).Magnitude2D() > kDerbyJoinRange)
+		// The bell wants the car inside the ring, not merely inside the join
+		// range: a car parked between the two is "running" for exactly the
+		// three seconds of the out grace and then eliminated, which wasted a
+		// round every time (the voids below).  A car driving in is picked up by
+		// the next bell ten seconds later.
+		if((veh->GetPosition() - s_derby.centre).Magnitude2D() > kDerbyRadius)
 			continue;
 		s_derby.running[i] = true;
 	}
@@ -3337,7 +3342,7 @@ StartDerbyRound(uint32 now)
 			s_derby.counting = true;
 			s_derby.countdownAt = now + kDerbyIntermissionMs;
 			GiveDerbyLoaners();
-			COOP_LOG("WII coop: derby waiting for a car\n");
+			COOP_LOG("WII coop: derby waiting for a car (%d in the ring)\n", running);
 			return;
 		}
 		// Nobody to race; the match goes to whoever has wins.
