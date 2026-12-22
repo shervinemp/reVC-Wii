@@ -409,6 +409,38 @@ Verdict: the drive chain was never broken.  The pitch car could not move
 because every seat put it on a hillside.  A validated seat on flat ground
 moves it.  kCaddyMenu stays on the airport apron.
 
+### Caddy football at the airport: pushing the ball (REVC-30)
+
+The mode's own debug line gives the airport pitch geometry: ball -1520.3
+-1090.5, goal1 -1520.3 -1076.5.  The pitch forward is +y, so a goal means
+pushing the ball about 9.5 m north into the 4.5 m goal radius after a car
+within 4 m has touched it.
+
+The script is committed as `input-script-caddy-football.txt`: the menu route
+to Caddy football, calibrate, then seeks that park behind the ball on the
+goal line and drive through it into the goal.
+
+Two seek-tool changes came out of the runs: near the target a seek caps its
+speed (full gas outside 15 m, a short stick inside) and after arriving it
+brakes to a stop.  The first runs showed the car flying past every waypoint at
+0.7 speed and coasting 180 m between seeks.
+
+Result: no goal, and no sustained push.  The ball was touched once in the
+first run (touch 0) and nudged 5 m east, then the mode reset it to the middle
+as stuck; in every later run the ball never moved (17 identical ball lines,
+touch -1).  The car is repeatedly pinned by airport structures inside the
+pitch ring before it reaches the ball: blocked with hits 959,868 at y -1108
+(the ring is 19.5 m), 638,959,243,241 at -1541,-1058.5, and in the final run it
+sat 16.2 m from the goal target with gas 1.0 and speed 0.00 for the rest of
+the match.
+
+Narrowed reason: the scripted seek is a blind chase.  It arrives from an
+unpredictable direction (the menu route's a-presses drive the car for ~15 s
+after the arm), it cannot avoid the airport's collision geometry, and a goal
+needs slow, sustained contact with the ball, not a pass.  Next step: place the
+pitch car behind the ball in the mode's own setup (`s_pitch.ball` is right
+there) instead of steering to it, then push with a short forward seek.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

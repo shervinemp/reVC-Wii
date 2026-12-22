@@ -2508,6 +2508,9 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	float heading;
 	if(!PlayerPose(step.player, pos, heading))
 		return;
+	CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+	CVehicle *veh = (ped != nullptr && ped->bInVehicle) ? ped->m_pMyVehicle : nullptr;
+	const float speed = veh != nullptr ? veh->GetMoveSpeed().Magnitude() : 0.0f;
 	const CVector delta(step.targetX - pos.x, step.targetY - pos.y, 0.0f);
 	const float distance = delta.Magnitude2D();
 	if(distance <= step.tolerance){
@@ -2516,15 +2519,25 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 			SYS_Report("WII seek: p%d arrived d=%.1f at t=%u\n",
 			           step.player, distance, t);
 		}
+		// Brake to a stop after arriving, so the next seek starts from rest
+		// instead of from a 180 m coast.
+		if(speed > 0.02f)
+			state.Square = 255;
 		return;
 	}
 	const SeekSolution solution = SolveSeek(pos.x, pos.y, heading, step.targetX, step.targetY);
 	state.LeftStickX = (int16)(s_turnSign * solution.steer * 3.27f);
-	state.Cross = 255;
+	// Slow down near the target so a seek can line up and push a ball instead
+	// of flying past it: full gas far away, a short stick inside 15 m.
+	float speedCap = 1.0f;
+	if(distance < 15.0f)
+		speedCap = Max(0.06f, distance*0.01f);
+	if(speed < speedCap)
+		state.Cross = 255;
+	else if(speed > speedCap*1.3f)
+		state.Square = 255;
 	if(t >= step.logAt){
 		step.logAt = t + 1000;
-		CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
-		CVehicle *veh = (ped != nullptr && ped->bInVehicle) ? ped->m_pMyVehicle : nullptr;
 		// One line that tells the three hypotheses apart in a single run:
 		//   acc 0                      -> the pad reports no gas (controls disabled)
 		//   acc > 0 but gas 0          -> the car zeroed it itself (ped state, brake)
@@ -2694,7 +2707,8 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				ApplyCalibration(step.player, state, t);
 			break;
 		case SCRIPT_SEEK:
-			if(!step.finished && t < step.start + step.maxMs)
+			// Kept running after it has arrived, so it can brake to a stop.
+			if(t < step.start + step.maxMs)
 				ApplySeek(step, state, t);
 			break;
 		}

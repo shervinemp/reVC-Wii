@@ -1,0 +1,39 @@
+# Scripted pad input for the autotest (debug build only)
+# <start_ms> <duration_ms> <player> <buttons> [stickX stickY]
+# calibrate <start_ms> <player>   seek <start_ms> <player> <x> <y> [tol] [max_ms]
+#
+# Menu route to Caddy football (Minigames page row 7)
+8000 280 1 start
+10000 150 1 down
+10500 150 1 down
+11000 150 1 down
+11500 150 1 down
+12000 150 1 down
+12500 150 1 down
+13500 200 1 a
+15000 150 1 down
+16000 200 1 a
+17500 150 1 down
+18000 150 1 down
+18500 150 1 down
+19000 150 1 down
+19500 150 1 down
+20000 150 1 down
+21000 200 1 a
+22500 150 1 down
+23000 150 1 down
+23500 150 1 down
+24000 150 1 down
+24500 150 1 down
+25000 150 1 down
+25500 150 1 down
+26500 200 1 a
+#
+# Measure the stick directions in the car
+calibrate 42000 1
+#
+# Airport pitch (REVC-30): ball -1520.3 -1090.5, goal1 -1520.3 -1076.5,
+# i.e. 14 m north of the ball.  Park close behind the ball (the seek brakes
+# there), then push straight at the goal centre.
+seek 48000 1 -1524 -1100 2 20000
+seek 72000 1 -1520.3 -1076.5 2 18000
