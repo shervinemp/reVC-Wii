@@ -503,6 +503,34 @@ both need clear overhead space), or let the placement keep the car on the line
 when no validated spot exists there.  The touch range is not the problem: there
 was never contact to credit.
 
+### At the airport: contact at last, the Caddy still does not move (REVC-33)
+
+- The pitch-centre search (seven points along the ball-to-goal line, high vs
+  low ground query) found no overhead surface at the middle (worst overhead
+  0.00), so the pitch stays at -1520.3 -1090.5.
+- The car is placed 6 m behind the ball on the ball-to-goal line, and the
+  validated seat is skipped for this placement: its ring search had been
+  sliding the car 4 m east of the line, and an off-line car drives past the
+  ball.
+- Contact is proven both ways: the car's collision records include 187 (the
+  Caddy), the ball's include 234 (the car), at a stable 4.67 m between
+  origins.
+- The touch credit was 4.0 m and strict, so a real touch could never
+  register.  It is now 5.0 m, the measured contact distance with margin, and
+  the touch line reads `touch 0`.
+- The ball still does not move: every sample is -1520.3 -1090.5, its speed
+  reaches 0.085, its records are always 959 and 868 (plus the car while it
+  pushes).  No goal line prints; the match ends "caddy football abandoned,
+  +$0".
+- An 18 m runway was tried and was worse: the car was placed at the fence
+  line and never reached the ball (no contact).
+
+Remaining wedge: the Caddy is STATUS_ABANDONED, so ProcessControl keeps a 0.2
+parking brake on it at rest, and the push the car can deliver (its own speed at
+contact is about 0.01) does not move it.  Next step: give the car a clear
+runway so it hits with real speed, or have the mode keep its own ball rolling
+(it is a mode-owned mission vehicle; the brake is the mode's to clear).
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

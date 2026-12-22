@@ -346,7 +346,10 @@ const float kPitchTriangleRadius = 13.0f;	// three-goal pitch: vertex radius
 const float kPitchGoalRadius = 4.5f;
 const int kPitchRingMarks = 16;		// the mission ring round the pitch
 const float kPitchRingRadius = 19.5f;	// outside both goal layouts
-const float kPitchTouchRange = 4.0f;	// last touch is the nearest car this close
+// Last touch is the nearest car this close.  Measured contact (both cars'
+// collision records name each other) sits at 4.67 m between origins, so 4.0
+// could never credit a real touch; 5.0 is the measured distance with margin.
+const float kPitchTouchRange = 5.0f;
 const float kPitchClearance = 4.0f;	// ball spot clear of the cars
 // The ring is not decoration: a ball whose centre crosses it is out, and is
 // put back at the middle.  It is the line the players can see.
@@ -4024,6 +4027,62 @@ FinishPitch(uint32 now, int winner, int winnerTeam)
 
 #ifdef WII_PITCH_FIX_WHEELCONTACT
 bool s_pitchCarPlaced;
+
+// REVC-33: the apron has structures over parts of it - the first pitch
+// middle had a bridge deck at 23.14 m overhead, which forced the car's
+// validated seat four metres off the goal line.  A spot is clear when a
+// ground query from high up and one from just above the surface return the
+// same height, along the ball-to-goal line as well as at the middle.  Nearest
+// clear spot first; if none is clear, the flattest.
+CVector
+PitchClearCentre(const CVector &from, const CVector &forward)
+{
+	CVector best = from;
+	CVector seat = from;
+	float bestWorst = 1.0e9f;
+	bool accepted = false;
+	bool f0 = false;
+	const float g0 = CWorld::FindGroundZFor3DCoord(from.x, from.y, 200.0f, &f0);
+	for(int ring = 0; ring <= 12 && !accepted; ring++){
+		const float radius = ring*3.0f;
+		const int steps = ring == 0 ? 1 : 8;
+		for(int step = 0; step < steps && !accepted; step++){
+			const float angle = step*(2.0f*PI/steps);
+			const CVector spot = from + CVector(Cos(angle)*radius, Sin(angle)*radius, 0.0f);
+			float worst = 0.0f;
+			for(int k = -2; k <= 4 && worst < 100.0f; k++){
+				const CVector at = spot + forward*(k*4.0f);
+				bool fh = false, fl = false;
+				const float h = CWorld::FindGroundZFor3DCoord(at.x, at.y, 200.0f, &fh);
+				const float l = CWorld::FindGroundZFor3DCoord(at.x, at.y, h + 2.0f, &fl);
+				if(!fh || !fl){
+					worst = 100.0f;
+					break;
+				}
+				worst = Max(worst, Abs(h - l));
+			}
+			if(worst >= 100.0f)
+				continue;
+			bool f1 = false;
+			const float g1 = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, 200.0f, &f1);
+			if(f0 && f1 && Abs(g1 - g0) > 3.0f)
+				continue;
+			if(worst < bestWorst){
+				bestWorst = worst;
+				best = spot;
+			}
+			if(worst <= 0.05f){
+				accepted = true;
+				seat = spot;
+			}
+		}
+	}
+	if(!accepted)
+		seat = best;
+	COOP_LOG("WII coop dbg: pitch centre %s %.1f %.1f -> %.1f %.1f (worst overhead %.2f)\n",
+	         accepted ? "moved" : "best", from.x, from.y, seat.x, seat.y, bestWorst);
+	return seat;
+}
 #endif
 
 void
@@ -4043,7 +4102,11 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 	s_pitch.resetAt = 0;
 	s_pitch.finishAt = 0;
 	s_pitch.rearmAt = 0;
-	s_pitch.centre = centre;
+	CVector pitchCentre = centre;
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+	pitchCentre = PitchClearCentre(centre, forward);
+#endif
+	s_pitch.centre = pitchCentre;
 	s_pitch.forward = forward;
 	s_pitch.players = players;
 	s_pitch.lastTouch = -1;
@@ -4079,10 +4142,10 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 		const float heading = forward.Heading();
 		for(int g = 0; g < 3; g++){
 			const float angle = heading + 2.0f*PI*(float)g/3.0f;
-			CVector goal = centre + CVector(Cos(angle), Sin(angle), 0.0f)*kPitchTriangleRadius;
+			CVector goal = pitchCentre + CVector(Cos(angle), Sin(angle), 0.0f)*kPitchTriangleRadius;
 			bool found = false;
 			const float ground = CWorld::FindGroundZFor3DCoord(goal.x, goal.y, goal.z + 2.0f, &found);
-			goal.z = (found ? ground : centre.z) + 1.0f;
+			goal.z = (found ? ground : pitchCentre.z) + 1.0f;
 			s_pitch.goal[g] = goal;
 		}
 		bool assigned[NUMPLAYERS] = { false };
@@ -4107,10 +4170,10 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 		// Two goals: team 0 defends the one behind the middle, team 1 the one
 		// ahead.
 		for(int g = 0; g < 2; g++){
-			CVector goal = centre + (g == 0 ? forward*-1.0f : forward)*kPitchRadius;
+			CVector goal = pitchCentre + (g == 0 ? forward*-1.0f : forward)*kPitchRadius;
 			bool found = false;
 			const float ground = CWorld::FindGroundZFor3DCoord(goal.x, goal.y, goal.z + 2.0f, &found);
-			goal.z = (found ? ground : centre.z) + 1.0f;
+			goal.z = (found ? ground : pitchCentre.z) + 1.0f;
 			s_pitch.goal[g] = goal;
 			s_pitch.goalTeam[g] = g;
 		}
@@ -4120,10 +4183,10 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 	// to score, this says how far the game reaches.
 	for(int i = 0; i < kPitchRingMarks; i++){
 		const float angle = 2.0f*PI*(float)i/(float)kPitchRingMarks;
-		CVector mark = centre + CVector(Cos(angle), Sin(angle), 0.0f)*kPitchRingRadius;
+		CVector mark = pitchCentre + CVector(Cos(angle), Sin(angle), 0.0f)*kPitchRingRadius;
 		bool found = false;
 		const float ground = CWorld::FindGroundZFor3DCoord(mark.x, mark.y, mark.z + 2.0f, &found);
-		mark.z = (found ? ground : centre.z) + 1.0f;
+		mark.z = (found ? ground : pitchCentre.z) + 1.0f;
 		s_pitch.ring[i] = mark;
 	}
 
@@ -4153,18 +4216,21 @@ PlacePitchCarBehindBall(void)
 	if(toGoal.MagnitudeSqr() < 1.0f)
 		return;
 	toGoal.Normalise();
-	// 2.8 m, not 4.0: the touch credit is a strict `< 4 m` from the car's
-	// origin, and at 4.0 the car is already against the ball's collision box,
-	// so it can never get closer and a touch can never register.
-	CVector spot = ball - toGoal*2.8f;
-	spot.z = ball.z;
+	// Six metres behind the ball, on the line.  Deliberately no MenuSettleCar
+	// here: its ring search may move the car sideways to find flat ground (it
+	// ended four metres east on the last runs), and a car off the line drives
+	// past the ball.  A longer runway was tried (18 m) and was worse: the car
+	// ran into the airport geometry before it reached the ball.
+	CVector spot = ball - toGoal*6.0f;
+	bool found = false;
+	const float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
+	spot.z = (found ? ground : ball.z) + car->GetDistanceFromCentreOfMassToBaseOfModel();
 	car->Teleport(spot);
 	car->SetOrientation(0.0f, 0.0f, toGoal.Heading());
 	car->GetMatrix().UpdateRW();
 	car->UpdateRwFrame();
 	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 	car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-	MenuSettleCar(ped, car);
 	COOP_LOG("WII coop dbg: pitch car behind the ball at %.1f %.1f facing %.0f\n",
 	         spot.x, spot.y, toGoal.Heading()*180.0f/PI);
 }
