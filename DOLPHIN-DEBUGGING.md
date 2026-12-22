@@ -268,6 +268,35 @@ never gets.  Second is `WII_PITCH_FIX_PEDSTATE`, because SeatMenuDriver warps
 the driver in through the enter objective's own machinery rather than the
 ordinary enter path.
 
+Symbols used by the four fix bodies, checked against the headers (no build
+needed), all OK:
+
+- `GetPadFromPlayer(CPlayerPed*)` -> `CPad*` (PlayerPed.h:129)
+- `CPad::DisablePlayerControls` `uint16` (Pad.h:192); `PLAYERCONTROL_ENABLED`
+  is the unnamed-enum constant 0 (Pad.h:5)
+- `CPed::SetPedState(PedState)` (Ped.h:982); `PED_DRIVING` is a `PedState`
+  (Ped.h:338)
+- `CPed::SetObjective(eObjective)` (Ped.h:721); `OBJECTIVE_NONE` is an
+  `eObjective` (Ped.h:192)
+- `CEntity::GetUp()` -> `CVector&` (CPlaceable, Placeable.h:23)
+- `MenuGround(const CVector&, float)` -> `CVector` (local to CoopModes.cpp)
+- `CEntity::GetDistanceFromCentreOfMassToBaseOfModel()` -> `float`
+  (Entity.h:155)
+- `CEntity::Teleport(CVector)` (Entity.h:130, virtual; Automobile.h:89
+  overrides)
+- `CPlaceable::SetOrientation(float, float, float)` (Placeable.h:28)
+- `CPlaceable::GetForward()` -> `CVector&` (Placeable.h:22)
+- `CVector::Heading()` -> `float` (Vector.h:22)
+- `CPlaceable::GetMatrix()` -> `CMatrix&` (Placeable.h:24)
+- `CMatrix::UpdateRW()` (Matrix.h:55)
+- `CEntity::UpdateRwFrame()` (Entity.h:163)
+- `CPhysical::m_vecMoveSpeed`, `m_vecTurnSpeed` (`CVector`, Physical.h:22-23)
+- `COOP_LOG` (macro, CoopModes.cpp:51)
+
+No type or const mismatch was found: `GetUp().z` is a float, `GetPosition()`
+binds to the `const CVector&` parameter, and every call takes or returns the
+types the bodies assume.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
