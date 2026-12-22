@@ -2355,16 +2355,18 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 // Debug-only scripted input for unattended runs (coop-debug worktree).
 //
-// The install directory holds input-script.txt, one step per line:
+// The install directory holds input-script.txt, one line per step:
 //
 //   <start_ms> <duration_ms> <player> <buttons> [stickX stickY]
+//   calibrate <start_ms> <player>
+//   seek <start_ms> <player> <targetX> <targetY> [tolerance] [max_ms]
 //
-// player 1..4 (1 is the lead, 2..4 the co-op partners), buttons a comma list
-// of a,b,x,y,z,start,select,up,down,left,right,l,r,zl,zr or "none", and the
-// optional stick is a percentage (-100..100) applied while the step runs.
-// Times start at the first frame the game is playing, so a slow boot or a
-// menu does not shift the script.  '#' starts a comment.  Without the file
-// on the card nothing here does anything, so an ordinary card is unaffected.
+// The first form sets buttons and an optional stick (percent) for a time.
+// calibrate measures, in a car, which raw stick direction drives forward and
+// which turns the heading up, and logs the table once.  seek drives a player
+// towards a world point every frame (gas plus steer towards it) and logs the
+// distance once a second.  Player 1..4 is the lead and the partners, times
+// start at the first frame the game is playing, and '#' starts a comment.
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2372,8 +2374,11 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK };
+
 struct ScriptedStep
 {
+	ScriptedKind kind;
 	u32 start;
 	u32 duration;
 	int player;
@@ -2382,6 +2387,12 @@ struct ScriptedStep
 	int16 stickX;
 	int16 stickY;
 	bool applied;
+	float targetX;
+	float targetY;
+	float tolerance;
+	u32 maxMs;
+	u32 logAt;
+	bool finished;
 };
 
 constexpr int kMaxScriptSteps = 64;
@@ -2389,10 +2400,136 @@ ScriptedStep s_script[kMaxScriptSteps];
 int s_scriptSteps = -1;	// -1: not read yet
 u64 s_scriptBase;
 
+// Measured by calibrate: +1 when a positive stick value drives the car forward
+// (drive) and when it raises the heading (turn).
+int s_driveSign = 1;
+int s_turnSign = 1;
+
 int
 PadForPlayer(int player)
 {
 	return player <= 1 ? PAD1 : PAD_COOP + (player - 2);
+}
+
+float
+WrapAngle(float angle)
+{
+	while(angle > PI)
+		angle -= 2.0f*PI;
+	while(angle < -PI)
+		angle += 2.0f*PI;
+	return angle;
+}
+
+// Where a player is and which way they face: the car they drive if any, so the
+// heading is the car's own.
+bool
+PlayerPose(int player, CVector &pos, float &heading)
+{
+	CPlayerPed *ped = CCoop::GetPlayerPed(player - 1);
+	if(ped == nullptr)
+		return false;
+	if(ped->bInVehicle && ped->m_pMyVehicle != nullptr){
+		pos = ped->m_pMyVehicle->GetPosition();
+		heading = ped->m_pMyVehicle->GetForward().Heading();
+	}else{
+		pos = ped->GetPosition();
+		heading = ped->GetForward().Heading();
+	}
+	return true;
+}
+
+// Four 1.2 s phases with gas held: Y+, Y-, X+, X-.  The displacement along the
+// forward axis says which way Y drives, the heading change says which way X
+// turns.
+void
+ApplyCalibration(int player, CControllerState &state, u32 t)
+{
+	static int phase = -1;
+	static u32 phaseAt;
+	static CVector from;
+	static float headingFrom;
+	constexpr u32 kPhaseMs = 1200;
+
+	CVector pos;
+	float heading;
+	if(!PlayerPose(player, pos, heading))
+		return;
+	if(phase < 0){
+		phase = 0;
+		phaseAt = t;
+		from = pos;
+		headingFrom = heading;
+		SYS_Report("WII cal: player %d from %.1f %.1f h=%.0f\n",
+		           player, pos.x, pos.y, heading*180.0f/PI);
+	}
+	if(t - phaseAt >= kPhaseMs){
+		const CVector moved = pos - from;
+		const float along = moved.x*-Sin(headingFrom) + moved.y*Cos(headingFrom);
+		const float turn = WrapAngle(heading - headingFrom)*180.0f/PI;
+		switch(phase){
+		case 0:
+			SYS_Report("WII cal: Y+ along=%.1f\n", along);
+			s_driveSign = along >= 0.0f ? 1 : -1;
+			break;
+		case 1: SYS_Report("WII cal: Y- along=%.1f\n", along); break;
+		case 2:
+			SYS_Report("WII cal: X+ turn=%.0f\n", turn);
+			s_turnSign = turn >= 0.0f ? 1 : -1;
+			break;
+		case 3:
+			SYS_Report("WII cal: X- turn=%.0f (drive sign %d, turn sign %d)\n",
+			           turn, s_driveSign, s_turnSign);
+			break;
+		}
+		phase++;
+		phaseAt = t;
+		from = pos;
+		headingFrom = heading;
+		if(phase > 3)
+			phase = -1;
+	}
+	state.Cross = 255;
+	switch(phase){
+	case 0: state.LeftStickY = 327; break;
+	case 1: state.LeftStickY = -327; break;
+	case 2: state.LeftStickX = 327; break;
+	case 3: state.LeftStickX = -327; break;
+	default: break;
+	}
+}
+
+void
+ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
+{
+	CVector pos;
+	float heading;
+	if(!PlayerPose(step.player, pos, heading))
+		return;
+	const CVector delta(step.targetX - pos.x, step.targetY - pos.y, 0.0f);
+	const float distance = delta.Magnitude2D();
+	if(distance <= step.tolerance){
+		if(!step.finished){
+			step.finished = true;
+			SYS_Report("WII seek: p%d arrived d=%.1f at t=%u\n",
+			           step.player, distance, t);
+		}
+		return;
+	}
+	const float desired = std::atan2(-delta.x, delta.y);
+	const float error = WrapAngle(desired - heading);
+	float turn = error*(180.0f/PI)*1.2f;
+	if(turn > 100.0f)
+		turn = 100.0f;
+	if(turn < -100.0f)
+		turn = -100.0f;
+	state.LeftStickX = (int16)(s_turnSign * turn * 3.27f);
+	state.Cross = 255;
+	if(t >= step.logAt){
+		step.logAt = t + 1000;
+		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f at t=%u\n",
+		           step.player, distance, error*180.0f/PI, turn, t);
+	}
 }
 
 void
@@ -2408,38 +2545,62 @@ loadInputScript(void)
 	while(s_scriptSteps < kMaxScriptSteps && std::fgets(line, sizeof(line), file) != nullptr){
 		if(char *hash = std::strchr(line, '#'))
 			*hash = '\0';
-		unsigned int start, duration;
-		int player, stickX = 0, stickY = 0;
-		char buttons[128];
-		const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
-		                               &start, &duration, &player, buttons, &stickX, &stickY);
-		if(fields < 4 || player < 1 || player > 4 || duration == 0)
-			continue;
+		unsigned int start = 0, duration = 0, maxMs = 15000;
+		int player = 0, stickX = 0, stickY = 0;
+		float targetX = 0.0f, targetY = 0.0f, tolerance = 2.0f;
+		char buttons[128] = {0};
+		const int calFields = std::sscanf(line, "calibrate %u %d", &start, &player);
+		int seekFields = 0;
+		if(calFields != 2)
+			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
+			                         &start, &player, &targetX, &targetY,
+			                         &tolerance, &maxMs);
 		ScriptedStep &step = s_script[s_scriptSteps];
+		step = ScriptedStep();
 		step.start = start;
-		step.duration = duration;
 		step.player = player;
 		step.state.Clear();
-		step.hasStick = fields >= 6;
-		step.stickX = (int16)(stickX * 327);
-		step.stickY = (int16)(stickY * 327);
-		step.applied = false;
-		for(char *token = std::strtok(buttons, ","); token != nullptr; token = std::strtok(nullptr, ",")){
-			if(std::strcmp(token, "a") == 0) step.state.Cross = 255;
-			else if(std::strcmp(token, "b") == 0) step.state.Circle = 255;
-			else if(std::strcmp(token, "x") == 0) step.state.Square = 255;
-			else if(std::strcmp(token, "y") == 0) step.state.Triangle = 255;
-			else if(std::strcmp(token, "z") == 0) step.state.RightShock = 255;
-			else if(std::strcmp(token, "start") == 0) step.state.Start = 255;
-			else if(std::strcmp(token, "select") == 0) step.state.Select = 255;
-			else if(std::strcmp(token, "up") == 0) step.state.DPadUp = 255;
-			else if(std::strcmp(token, "down") == 0) step.state.DPadDown = 255;
-			else if(std::strcmp(token, "left") == 0) step.state.DPadLeft = 255;
-			else if(std::strcmp(token, "right") == 0) step.state.DPadRight = 255;
-			else if(std::strcmp(token, "l") == 0) step.state.RightShoulder1 = 255;
-			else if(std::strcmp(token, "r") == 0) step.state.LeftShoulder1 = 255;
-			else if(std::strcmp(token, "zl") == 0) step.state.LeftShock = 255;
-			else if(std::strcmp(token, "zr") == 0) step.state.RightShoulder2 = 255;
+		if(player < 1 || player > 4)
+			continue;
+		if(calFields == 2){
+			step.kind = SCRIPT_CALIBRATE;
+			step.duration = 4*1200 + 200;
+		}else if(seekFields >= 4){
+			step.kind = SCRIPT_SEEK;
+			step.targetX = targetX;
+			step.targetY = targetY;
+			step.tolerance = tolerance;
+			step.maxMs = maxMs;
+			step.logAt = start;
+		}else{
+			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
+			                               &start, &duration, &player, buttons, &stickX, &stickY);
+			if(fields < 4 || duration == 0)
+				continue;
+			step.kind = SCRIPT_INPUT;
+			step.start = start;
+			step.duration = duration;
+			step.player = player;
+			step.hasStick = fields >= 6;
+			step.stickX = (int16)(stickX * 327);
+			step.stickY = (int16)(stickY * 327);
+			for(char *token = std::strtok(buttons, ","); token != nullptr; token = std::strtok(nullptr, ",")){
+				if(std::strcmp(token, "a") == 0) step.state.Cross = 255;
+				else if(std::strcmp(token, "b") == 0) step.state.Circle = 255;
+				else if(std::strcmp(token, "x") == 0) step.state.Square = 255;
+				else if(std::strcmp(token, "y") == 0) step.state.Triangle = 255;
+				else if(std::strcmp(token, "z") == 0) step.state.RightShock = 255;
+				else if(std::strcmp(token, "start") == 0) step.state.Start = 255;
+				else if(std::strcmp(token, "select") == 0) step.state.Select = 255;
+				else if(std::strcmp(token, "up") == 0) step.state.DPadUp = 255;
+				else if(std::strcmp(token, "down") == 0) step.state.DPadDown = 255;
+				else if(std::strcmp(token, "left") == 0) step.state.DPadLeft = 255;
+				else if(std::strcmp(token, "right") == 0) step.state.DPadRight = 255;
+				else if(std::strcmp(token, "l") == 0) step.state.RightShoulder1 = 255;
+				else if(std::strcmp(token, "r") == 0) step.state.LeftShoulder1 = 255;
+				else if(std::strcmp(token, "zl") == 0) step.state.LeftShock = 255;
+				else if(std::strcmp(token, "zr") == 0) step.state.RightShoulder2 = 255;
+			}
 		}
 		s_scriptSteps++;
 	}
@@ -2492,12 +2653,26 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 		ScriptedStep &step = s_script[i];
 		if(PadForPlayer(step.player) != padID)
 			continue;
-		if(t < step.start || t >= step.start + step.duration)
+		if(t < step.start)
 			continue;
-		applyScriptedStep(step, state);
-		if(!step.applied){
-			step.applied = true;
-			SYS_Report("WII input: step %d (player %d) at t=%u\n", i, step.player, t);
+		switch(step.kind){
+		case SCRIPT_INPUT:
+			if(t >= step.start + step.duration)
+				break;
+			applyScriptedStep(step, state);
+			if(!step.applied){
+				step.applied = true;
+				SYS_Report("WII input: step %d (player %d) at t=%u\n", i, step.player, t);
+			}
+			break;
+		case SCRIPT_CALIBRATE:
+			if(t < step.start + step.duration)
+				ApplyCalibration(step.player, state, t);
+			break;
+		case SCRIPT_SEEK:
+			if(!step.finished && t < step.start + step.maxMs)
+				ApplySeek(step, state, t);
+			break;
 		}
 	}
 	// Once every five seconds, where the game is, so the trace reads on its own.
