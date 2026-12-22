@@ -608,6 +608,30 @@ clear, its brake is off, a real touch is credited, and a pushed ball scores.
   goal registers with the shift at 0.  A shift of -1.0 m was tried: lat
   -0.031 and no goal, so it is reverted to 0.
 
+### The shift table, and the second goal that does not come (REVC-38)
+
+The aim was tested at four lateral shifts of the car's start spot, reading
+lat/along from the ball line:
+
+| shift (m) | lat after contact | goal |
+|-----------|-------------------|------|
+| 0.0       | -0.029            | yes  |
+| -1.0      | -0.031            | no   |
+| +0.5      | -0.001 .. +0.025  | no   |
+| +1.0      | +0.013 .. +0.028  | no   |
+
+The sign is confirmed: a negative shift sends the ball further left, a
+positive one right, and +0.5 aims closest to zero.  But only shift 0 has ever
+scored (four runs, "pitch goal to team 1"), so the constant stays 0 - the aim
+angle alone does not decide whether the ball reaches the 4.5 m radius.
+
+The script now has five capped seek windows at goal1, and the car is
+re-placed behind the reset ball after every goal, so a second goal is
+possible in state.  It did not happen: every extended-script match ended with
+one goal or none, the last one "off (session)" after 1-0.  The reset is
+playable (the ball sits free at spot 1), but the scripted car delivers no
+second push.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

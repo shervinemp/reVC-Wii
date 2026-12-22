@@ -4237,8 +4237,10 @@ PlacePitchCarBehindBall(void)
 	//
 	// REVC-36: the push measured off-line, so the start is shifted laterally
 	// by the error the last run showed (positive is right of the goal line).
-	// Measured lat -0.029 at along 0.078 (about 20 degrees left); a -1.0 m
-	// shift was tried and made it worse (lat -0.031, no goal), so it stays 0.
+	// Measured lat at each shift (goal in brackets): 0.0 -> -0.029 [yes],
+	// -1.0 -> -0.031 [no], +0.5 -> -0.001..+0.025 [no], +1.0 -> +0.013..+0.028
+	// [no].  The sign is confirmed and +0.5 aims closest to zero, but only 0
+	// has ever scored, so 0 is kept.
 	constexpr float kPitchAimShift = 0.0f;
 	CVector spot = ball - toGoal*6.0f + CVector(toGoal.y, -toGoal.x, 0.0f)*kPitchAimShift;
 	bool found = false;
