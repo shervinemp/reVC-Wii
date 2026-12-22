@@ -246,6 +246,28 @@ Decision tree:
 - gas > 0, upz ~ 1, speed 0 -> no wheel contact or no drive: compare z with the
   ground under the car, and gear/engine.
 
+The candidate fixes are prepared in `CoopModes.cpp` (`MenuSettleCar`) and all
+compiled out by default.  After the diagnostic run, define exactly one:
+
+- `WII_PITCH_FIX_CONTROLS` (serves acc = 0): re-enables player controls on the
+  driver's pad.  Only the debug camera/menu ever disable them, so this firing
+  would itself be the finding.
+- `WII_PITCH_FIX_PEDSTATE` (serves acc > 0, gas = 0): forces the driver to
+  PED_DRIVING with no objective.
+- `WII_PITCH_FIX_UPRIGHT` (serves gas > 0, upz < 0.7): stands the car back up
+  on the ground at its own heading.
+- `WII_PITCH_FIX_WHEELCONTACT` (serves gas > 0, upz ~ 1, speed 0): puts the car
+  base exactly on the ground at zero speed so the suspension can settle.
+
+Which one the code evidence favours: `WII_PITCH_FIX_WHEELCONTACT` first.  The
+loaner is placed with a single ground query (SpawnLoaner: FindGroundZFor3DCoord
+from the ped's z + 2, plus the centre-of-mass offset, facing north, no settling
+frames), the golf-course venue can be uneven, and drive thrust needs a
+compressed suspension (spring ratio < 1) that a car resting off the ground
+never gets.  Second is `WII_PITCH_FIX_PEDSTATE`, because SeatMenuDriver warps
+the driver in through the enter objective's own machinery rather than the
+ordinary enter path.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

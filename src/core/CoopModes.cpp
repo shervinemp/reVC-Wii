@@ -3076,6 +3076,57 @@ MenuPlaceCar(CVehicle *car, const CVector &at, float heading)
 	car->bEngineOn = true;
 }
 
+// Candidate fixes for the "menu-seated car does not move" diagnostic.  Every
+// branch below is compiled out by default; DOLPHIN-DEBUGGING.md, "Why a
+// menu-seated car may not move", says which branch of the decision tree each
+// one serves and what the one-run diagnostic has to read first.  Define one
+// (or more) for a debugging build only.
+void
+MenuSettleCar(CPlayerPed *ped, CVehicle *car)
+{
+	if(ped == nil || car == nil)
+		return;
+#ifdef WII_PITCH_FIX_CONTROLS
+	// Branch: acc = 0 -- the pad reports no gas.
+	GetPadFromPlayer(ped)->DisablePlayerControls = PLAYERCONTROL_ENABLED;
+	COOP_LOG("WII coop dbg: controls re-enabled\n");
+#endif
+#ifdef WII_PITCH_FIX_PEDSTATE
+	// Branch: acc > 0 but gas = 0 -- the car's own ped-state gate zeroed it.
+	ped->SetPedState(PED_DRIVING);
+	ped->SetObjective(OBJECTIVE_NONE);
+	COOP_LOG("WII coop dbg: driver state forced to driving\n");
+#endif
+#ifdef WII_PITCH_FIX_UPRIGHT
+	// Branch: gas > 0, upz < 0.7 -- the car came to rest on its side.
+	if(car->GetUp().z < 0.7f){
+		CVector pos = MenuGround(car->GetPosition(), 0.0f);
+		pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel();
+		car->Teleport(pos);
+		car->SetOrientation(0.0f, 0.0f, car->GetForward().Heading());
+		car->GetMatrix().UpdateRW();
+		car->UpdateRwFrame();
+		COOP_LOG("WII coop dbg: car stood upright\n");
+	}
+#endif
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+	// Branch: gas > 0, upz ~ 1, speed 0 -- no wheel contact.  Put the base on
+	// the ground exactly and let the suspension settle from rest.
+	{
+		CVector pos = MenuGround(car->GetPosition(), 0.0f);
+		pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel();
+		car->Teleport(pos);
+		car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+		car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+		car->GetMatrix().UpdateRW();
+		car->UpdateRwFrame();
+		COOP_LOG("WII coop dbg: car settled on the ground\n");
+	}
+#endif
+	(void)ped;
+	(void)car;
+}
+
 bool
 MenuStoreLoaner(CVehicle *vehicle)
 {
@@ -3148,6 +3199,7 @@ MenuPrepareCars(const MenuVenue &venue, bool caddy)
 		const bool ready = caddy ? PlayerInPitchCar(i, &car) : PlayerInDerbyCar(i, &car);
 		if(ready && car != nil && car->GetStatus() != STATUS_WRECKED){
 			MenuPlaceCar(car, MenuSlot(venue, i, 8.0f), venue.heading);
+			MenuSettleCar(ped, car);
 			continue;
 		}
 		if(ped->bInVehicle)
@@ -3169,6 +3221,7 @@ MenuPrepareCars(const MenuVenue &venue, bool caddy)
 		CVehicle *car = s_derby.loaner[i];
 		if(car == nil || !SeatMenuDriver(ped, car))
 			return false;
+		MenuSettleCar(ped, car);
 	}
 	CCoop::ClearTeleportWatch();
 	return true;
