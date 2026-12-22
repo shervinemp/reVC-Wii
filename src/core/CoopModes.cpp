@@ -8121,12 +8121,24 @@ CCoopModes::FreeRoam(void)
 	// the far side of the ring, and the leash must not pull it back mid-lap.
 	// King of the Hill is a fight over a 12 m ring; two players at opposite
 	// edges are already at the walking tether's limit, so the wall must not
-	// settle the fight for them.  The smuggling run is not on the list: its
-	// crates lie together and its ring is shared, so nobody has a reason to
-	// leave the others, and the leash keeps the boats within the shared
-	// camera's reach.  See CCoop::LimitSeparation and NeedsRegroup.
-	return s_shift.active || s_cnr.active ||
-	       s_rc.active || s_koth.active;
+	// settle the fight for them.  Caddy football is the same shape over a
+	// 19.5 m pitch -- the players have to chase the ball wherever it rolls, and
+	// two of them across the pitch are already 39 m apart, at the driving
+	// leash's edge -- and a session showed the leash deleting and reseating
+	// partners mid-match ("player 4 out (too far from player 1)", "in (riding
+	// along)").  The smuggling run is not on the list: its crates lie together
+	// and its ring is shared, so nobody has a reason to leave the others, and
+	// the leash keeps the boats within the shared camera's reach.  See
+	// CCoop::LimitSeparation and NeedsRegroup.
+	static bool s_last;
+	const bool free = s_shift.active || s_cnr.active ||
+	                  s_rc.active || s_koth.active || s_pitch.active;
+	if(free != s_last){
+		s_last = free;
+		COOP_LOG("WII coop: the party wall %s\n",
+		         free ? "stands aside for the mode" : "is back");
+	}
+	return free;
 }
 
 bool
