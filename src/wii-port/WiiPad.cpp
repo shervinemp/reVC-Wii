@@ -2524,12 +2524,23 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		step.logAt = t + 1000;
 		CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
 		CVehicle *veh = (ped != nullptr && ped->bInVehicle) ? ped->m_pMyVehicle : nullptr;
-		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f cross=%d acc=%d speed=%.2f status=%d upz=%.2f at t=%u\n",
+		// One line that tells the three hypotheses apart in a single run:
+		//   acc 0                      -> the pad reports no gas (controls disabled)
+		//   acc > 0 but gas 0          -> the car zeroed it itself (ped state, brake)
+		//   gas > 0, upz < 0.7         -> the car is not on its wheels
+		//   gas > 0, upz ~ 1, speed 0  -> thrust is not reaching the ground
+		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f cross=%d acc=%d gas=%.2f gear=%d eng=%d hb=%d speed=%.2f upz=%.2f z=%.2f status=%d pedstate=%d at t=%u\n",
 		           step.player, distance, solution.error*180.0f/PI, solution.steer,
 		           state.Cross, CPad::GetPad(0)->GetAccelerate(),
+		           veh != nullptr ? veh->m_fGasPedal : -1.0f,
+		           veh != nullptr ? (int)veh->m_nCurrentGear : -1,
+		           veh != nullptr && veh->bEngineOn ? 1 : 0,
+		           veh != nullptr && veh->bIsHandbrakeOn ? 1 : 0,
 		           veh != nullptr ? veh->GetMoveSpeed().Magnitude() : -1.0f,
+		           veh != nullptr ? veh->GetUp().z : 0.0f,
+		           veh != nullptr ? veh->GetPosition().z : 0.0f,
 		           veh != nullptr ? (int)veh->GetStatus() : -1,
-		           veh != nullptr ? veh->GetUp().z : 0.0f, t);
+		           ped != nullptr ? (int)ped->m_nPedState : -1, t);
 	}
 }
 

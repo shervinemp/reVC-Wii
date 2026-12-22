@@ -212,6 +212,40 @@ first frame the game is playing. For example:
   line, read its position from the debug line and aim the next seek behind
   wherever it is now.
 
+## Why a menu-seated car may not move
+
+Readings while a scripted seek held Cross in a pitch loaner: `cross=255`
+(the injected state has the button), `speed=0.00`, `status=0`, `hb=0`.  Status 0
+is STATUS_PLAYER (Entity.h), not abandoned, so this is not the abandoned-car
+physics skip.
+
+The path, in order:
+
+- `CPad::GetAccelerate()` returns `NewState.Cross` (modes 0/2), or 0 when
+  `ArePlayerControlsDisabled()` - that is `DisablePlayerControls !=
+  PLAYERCONTROL_ENABLED`.  The default is ENABLED (Pad.cpp:870); only the debug
+  camera (Cam.cpp:4846) and the debug menu set anything else, and Coop.cpp:2381
+  mirrors the lead's value onto partner pads.
+- `CAutomobile::ProcessControlInputs` turns that into `m_fGasPedal`, but zeroes
+  it for a driver who is arrested, dragged out, exiting, or has the leave-car
+  objective, and while being car-jacked.
+- The thrust is applied per wheel only while that wheel has ground contact
+  (`m_aWheelTimer` from the suspension spring ratio), so a car in the air, on
+  its roof, or with no wheel contact gets no drive however hard the pedal is.
+
+One run tells them apart.  The seek line now prints:
+
+    WII seek: p1 d=.. err=.. steer=.. cross=.. acc=.. gas=.. gear=.. eng=..
+              hb=.. speed=.. upz=.. z=.. status=.. pedstate=.. at t=..
+
+Decision tree:
+
+- acc = 0            -> the pad reports no gas: controls disabled.
+- acc > 0, gas = 0   -> the car zeroed it itself: read pedstate/objective.
+- gas > 0, upz < 0.7 -> the car is not on its wheels.
+- gas > 0, upz ~ 1, speed 0 -> no wheel contact or no drive: compare z with the
+  ground under the car, and gear/engine.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
