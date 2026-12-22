@@ -4234,7 +4234,11 @@ PlacePitchCarBehindBall(void)
 	// ended four metres east on the last runs), and a car off the line drives
 	// past the ball.  A longer runway was tried (18 m) and was worse: the car
 	// ran into the airport geometry before it reached the ball.
-	CVector spot = ball - toGoal*6.0f;
+	//
+	// REVC-36: the push measured off-line, so the start is shifted laterally
+	// by the error the last run showed (positive is right of the goal line).
+	constexpr float kPitchAimShift = 0.0f;
+	CVector spot = ball - toGoal*6.0f + CVector(toGoal.y, -toGoal.x, 0.0f)*kPitchAimShift;
 	bool found = false;
 	const float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
 	spot.z = (found ? ground : ball.z) + car->GetDistanceFromCentreOfMassToBaseOfModel();
@@ -4507,11 +4511,24 @@ UpdatePitch(uint32 now)
 			int ballHit[4] = { -1, -1, -1, -1 };
 			for(int k = 0; k < ball->m_nCollisionRecords && k < 4; k++)
 				ballHit[k] = ball->m_aCollisionRecords[k] != nil ? (int)ball->m_aCollisionRecords[k]->GetModelIndex() : -2;
-			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d speed %.3f model %d recs %d hits %d,%d,%d,%d brake %.2f frozen %d stuck %d safepos %d\n",
+			// The push measured: the ball's velocity along the ball->goal line
+			// and to the side of it (positive is right of the goal direction).
+			CVector ballVel = ball->GetMoveSpeed();
+			ballVel.z = 0.0f;
+			CVector toGoal1 = s_pitch.goal[1] - ball->GetPosition();
+			toGoal1.z = 0.0f;
+			if(toGoal1.MagnitudeSqr() > 0.01f)
+				toGoal1.Normalise();
+			else
+				toGoal1 = s_pitch.forward;
+			const float along = DotProduct(ballVel, toGoal1);
+			const float lat = toGoal1.x*ballVel.y - toGoal1.y*ballVel.x;
+			COOP_LOG("WII coop dbg: pitch ball %.1f %.1f (goal1 %.1f %.1f) touch %d status %d static %d speed %.3f vx %.3f vy %.3f along %.3f lat %.3f model %d recs %d hits %d,%d,%d,%d brake %.2f frozen %d stuck %d safepos %d\n",
 			         ball->GetPosition().x, ball->GetPosition().y,
 			         s_pitch.goal[1].x, s_pitch.goal[1].y, s_pitch.lastTouch,
 			         (int)ball->GetStatus(), ball->GetIsStatic() ? 1 : 0,
-			         ball->GetMoveSpeed().Magnitude(), (int)ball->GetModelIndex(),
+			         ball->GetMoveSpeed().Magnitude(), ballVel.x, ballVel.y, along, lat,
+			         (int)ball->GetModelIndex(),
 			         (int)ball->m_nCollisionRecords,
 			         ballHit[0], ballHit[1], ballHit[2], ballHit[3],
 			         ball->m_fBrakePedal, (int)ball->bIsFrozen, (int)ball->bIsStuck,

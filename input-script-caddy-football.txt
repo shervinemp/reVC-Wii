@@ -29,8 +29,7 @@
 25500 150 1 down
 26500 200 1 a
 #
-# REVC-31: the pitch setup places player 1 behind the ball facing the goal,
-# so there is no steering left to do.  Hold the gas across a wide window: the
-# script clock is wall time and the emulator runs at anywhere from 1x to 6x,
-# so a single long hold is what guarantees a sustained push at every speed.
-35000 25000 1 a
+# REVC-36: the pitch setup places player 1 behind the ball facing goal1.
+# Drive at the goal with the seek's approach-speed cap (slow near the target)
+# instead of a raw gas hold, so the ball gets a straighter, gentler push.
+seek 35000 1 -1520.3 -1076.5 2 25000

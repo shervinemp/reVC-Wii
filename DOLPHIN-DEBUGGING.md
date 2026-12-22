@@ -573,6 +573,25 @@ vector is a few degrees off and it overshoots in x), and the match can end as
 measured car-to-ball offset, without touching the partners' cars, is the next
 cut.
 
+### Aiming by the measured push, and the first goal (REVC-36)
+
+- The ball line now carries the ball's velocity vector: `vx`, `vy`, and its
+  components along and across the ball-to-goal line (`lat` positive is right of
+  the goal direction).
+- The script's last phase is a seek to goal1 with the approach-speed cap
+  instead of a raw gas hold, so the car arrives slowly and the push is
+  straighter.
+- The car's start is shifted by `kPitchAimShift` for the iterative correction
+  (0 in this run; the hook is in place for the next off-line push).
+- Measured right after contact: `along 0.082`, `lat -0.026` - about 18 degrees
+  left of the goal line.
+- Result: the goal registers, in two runs with identical readings:
+  "WII coop: pitch goal to team 1".  The match then ends with the standard
+  end lines.
+
+This closes the Caddy football chain at the airport: the ball is seated
+clear, its brake is off, a real touch is credited, and a pushed ball scores.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
