@@ -297,6 +297,40 @@ No type or const mismatch was found: `GetUp().z` is a float, `GetPosition()`
 binds to the `const CVector&` parameter, and every call takes or returns the
 types the bodies assume.
 
+### The first diagnostic run: three branches out, one left (REVC-27)
+
+The pitch script (menu route to Caddy football, calibrate, the two seeks) was
+run under Dolphin on the wheel-contact candidate build - `WII_PITCH_FIX_WHEELCONTACT`
+defined, and four "WII coop dbg: car settled on the ground" lines at the
+minigame start. 45 seek lines over both seeks:
+
+- `acc=255`, `gas=1.00` in 42 of 45 lines.  The three zeros are the first frame
+  of each seek (the injected pad state lags a frame) and one mid-seek frame at
+  t=77028 where `acc=255` but `gas=0.00` - the car zeroed it for a frame.
+- `upz=0.92` on every line; `status=0` (STATUS_PLAYER), `pedstate=50`
+  (PED_DRIVING), `gear=1`, `eng=1`, `hb=0`.
+- The ground is found on every line (28.3-28.4).  The origin sits 1.46-1.53 m
+  above it - if the base is on the ground (MenuSettleCar put it there with the
+  same query), that is the car's centre-of-mass height, not a floating car.
+- `wheels` is a count (`m_nWheelsOnGround++` in Automobile.cpp): 4 in 35
+  lines, 3 in 3, 2 in 7 - never 0.
+- `ratio0` (wheel 0 spring ratio, 1 = at rest, lower = compressed) is
+  0.86-0.95 on every line: the suspension is compressed.
+- `speed` is 0.00-0.01 on every line, and the distance to each seek target
+  only creeps: 10.4 -> 10.1 over the first seek, 27.7 -> 27.5 over the second.
+  The calibrate agrees: 1.2 s phases with the stick deflected moved the car
+  0.2 m at most.
+
+Branch: the last one - thrust is applied, the car is upright, the wheels
+report contact and the spring is compressed, and the speed stays zero.  "No
+ground under the car", "wheels 0 / ratio 1" and "gas 0" are all ruled out by
+the values.
+
+So the wheel-contact candidate does not move the car: with it enabled the
+speed never rises.  Whatever remains is downstream of contact - the drive
+force itself (the car may be blocked by collision, or the engine force may not
+reach the wheels) - not the seating.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
