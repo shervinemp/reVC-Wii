@@ -2401,6 +2401,19 @@ constexpr int kMaxScriptSteps = 64;
 ScriptedStep s_script[kMaxScriptSteps];
 int s_scriptSteps = -1;	// -1: not read yet
 u64 s_scriptBase;
+u32 s_scriptNow;	// the script clock of the last frame
+
+// REVC-40: what the last seek step for each player is doing, read by the
+// pitch trace so one log line carries both the car and the seek state.
+struct SeekStatus
+{
+	float targetX;
+	float targetY;
+	float distance;
+	bool arrived;
+	bool active;
+};
+SeekStatus s_seekStatus[4];
 
 // Measured by calibrate: +1 when a positive stick value drives the car forward
 // (drive) and when it raises the heading (turn).
@@ -2513,6 +2526,12 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	const float speed = veh != nullptr ? veh->GetMoveSpeed().Magnitude() : 0.0f;
 	const CVector delta(step.targetX - pos.x, step.targetY - pos.y, 0.0f);
 	const float distance = delta.Magnitude2D();
+	SeekStatus &seekStatus = s_seekStatus[step.player - 1];
+	seekStatus.targetX = step.targetX;
+	seekStatus.targetY = step.targetY;
+	seekStatus.distance = distance;
+	seekStatus.arrived = step.finished;
+	seekStatus.active = true;
 	if(distance <= step.tolerance){
 		if(!step.finished){
 			step.finished = true;
@@ -2689,6 +2708,7 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 		SYS_Report("WII input: base set\n");
 	}
 	const u32 t = (u32)ticks_to_millisecs(gettime() - s_scriptBase);
+	s_scriptNow = t;
 	for(int i = 0; i < s_scriptSteps; i++){
 		ScriptedStep &step = s_script[i];
 		if(PadForPlayer(step.player) != padID)
@@ -2743,6 +2763,32 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 			           ped != nullptr && ped->InVehicle() ? 1 : 0);
 		}
 	}
+}
+
+// REVC-40: the seek state for the pitch trace.  A seek counts as active only
+// while its own window holds the script clock -- a later step that has not
+// started yet must not clear an earlier one that is still driving.  Player is
+// 1..4 as in the script.
+bool
+WiiPadSeekStatus(int player, float &targetX, float &targetY,
+                 float &distance, bool &arrived, bool &active)
+{
+	if(player < 1 || player > 4)
+		return false;
+	bool running = false;
+	for(int i = 0; i < s_scriptSteps; i++){
+		const ScriptedStep &step = s_script[i];
+		if(step.kind == SCRIPT_SEEK && step.player == player &&
+		   s_scriptNow >= step.start && s_scriptNow < step.start + step.maxMs)
+			running = true;
+	}
+	const SeekStatus &status = s_seekStatus[player - 1];
+	targetX = status.targetX;
+	targetY = status.targetY;
+	distance = status.distance;
+	arrived = status.arrived;
+	active = running && status.active;
+	return active;
 }
 
 #endif // WII_SCRIPTED_INPUT

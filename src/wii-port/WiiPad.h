@@ -54,6 +54,11 @@ void WiiPadCapture(int padID, CControllerState &state);
 // captured state.  Does nothing in a normal build or without the script.
 void WiiPadScriptedInput(int padID, CControllerState &state);
 
+// Debug: the seek step currently driving a player (player 1..4), for the
+// pitch trace.  False when no seek has run for that player.
+bool WiiPadSeekStatus(int player, float &targetX, float &targetY,
+                      float &distance, bool &arrived, bool &active);
+
 // The Nunchuk's lean, in the right stick's units (-128..128), when the ped the
 // pad drives is in a helicopter, the Rhino or the fire truck -- the vehicles
 // where that axis is the yaw, the turret or the hose.  Zero in anything else,

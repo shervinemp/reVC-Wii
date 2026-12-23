@@ -358,6 +358,9 @@ const uint32 kPitchHoldMs = 1000;	// the brake is held this long to start
 const uint32 kPitchCountdownMs = 3000;
 const uint32 kPitchResetMs = 2000;	// after a goal, before the next one counts
 const uint32 kPitchStuckMs = 6000;	// a ball that has not moved this long is stuck
+// A ball with no car this close is parked, not wedged: the stuck reset waits
+// for a pusher instead of cycling the ball around the pitch.
+const float kPitchStuckRange = 12.0f;
 const uint32 kPitchGoalNoteMs = 1500;
 const uint32 kPitchFinishMs = 5000;
 const uint32 kPitchRearmMs = 10000;
@@ -3844,9 +3847,12 @@ PitchBallSpot(void)
 	// The last is still inside the ring; a twentieth metre would spawn the
 	// ball outside the out-of-play line and reset it forever.
 	// The shift moves the whole sequence one candidate on: a ball that keeps
-	// being reset as stuck tries the next spot instead of the same one.
+	// being reset as stuck tries the next spot instead of the same one.  It
+	// wraps around the seven candidates: REVC-40 found the shift running past
+	// the last one, which put the ball 20 m out -- beyond the ring -- where the
+	// leash check reset it to the same out-of-play spot every frame forever.
 	for(int attempt = 0; attempt < 7; attempt++){
-		const int index = attempt + s_pitchBallShift;
+		const int index = (attempt + s_pitchBallShift) % 7;
 		if(index != 0){
 			const int step = (index + 1)/2;
 			const float offset = (index & 1 ? 1.0f : -1.0f)*(float)step*(kPitchClearance + 1.0f);
@@ -4229,6 +4235,7 @@ PlacePitchCarBehindBall(void)
 	if(toGoal.MagnitudeSqr() < 1.0f)
 		return;
 	toGoal.Normalise();
+	const CVector right(toGoal.y, -toGoal.x, 0.0f);
 	// Six metres behind the ball, on the line.  Deliberately no MenuSettleCar
 	// here: its ring search may move the car sideways to find flat ground (it
 	// ended four metres east on the last runs), and a car off the line drives
@@ -4241,19 +4248,63 @@ PlacePitchCarBehindBall(void)
 	// -1.0 -> -0.031 [no], +0.5 -> -0.001..+0.025 [no], +1.0 -> +0.013..+0.028
 	// [no].  The sign is confirmed and +0.5 aims closest to zero, but only 0
 	// has ever scored, so 0 is kept.
-	constexpr float kPitchAimShift = 0.0f;
-	CVector spot = ball - toGoal*6.0f + CVector(toGoal.y, -toGoal.x, 0.0f)*kPitchAimShift;
+	//
+	// REVC-40: the seat has to be clear of the world, not just on the line.
+	// The REVC-40 trace found the car pinned at full gas (speed 0.02) with
+	// its collision record naming apron object 959: it was teleported into
+	// geometry four metres behind the ball, so it never reached the ball and
+	// no second goal could ever happen.  Try the line first, then shortened
+	// and fanned seats, and take the first with a clear run to the ball.
+	static const float kSeats[][2] = {
+		{ 6.0f, 0.0f }, { 4.5f, 0.0f }, { 6.0f, 2.5f }, { 6.0f, -2.5f },
+		{ 4.5f, 2.5f }, { 4.5f, -2.5f }, { 8.0f, 0.0f }, { 8.0f, 3.0f }, { 8.0f, -3.0f },
+		{ 10.0f, 0.0f }, { 10.0f, 3.0f }, { 10.0f, -3.0f }, { 3.0f, 0.0f }, { 3.0f, 2.0f }, { 3.0f, -2.0f },
+	};
+	// The ball's own ground: a seat on a different level is a roof or a kerb
+	// top, and the car cannot drive down from it (run 2 sat at z 18 with the
+	// apron at 14 and never moved).  A clear line of sight does not see that.
+	bool ballFound = false;
+	const float ballGround = CWorld::FindGroundZFor3DCoord(ball.x, ball.y, ball.z + 2.0f, &ballFound);
+	CVector spot = ball - toGoal*6.0f;
 	bool found = false;
-	const float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
+	float ground = 0.0f;
+	int seat = -1;
+	for(int i = 0; i < (int)(sizeof(kSeats)/sizeof(kSeats[0])); i++){
+		spot = ball - toGoal*kSeats[i][0] + right*kSeats[i][1];
+		found = false;
+		ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
+		if(!found)
+			continue;
+		const float drop = ground > ballGround ? ground - ballGround : ballGround - ground;
+		if(ballFound && drop > 1.5f)
+			continue;
+		const float probe = ground + 1.0f;
+		if(CWorld::GetIsLineOfSightClear(CVector(spot.x, spot.y, probe),
+		                                CVector(ball.x, ball.y, probe),
+		                                true, false, false, true, false, false)){
+			seat = i;
+			break;
+		}
+	}
+	if(seat < 0){
+		seat = 0;
+		spot = ball - toGoal*6.0f;
+		found = false;
+		ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
+	}
 	spot.z = (found ? ground : ball.z) + car->GetDistanceFromCentreOfMassToBaseOfModel();
 	car->Teleport(spot);
-	car->SetOrientation(0.0f, 0.0f, toGoal.Heading());
+	// Face the ball from wherever the seat ended up: an offset seat that still
+	// faces the goal would drive past the ball.
+	const CVector toBall(ball.x - spot.x, ball.y - spot.y, 0.0f);
+	car->SetOrientation(0.0f, 0.0f, toBall.Heading());
 	car->GetMatrix().UpdateRW();
 	car->UpdateRwFrame();
 	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 	car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
-	COOP_LOG("WII coop dbg: pitch car behind the ball at %.1f %.1f facing %.0f\n",
-	         spot.x, spot.y, toGoal.Heading()*180.0f/PI);
+	COOP_LOG("WII coop dbg: pitch car behind the ball at %.1f %.1f facing %.0f (seat %d: %.1f/%.1f, ground %.2f)\n",
+	         spot.x, spot.y, toBall.Heading()*180.0f/PI, seat,
+	         kSeats[seat][0], kSeats[seat][1], ground);
 }
 #endif
 
@@ -4330,6 +4381,45 @@ EndPitch(uint32 now, const char *why)
 	s_pitch.rearmAt = now + kPitchRearmMs;
 	COOP_LOG("WII coop: caddy football off (%s)\n", why);
 }
+
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+// REVC-40: the post-goal trace.  Once a second through the whole match -- the
+// goal gate included -- it prints the match state and the geometry that decides
+// whether the next push can happen: where the ball was just put, where the
+// pushing car is, how fast it goes, and whether the scripted seek is still
+// driving at the goal or has arrived and is braking.
+static void
+PitchTrace(uint32 now, CVehicle *ball)
+{
+	static uint32 s_pitchTraceAt;
+	if(now - s_pitchTraceAt < 1000)
+		return;
+	s_pitchTraceAt = now;
+
+	CPlayerPed *ped = CCoop::GetPlayerPed(0);
+	CVehicle *car = (ped != nil && ped->bInVehicle) ? ped->m_pMyVehicle : nil;
+
+	float seekX = 0.0f, seekY = 0.0f, seekDistance = -1.0f;
+	bool seekArrived = false, seekActive = false;
+	WiiPadSeekStatus(1, seekX, seekY, seekDistance, seekArrived, seekActive);
+
+	const int gate = now < s_pitch.resetAt ? (int)(s_pitch.resetAt - now) : 0;
+	COOP_LOG("WII pitch trace: t %u gate %d score %d-%d touch %d shift %d placed %d seek act %d arr %d sd %.1f st %.1f %.1f\n",
+	         now, gate, s_pitch.teamScore[0], s_pitch.teamScore[1],
+	         s_pitch.lastTouch, s_pitchBallShift, s_pitchCarPlaced ? 1 : 0,
+	         seekActive ? 1 : 0, seekArrived ? 1 : 0, seekDistance, seekX, seekY);
+	COOP_LOG("WII pitch trace: ball %.2f %.2f v %.3f still %u stk %d | car %.2f %.2f v %.3f db %.1f dg0 %.1f dg1 %.1f\n",
+	         ball->GetPosition().x, ball->GetPosition().y, ball->GetMoveSpeed().Magnitude(),
+	         s_pitch.ballStillSince != 0 ? now - s_pitch.ballStillSince : 0,
+	         ball->bIsStuck ? 1 : 0,
+	         car != nil ? car->GetPosition().x : 0.0f,
+	         car != nil ? car->GetPosition().y : 0.0f,
+	         car != nil ? car->GetMoveSpeed().Magnitude() : -1.0f,
+	         car != nil ? (car->GetPosition() - ball->GetPosition()).Magnitude2D() : -1.0f,
+	         (ball->GetPosition() - s_pitch.goal[0]).Magnitude2D(),
+	         (ball->GetPosition() - s_pitch.goal[1]).Magnitude2D());
+}
+#endif
 
 void
 UpdatePitch(uint32 now)
@@ -4435,7 +4525,10 @@ UpdatePitch(uint32 now)
 	if(s_pitch.ballStillSince == 0){
 		s_pitch.ballStillSince = now;
 		s_pitch.ballStillPos = ball->GetPosition();
-	}else if((ball->GetPosition() - s_pitch.ballStillPos).Magnitude2D() > 1.0f){
+	}else if((ball->GetPosition() - s_pitch.ballStillPos).Magnitude2D() > 1.0f ||
+	         ball->GetMoveSpeed().Magnitude2D() > 0.01f){
+		// A ball that is still moving is not stuck, even if it has not made a
+		// whole metre yet: a slow push used to be reset as stuck mid-roll.
 		s_pitch.ballStillPos = ball->GetPosition();
 		s_pitch.ballStillSince = now;
 	}else if(now - s_pitch.ballStillSince > kPitchStuckMs){
@@ -4453,23 +4546,33 @@ UpdatePitch(uint32 now)
 				nearestPlayer = i;
 			}
 		}
+		// REVC-40: a ball nobody is near is parked, not wedged.  Without this
+		// the spot cycle ran every six seconds with no car in sight and walked
+		// the ball off the pitch.  Restart the clock and leave it be.  (The
+		// ball's own bIsStuck flag is not a usable signal here: a healthy
+		// parked Caddy reports it set.)
+		if(nearest > kPitchStuckRange){
+			s_pitch.ballStillSince = now;
+			s_pitch.ballStillPos = ball->GetPosition();
+		}else{
 #ifdef WII_PITCH_FIX_WHEELCONTACT
-		// A ball that is stuck in geometry goes to the next candidate spot, not
-		// back into the same one.
-		if(ball->bIsStuck)
-			s_pitchBallShift++;
+			// A ball that is stuck in geometry goes to the next candidate spot, not
+			// back into the same one.
+			if(ball->bIsStuck)
+				s_pitchBallShift++;
 #endif
-		ResetPitchBall();
-		s_pitch.lastTouch = -1;
-		COOP_LOG("WII coop: the ball was stuck at %.1f %.1f (nearest player %d at %.1f m), back to the middle (spot %d)\n",
-		         ball->GetPosition().x, ball->GetPosition().y, nearestPlayer + 1, nearest, s_pitchBallShift);
+			ResetPitchBall();
+			s_pitch.lastTouch = -1;
+			COOP_LOG("WII coop: the ball was stuck at %.1f %.1f (nearest player %d at %.1f m), back to the middle (spot %d)\n",
+			         ball->GetPosition().x, ball->GetPosition().y, nearestPlayer + 1, nearest, s_pitchBallShift);
 #ifdef WII_PITCH_FIX_WHEELCONTACT
-		// The ball may have moved: put the pushing car back behind it, or the
-		// push lines up with nothing.
-		s_pitchCarPlaced = false;
-		PlacePitchCarBehindBall();
+			// The ball may have moved: put the pushing car back behind it, or the
+			// push lines up with nothing.
+			s_pitchCarPlaced = false;
+			PlacePitchCarBehindBall();
 #endif
-		return;
+			return;
+		}
 	}
 	int best = -1;
 	float bestDist = kPitchTouchRange;
@@ -4500,6 +4603,10 @@ UpdatePitch(uint32 now)
 	}
 	if(best >= 0)
 		s_pitch.lastTouch = best;
+
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+	PitchTrace(now, ball);
+#endif
 
 	if(now < s_pitch.resetAt){
 		RegisterPitchCoronas();
@@ -4596,6 +4703,9 @@ UpdatePitch(uint32 now)
 			}
 		}
 
+		// A goal is a clean kickoff: the ball goes back to the middle spot,
+		// not to wherever the stuck cycle had walked it.
+		s_pitchBallShift = 0;
 		ResetPitchBall();
 		s_pitch.resetAt = now + kPitchResetMs;
 		s_pitch.lastTouch = -1;
@@ -7295,10 +7405,23 @@ DrawModeMarks(uint32 now)
 
 			if(s_pitch.lastGoalAt != 0 && now - s_pitch.lastGoalAt < kPitchGoalNoteMs){
 				if(s_pitch.lastGoalBy >= 0){
-					if(s_pitch.lastGoalOwn)
-						sprintf(line, "OWN GOAL P%d", s_pitch.lastGoalBy + 1);
-					else
-						sprintf(line, "GOAL P%d", s_pitch.lastGoalBy + 1);
+					if(s_pitch.players == 3){
+						if(s_pitch.lastGoalOwn)
+							sprintf(line, "OWN GOAL P%d", s_pitch.lastGoalBy + 1);
+						else
+							sprintf(line, "GOAL P%d", s_pitch.lastGoalBy + 1);
+					}else{
+						// Team mode: name the team that got the point and the
+						// score, not just who touched it last.  An own goal
+						// scores for the other team, as the scores beside it
+						// already show.
+						const int team = s_pitch.lastGoalOwn ?
+							1 - s_pitch.team[s_pitch.lastGoalBy] : s_pitch.team[s_pitch.lastGoalBy];
+						sprintf(line, "%s P%d  T%d %d-%d",
+						        s_pitch.lastGoalOwn ? "OWN GOAL" : "GOAL",
+						        s_pitch.lastGoalBy + 1, team + 1,
+						        s_pitch.teamScore[0], s_pitch.teamScore[1]);
+					}
 					PrintCentred(SCREEN_WIDTH*0.5f, SCREEN_SCALE_Y(70.0f), line,
 						s_pitch.lastGoalOwn ? CRGBA(255, 200, 90, 255) : kCoopColours[s_pitch.lastGoalBy],
 						1.0f, 1.5f);
