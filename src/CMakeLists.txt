@@ -78,6 +78,18 @@ find_library(WII_MPG123_LIBRARY NAMES mpg123
         list(REMOVE_DUPLICATES WII_GAME_INCLUDE_DIRS)
 
         add_executable(${EXECUTABLE} ${WII_GAME_SOURCES})
+        # REVC-41: debug-only memset guard.  It wraps memset at the link so a
+        # near-NULL destination reports its caller (see WiiMemGuard.cpp).
+        # Default OFF, and when it is off neither the source nor the link flag
+        # is added, so a release build's inputs are byte-for-byte what they
+        # were.
+        option(REVC_WII_MEMSET_GUARD "Wrap memset to report near-NULL destinations (debug builds)" OFF)
+        if(REVC_WII_MEMSET_GUARD)
+            target_sources(${EXECUTABLE} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wii-port/WiiMemGuard.cpp")
+            target_compile_definitions(${EXECUTABLE} PRIVATE WII_MEMSET_GUARD)
+            target_link_options(${EXECUTABLE} PRIVATE "-Wl,--wrap=memset")
+            message(STATUS "Wii memset guard: on")
+        endif()
         # A per-build stamp header keeps the on-console "built ..." banner from
         # silently going stale: __TIME__ only refreshes when the source file
         # itself changes, which vendor-only edits can leave untouched for many

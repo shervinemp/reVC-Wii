@@ -86,3 +86,51 @@ from these logs.  The available next step is a probe in a future run:
   occurrence raises a DSI and libogc prints the register dump, or wrap
   `memset` in the port with a report of `__builtin_return_address(0)`.
   Both need a re-occurrence (~5% of clean shutdowns) to produce evidence.
+
+## REVC-41: the memset guard, and the next occurrence
+
+The debug build now wraps `memset` at the link: `REVC_WII_MEMSET_GUARD`
+(CMake option, default OFF) adds `src/wii-port/WiiMemGuard.cpp` and
+`-Wl,--wrap=memset`.  A destination below `0x1000` is reported with the
+destination, the size, the return address, the LWP thread id and up to six
+text-range words from the stack; one "armed" line per boot proves the wrapper
+is in the link even when nothing faults.
+
+* Release untouched: the rebuilt release ELF has the same bytes as the
+  pre-change one once the two always-regenerated strings (build stamp, git
+  SHA) are normalized (normalized SHA256 `33e025d3f7fed8636ddf754b043017891d0fe9d7e6c0123321a4a78c67ebde06`).
+  The raw hashes differ only there: `30f0d792...` before, `8e72f77a...` after.
+* Host test: `tests/wii_memguard_test.cpp` checks the predicate at the
+  boundary (0x4, 0x10, 0x2c8, 0x2e8, 0x318 and 0xfff caught; 0x1000 not).
+
+### The recurrence, and why it is still unnamed
+
+The REVC-41 run hit the teardown again.  This time the exact running ELF was
+still on disk, so every PC in the cluster is attributed through its own
+symbol table (Dolphin `dolphin.log`, one shutdown):
+
+| count | access | address | PC | symbol |
+|---|---|---|---|---|
+| 53 | read | 0x318 | 0x804578f0 | `__locale_mb_cur_max` |
+| 53 | read | 0x318 | 0x804621e0 | `_svfprintf_r` |
+| 1 | read | 0x318 | 0x8045feec | `_localeconv_r` |
+| 1 | write | 0x2e8 | 0x803c7fac | `_sbrk_r` (libogc sbrk.c:57) |
+| 1 | read | 0x2c8 | 0x803b3ed8 | `KMutexUnlock` (sync.c:143) |
+| 1 | read | 0x2cc | 0x803b3b90 | `KThreadRemoveWaiter` (sync.c:57) |
+| 1 | read | 0x2c8 | 0x803b3f04 | `KMutexUnlock` (sync.c:147) |
+
+The armed guard logged only its armed line: the destination 0x2e8 is above
+the first predicate (64), and -- more decisively -- the faulting store is
+`_sbrk_r`'s own, not a `memset` call, so no memset predicate can catch that
+site.  The predicate is widened to `0x1000` anyway, which covers the whole
+low-address cluster for the memset class; it is untested against a real
+occurrence until the next one.
+
+The cluster reads as one printf-family call running while the locale, the
+reent mutex and the heap are already torn down: `_svfprintf_r` and
+`__locale_mb_cur_max` read the locale at 0x318, `_localeconv_r` does too,
+`_sbrk_r` extends the heap, and the mutex helpers touch 0x2c8-0x2cc.  The
+caller of that printf is still not in the log.  Naming it needs either
+Dolphin with MMU enabled (the DSI dump carries SRR0/LR and libogc prints a
+traceback) or a `--wrap=_svfprintf_r` probe that reports its return address
+when the reent or locale pointer is near-NULL.
