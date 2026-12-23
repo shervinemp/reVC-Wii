@@ -134,3 +134,28 @@ caller of that printf is still not in the log.  Naming it needs either
 Dolphin with MMU enabled (the DSI dump carries SRR0/LR and libogc prints a
 traceback) or a `--wrap=_svfprintf_r` probe that reports its return address
 when the reent or locale pointer is near-NULL.
+
+## REVC-42: probing the allocator entries
+
+The debug probes now wrap `memset`, `_sbrk_r` and `_malloc_r` (same
+`REVC_WII_MEMSET_GUARD` option, default OFF).  They report when the reent --
+or a non-NULL locale it points at -- is below `0x1000`, with the destination
+(or the sbrk increment, or the malloc size), the near-NULL pointer, the
+return address, the thread id, the arena bounds and six text-range stack
+words.  Reporting starts only after `WiiMemGuardMarkLive()`, called from the
+boot path once the log is open.
+
+* Link evidence in the debug ELF: 417 call sites go to `__wrap_memset`,
+  6 to `__wrap__sbrk_r`, 21 to `__wrap__malloc_r`, and no direct calls to
+  `_sbrk_r`/`_malloc_r` remain.
+* A first attempt wrapped `_svfprintf_r`/`_vfprintf_r` instead.  It hung the
+  boot (no console output at all, a repeated locale read loop at 0x318) and
+  was dropped; the allocator probes above replace it.
+* Run result: **20 clean shutdowns** (two batches of ten 120 s autotests;
+  autotest.txt in the SD image was patched in place for the hunt and put back
+  to 400 afterwards).  The probe did not fire.  At the historical rate of
+  about 5% per shutdown that is unremarkable, so the caller is still unnamed
+  and the probe stays armed for the next occurrence.
+* Release gate: a fresh release build with the option OFF has the same
+  loadable image as the baseline once the build stamp and git SHA are
+  normalized (normalized SHA256 `a9e6e8e559302d41dae8eb7576799f3df6d84806255e0b13e9e7e40cd7d31f36`).

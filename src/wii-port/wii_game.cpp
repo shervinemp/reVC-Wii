@@ -43,6 +43,7 @@
 #include "WiiPad.h"
 #include "WiiSpeaker.h"
 #include "WiiTrace.h"
+#include "WiiMemGuard.h"
 #include "Coop.h"
 #include "Camera.h"
 #include "Script.h"
@@ -1202,6 +1203,11 @@ main(int argc, char **argv)
 	selectUserFilesDirectory();
 	WiiTraceOpenLog(s_userFilesDirectory);
 	bootPrintf("WII game boot: user files dir=%s\n", s_userFilesDirectory);
+#ifdef WII_MEMSET_GUARD
+	// The debug probes report from here on: before this, libc's own startup is
+	// still using whatever reent it built, and a probe there once hung the boot.
+	WiiMemGuardMarkLive();
+#endif
 
 	// Now that the boot banners are on the screen, stop the console device from
 	// taking any more of it.  Installed here rather than before the banners for

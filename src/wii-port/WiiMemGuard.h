@@ -20,4 +20,8 @@ WiiMemGuardNearNull(uintptr_t address)
 	return address < kWiiMemGuardNearNull;
 }
 
+// Tells the debug probes the game is up.  Called once from the boot path after
+// the trace log opens; does nothing in a build without the probes.
+void WiiMemGuardMarkLive(void);
+
 #endif // WIIMEMGUARD_H

@@ -87,7 +87,10 @@ find_library(WII_MPG123_LIBRARY NAMES mpg123
         if(REVC_WII_MEMSET_GUARD)
             target_sources(${EXECUTABLE} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/wii-port/WiiMemGuard.cpp")
             target_compile_definitions(${EXECUTABLE} PRIVATE WII_MEMSET_GUARD)
-            target_link_options(${EXECUTABLE} PRIVATE "-Wl,--wrap=memset")
+            target_link_options(${EXECUTABLE} PRIVATE
+                "-Wl,--wrap=memset"
+                "-Wl,--wrap=_sbrk_r"
+                "-Wl,--wrap=_malloc_r")
             message(STATUS "Wii memset guard: on")
         endif()
         # A per-build stamp header keeps the on-console "built ..." banner from
