@@ -2,6 +2,7 @@
 
 #include "CoopModes.h"
 
+#include "ArenaClear.h"
 #include "Automobile.h"
 #include "AutoPilot.h"
 #include "Boat.h"
@@ -74,6 +75,18 @@ enum
 	MENU_PITCH = CCoopModes::MENU_PITCH,
 	MENU_KOTH = CCoopModes::MENU_KOTH
 };
+
+// REVC-51: the arena clearing table in ArenaClear.h numbers the modes the same
+// way as eMenuMode.  If one is ever reordered, this fails at compile time
+// rather than clearing the wrong ring.
+static_assert(ARENA_MODE_SHIFT == MENU_SHIFT, "arena clear mode table out of date");
+static_assert(ARENA_MODE_RUN == MENU_RUN, "arena clear mode table out of date");
+static_assert(ARENA_MODE_DERBY == MENU_DERBY, "arena clear mode table out of date");
+static_assert(ARENA_MODE_RC == MENU_RC, "arena clear mode table out of date");
+static_assert(ARENA_MODE_DANCE == MENU_DANCE, "arena clear mode table out of date");
+static_assert(ARENA_MODE_CNR == MENU_CNR, "arena clear mode table out of date");
+static_assert(ARENA_MODE_PITCH == MENU_PITCH, "arena clear mode table out of date");
+static_assert(ARENA_MODE_KOTH == MENU_KOTH, "arena clear mode table out of date");
 
 // --- the modes' sounds --------------------------------------------------------
 
@@ -1156,6 +1169,178 @@ ReleaseModeVehicle(CVehicle *vehicle)
 	CWorld::Remove(vehicle);
 	CWorld::RemoveReferencesToDeletedObject(vehicle);
 	delete vehicle;
+}
+
+// --- REVC-51: clearing the arena ---------------------------------------------
+//
+// A mode played in the middle of the city had the city in it: ordinary traffic
+// and pedestrians stood inside the ring and drove through it.  When a mode
+// starts, the ordinary vehicles and peds inside its ring are removed with the
+// engine's own destructors -- so the vehicle and population counters go down
+// with them -- and the population manager puts new ones back outside the ring,
+// and after the mode ends.  A mode's own vehicles and the party are never
+// touched; the rule itself is in ArenaClear.h and is host-tested in
+// tests/wii_arena_clear_test.cpp.
+
+const uint32 kArenaRefillLogMs = 5000;
+
+bool s_arenaCleared;
+uint32 s_arenaEndedAt;
+bool s_arenaRefillLogged;
+
+struct ArenaCounts
+{
+	int poolCars;
+	int poolPeds;
+	int randomCars;
+	int parkedCars;
+	int missionCars;
+	int lawCars;
+	uint32 totalPeds;
+};
+
+ArenaCounts
+ReadArenaCounts(void)
+{
+	ArenaCounts c;
+	c.poolCars = CPools::GetVehiclePool()->GetNoOfUsedSpaces();
+	c.poolPeds = CPools::GetPedPool()->GetNoOfUsedSpaces();
+	c.randomCars = CCarCtrl::NumRandomCars;
+	c.parkedCars = CCarCtrl::NumParkedCars;
+	c.missionCars = CCarCtrl::NumMissionCars;
+	c.lawCars = CCarCtrl::NumLawEnforcerCars;
+	c.totalPeds = CPopulation::ms_nTotalPeds;
+	return c;
+}
+
+void
+LogArenaCounts(const char *when, const ArenaCounts &c)
+{
+	COOP_LOG("WII coop: arena %s cars=%d peds=%d (traffic random=%d parked=%d mission=%d law=%d, total peds=%u)\n",
+	         when, c.poolCars, c.poolPeds, c.randomCars, c.parkedCars,
+	         c.missionCars, c.lawCars, c.totalPeds);
+}
+
+void
+ClearArena(const CVector &centre, float radius)
+{
+	if(radius <= 0.0f)
+		return;
+	LogArenaCounts("before clear", ReadArenaCounts());
+
+	int carsRemoved = 0;
+	int pedsRemoved = 0;
+
+	// Vehicles first.  An ordinary car inside the ring goes, and its ordinary
+	// occupants are taken out first through CPopulation::RemovePed so the ped
+	// counters follow and no occupant pointer is left behind.  A mode's own
+	// vehicles (MISSION/PERMANENT, IsModeVehicle), a player's vehicle and a
+	// vehicle carrying a mission ped stay, and so does the engine's own
+	// CanBeDeleted veto.
+	CVehiclePool *vehiclePool = CPools::GetVehiclePool();
+	for(int i = 0; i < vehiclePool->GetSize(); i++){
+		CVehicle *vehicle = vehiclePool->GetSlot(i);
+		if(vehicle == nil)
+			continue;
+		const CVector pos = vehicle->GetPosition();
+		const bool inRing = ArenaInRing(pos.x, pos.y, centre.x, centre.y, radius);
+		if(!inRing)
+			continue;
+		const bool isModeVehicle =
+			CCoopModes::IsModeVehicle(vehicle) ||
+			vehicle->VehicleCreatedBy == MISSION_VEHICLE ||
+			vehicle->VehicleCreatedBy == PERMANENT_VEHICLE;
+		bool hasPlayer = PlayerUsingVehicle(vehicle);
+		bool hasMissionOccupant = false;
+		if(vehicle->pDriver != nil){
+			if(vehicle->pDriver->IsPlayer())
+				hasPlayer = true;
+			if(vehicle->pDriver->CharCreatedBy != RANDOM_CHAR)
+				hasMissionOccupant = true;
+		}
+		for(int j = 0; j < vehicle->m_nNumMaxPassengers; j++){
+			CPed *passenger = vehicle->pPassengers[j];
+			if(passenger == nil)
+				continue;
+			if(passenger->IsPlayer())
+				hasPlayer = true;
+			if(passenger->CharCreatedBy != RANDOM_CHAR)
+				hasMissionOccupant = true;
+		}
+		if(!ArenaShouldRemoveVehicle(inRing, isModeVehicle, hasPlayer,
+		                              hasMissionOccupant, vehicle->CanBeDeleted()))
+			continue;
+		if(vehicle->pDriver != nil)
+			CPopulation::RemovePed(vehicle->pDriver);
+		for(int j = 0; j < vehicle->m_nNumMaxPassengers; j++){
+			if(vehicle->pPassengers[j] != nil)
+				CPopulation::RemovePed(vehicle->pPassengers[j]);
+		}
+		CCarCtrl::RemoveFromInterestingVehicleList(vehicle);
+		CWorld::Remove(vehicle);
+		CWorld::RemoveReferencesToDeletedObject(vehicle);
+		delete vehicle;
+		carsRemoved++;
+	}
+
+	// Then the pedestrians on foot inside the ring.  Anyone still in a vehicle
+	// is riding in one that stayed (a player's car, a mode's car, a mission's).
+	CPedPool *pedPool = CPools::GetPedPool();
+	for(int i = 0; i < pedPool->GetSize(); i++){
+		CPed *ped = pedPool->GetSlot(i);
+		if(ped == nil)
+			continue;
+		const CVector pos = ped->GetPosition();
+		const bool inRing = ArenaInRing(pos.x, pos.y, centre.x, centre.y, radius);
+		if(!inRing)
+			continue;
+		if(!ArenaShouldRemovePed(inRing, ped->IsPlayer(),
+		                          ped->CharCreatedBy != RANDOM_CHAR,
+		                          ped->bInVehicle, ped->CanBeDeleted()))
+			continue;
+		CPopulation::RemovePed(ped);
+		pedsRemoved++;
+	}
+
+	COOP_LOG("WII coop: arena cleared cars=%d peds=%d\n", carsRemoved, pedsRemoved);
+	LogArenaCounts("after clear", ReadArenaCounts());
+
+	s_arenaCleared = true;
+	s_arenaEndedAt = 0;
+	s_arenaRefillLogged = false;
+}
+
+void
+ClearArenaForMode(int mode, const CVector &centre)
+{
+	const float radius = ArenaClearRadius(mode);
+	if(radius <= 0.0f)
+		return;
+	ClearArena(centre, radius);
+}
+
+// The mode that cleared the arena has turned off: log the city's counters
+// now, and one more time a few seconds later to show that the population
+// manager is putting traffic and pedestrians back and the counters were not
+// left broken.
+void
+ArenaModeEnded(uint32 now)
+{
+	if(!s_arenaCleared)
+		return;
+	LogArenaCounts("at mode end", ReadArenaCounts());
+	s_arenaEndedAt = now;
+}
+
+void
+UpdateArenaRefill(uint32 now)
+{
+	if(!s_arenaCleared || s_arenaEndedAt == 0 || s_arenaRefillLogged)
+		return;
+	if(now - s_arenaEndedAt < kArenaRefillLogMs)
+		return;
+	LogArenaCounts("refilled", ReadArenaCounts());
+	s_arenaRefillLogged = true;
 }
 
 // Whether the nod would put this player into a vehicle.  On foot the nod is
@@ -3559,6 +3744,7 @@ StartDerby(uint32 now, const CVector &centre)
 	}
 	CStreaming::RequestModel(MI_BLOODRA, 0);
 	COOP_LOG("WII coop: derby on\n");
+	ClearArenaForMode(MENU_DERBY, s_derby.centre);
 	CCoop::Notify("WII_CSD");
 	ShowExplainer(EXPLAIN_DERBY, now);
 }
@@ -3737,6 +3923,7 @@ EndDerby(uint32 now, const char *why)
 	s_derby.finished = false;
 	s_derby.rearmAt = now + kDerbyRearmMs;
 	COOP_LOG("WII coop: derby off (%s)\n", why);
+	ArenaModeEnded(now);
 }
 
 void
@@ -4407,6 +4594,7 @@ StartPitch(uint32 now, const CVector &centre, const CVector &forward, int player
 
 	CStreaming::RequestModel(MI_CADDY, 0);
 	COOP_LOG("WII coop: caddy football on (%d players)\n", players);
+	ClearArenaForMode(MENU_PITCH, s_pitch.centre);
 	CCoop::Notify("WII_CSP");
 	ShowExplainer(EXPLAIN_PITCH, now);
 }
@@ -4582,6 +4770,7 @@ EndPitch(uint32 now, const char *why)
 	s_pitch.finished = false;
 	s_pitch.rearmAt = now + kPitchRearmMs;
 	COOP_LOG("WII coop: caddy football off (%s)\n", why);
+	ArenaModeEnded(now);
 }
 
 #ifdef WII_PITCH_FIX_WHEELCONTACT
@@ -5035,6 +5224,7 @@ StartKothAt(uint32 now, const CVector &centre)
 	}
 
 	COOP_LOG("WII coop: king of the hill on at %.0f %.0f\n", centre.x, centre.y);
+	ClearArenaForMode(MENU_KOTH, s_koth.centre);
 	CCoop::Notify("WII_CSK");
 	ShowExplainer(EXPLAIN_KOTH, now);
 }
@@ -5255,6 +5445,7 @@ EndKoth(uint32 now, const char *why)
 		s_koth.downSince[i] = 0;
 	s_koth.rearmAt = now + kKothRearmMs;
 	COOP_LOG("WII coop: king of the hill off (%s)\n", why);
+	ArenaModeEnded(now);
 }
 
 void
@@ -5533,6 +5724,7 @@ EndRc(uint32 now, const char *why)
 	s_rc.finished = false;
 	s_rc.rearmAt = now + kRcRearmMs;
 	COOP_LOG("WII coop: rc race off (%s)\n", why);
+	ArenaModeEnded(now);
 }
 
 bool
@@ -5683,6 +5875,7 @@ StartRc(uint32 now, const CVector &centre, const CVector &forward)
 	// does it; the grid asks again below if even that fell through.
 	const bool haveModel = MenuEnsureModel(MI_RCBANDIT);
 	COOP_LOG("WII coop: rc race armed (toy model %s)\n", haveModel ? "loaded" : "NOT loaded");
+	ClearArenaForMode(MENU_RC, s_rc.centre);
 	CCoop::Notify("WII_CSC");
 	ShowExplainer(EXPLAIN_RC, now);
 }
@@ -6061,6 +6254,7 @@ EndDance(uint32 now, const char *why)
 	s_dance.finished = false;
 	s_dance.rearmAt = now + kDanceRearmMs;
 	COOP_LOG("WII coop: dance-off off (%s)\n", why);
+	ArenaModeEnded(now);
 }
 
 void
@@ -6156,6 +6350,7 @@ StartDance(uint32 now, const CVector &centre)
 		s_dance.triangleHeld[i] = false;
 	}
 	COOP_LOG("WII coop: dance-off on\n");
+	ClearArenaForMode(MENU_DANCE, s_dance.centre);
 	CCoop::Notify("WII_CSF");
 	ShowExplainer(EXPLAIN_DANCE, now);
 }
@@ -6411,6 +6606,7 @@ EndCnR(uint32 now, const char *why)
 	s_cnr.finished = false;
 	s_cnr.rearmAt = now + kCnRRearmMs;
 	COOP_LOG("WII coop: cops & robbers off (%s)\n", why);
+	ArenaModeEnded(now);
 }
 
 void
@@ -6489,6 +6685,7 @@ StartCnR(uint32 now, const CVector &centre, const CVector &forward)
 	CRadar::ChangeBlipColour(s_cnr.getawayBlip, RADAR_TRACE_GREEN);
 	ShowLooseCase();
 	COOP_LOG("WII coop: cops & robbers on\n");
+	ClearArenaForMode(MENU_CNR, s_cnr.centre);
 	CCoop::Notify("WII_CSN");
 	ShowExplainer(EXPLAIN_CNR, now);
 }
@@ -8696,6 +8893,11 @@ CCoopModes::Init(void)
 	memset(s_trophies, 0, sizeof(s_trophies));
 
 	memset(&s_explain, 0, sizeof(s_explain));
+
+	// REVC-51: the cleared arena belongs to the world that was just torn down.
+	s_arenaCleared = false;
+	s_arenaEndedAt = 0;
+	s_arenaRefillLogged = false;
 }
 
 void
@@ -8712,6 +8914,7 @@ CCoopModes::Update(void)
 	UpdateLobby(now);
 	UpdateModeCancel(now);
 	RegisterObjectiveBeacons();
+	UpdateArenaRefill(now);
 
 	// A car or boat gunner needs a submachine gun to join the fight.  One kit
 	// per mode, per player; a partner who joins late is armed on their first
