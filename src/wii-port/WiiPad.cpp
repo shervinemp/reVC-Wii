@@ -12,6 +12,7 @@
 #include "Coop.h"
 #include "CoopModes.h"
 #include "ControllerConfig.h"
+#include "DancePrompt.h"
 #include "Frontend.h"
 #include "ModelIndices.h"
 #include "Pad.h"
@@ -2369,8 +2370,15 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 //   seekball <start_ms> <player> [max_ms]
 //   seekrun <start_ms> <player> [max_ms]
 //   seekcase <start_ms> <player> [max_ms] [catches]
+//   taps <start_ms> <end_ms> <player> <period_ms> <on_ms> <buttons>
+//   dancehit <start_ms> <end_ms> <player> <period_ms> <on_ms>
 //
 // The first form sets buttons and an optional stick (percent) for a time.
+// The taps form (REVC-50) presses its buttons for on_ms out of every period_ms
+// between start_ms and end_ms -- one line for a rhythm game's whole round.
+// The dancehit form (REVC-50) is taps for the dance-off: every tap presses
+// only the chip currently shown to that player (jump, duck or the nod), so an
+// unattended run plays the chips the game actually asks for.
 // calibrate measures, in a car, which raw stick direction drives forward and
 // which turns the heading up, and logs the table once.  seek drives a player
 // towards a world point every frame (gas plus steer towards it) and logs the
@@ -2392,7 +2400,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT };
 
 struct ScriptedStep
 {
@@ -2401,6 +2409,12 @@ struct ScriptedStep
 	u32 duration;
 	int player;
 	CControllerState state;
+	// REVC-50: the taps step presses its buttons for onMs out of every period
+	// while the script clock is below endMs.  A rhythm game needs a press
+	// every beat for a minute; one line per press would not fit the script.
+	u32 period;
+	u32 onMs;
+	u32 endMs;
 	bool hasStick;
 	int16 stickX;
 	int16 stickY;
@@ -2826,6 +2840,32 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 }
 
 void
+applyButtonTokens(const char *buttons, CControllerState &state)
+{
+	char copy[128];
+	std::strncpy(copy, buttons, sizeof(copy) - 1);
+	copy[sizeof(copy) - 1] = '\0';
+	for(char *token = std::strtok(copy, ","); token != nullptr; token = std::strtok(nullptr, ",")){
+		if(std::strcmp(token, "a") == 0) state.Cross = 255;
+		else if(std::strcmp(token, "b") == 0) state.Circle = 255;
+		else if(std::strcmp(token, "x") == 0) state.Square = 255;
+		else if(std::strcmp(token, "y") == 0) state.Triangle = 255;
+		else if(std::strcmp(token, "z") == 0) state.RightShock = 255;
+		else if(std::strcmp(token, "start") == 0) state.Start = 255;
+		else if(std::strcmp(token, "select") == 0) state.Select = 255;
+		else if(std::strcmp(token, "up") == 0) state.DPadUp = 255;
+		else if(std::strcmp(token, "down") == 0) state.DPadDown = 255;
+		else if(std::strcmp(token, "left") == 0) state.DPadLeft = 255;
+		else if(std::strcmp(token, "right") == 0) state.DPadRight = 255;
+		else if(std::strcmp(token, "l") == 0) state.RightShoulder1 = 255;
+		else if(std::strcmp(token, "r") == 0) state.LeftShoulder1 = 255;
+		else if(std::strcmp(token, "zl") == 0) state.LeftShock = 255;
+		else if(std::strcmp(token, "l2") == 0) state.LeftShoulder2 = 255;
+		else if(std::strcmp(token, "zr") == 0) state.RightShoulder2 = 255;
+	}
+}
+
+void
 loadInputScript(void)
 {
 	s_scriptSteps = 0;
@@ -2848,6 +2888,11 @@ loadInputScript(void)
 		int seekRunFields = 0;
 		int seekCaseFields = 0;
 		int catches = 0;
+		int tapFields = 0;
+		unsigned int tapEnd = 0, tapPeriod = 0, tapOn = 0;
+		char tapButtons[128] = {0};
+		int danceHitFields = 0;
+		unsigned int danceEnd = 0, dancePeriod = 0, danceOn = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2858,9 +2903,19 @@ loadInputScript(void)
 				if(seekBallFields < 2){
 					seekRunFields = std::sscanf(line, "seekrun %u %d %u",
 					                             &start, &player, &maxMs);
-					if(seekRunFields < 2)
+					if(seekRunFields < 2){
 						seekCaseFields = std::sscanf(line, "seekcase %u %d %u %d",
 						                              &start, &player, &maxMs, &catches);
+						if(seekCaseFields < 2){
+							tapFields = std::sscanf(line, "taps %u %u %d %u %u %127s",
+							                         &start, &tapEnd, &player, &tapPeriod,
+							                         &tapOn, tapButtons);
+							if(tapFields < 6)
+								danceHitFields = std::sscanf(line, "dancehit %u %u %d %u %u",
+								                              &start, &danceEnd, &player,
+								                              &dancePeriod, &danceOn);
+						}
+					}
 				}
 			}
 		}
@@ -2913,6 +2968,25 @@ loadInputScript(void)
 			step.maxMs = maxMs;
 			step.logAt = start;
 			step.catches = catches > 0 ? catches : 0;
+		}else if(tapFields >= 6){
+			if(player < 1 || player > 4 || tapPeriod == 0 || tapOn == 0 || tapEnd <= start)
+				continue;
+			step.kind = SCRIPT_TAPS;
+			step.start = start;
+			step.endMs = tapEnd;
+			step.period = tapPeriod;
+			step.onMs = tapOn;
+			step.player = player;
+			applyButtonTokens(tapButtons, step.state);
+		}else if(danceHitFields >= 5){
+			if(player < 1 || player > 4 || dancePeriod == 0 || danceOn == 0 || danceEnd <= start)
+				continue;
+			step.kind = SCRIPT_DANCEHIT;
+			step.start = start;
+			step.endMs = danceEnd;
+			step.period = dancePeriod;
+			step.onMs = danceOn;
+			step.player = player;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -2925,24 +2999,7 @@ loadInputScript(void)
 			step.hasStick = fields >= 6;
 			step.stickX = (int16)(stickX * 327);
 			step.stickY = (int16)(stickY * 327);
-			for(char *token = std::strtok(buttons, ","); token != nullptr; token = std::strtok(nullptr, ",")){
-				if(std::strcmp(token, "a") == 0) step.state.Cross = 255;
-				else if(std::strcmp(token, "b") == 0) step.state.Circle = 255;
-				else if(std::strcmp(token, "x") == 0) step.state.Square = 255;
-				else if(std::strcmp(token, "y") == 0) step.state.Triangle = 255;
-				else if(std::strcmp(token, "z") == 0) step.state.RightShock = 255;
-				else if(std::strcmp(token, "start") == 0) step.state.Start = 255;
-				else if(std::strcmp(token, "select") == 0) step.state.Select = 255;
-				else if(std::strcmp(token, "up") == 0) step.state.DPadUp = 255;
-				else if(std::strcmp(token, "down") == 0) step.state.DPadDown = 255;
-				else if(std::strcmp(token, "left") == 0) step.state.DPadLeft = 255;
-				else if(std::strcmp(token, "right") == 0) step.state.DPadRight = 255;
-				else if(std::strcmp(token, "l") == 0) step.state.RightShoulder1 = 255;
-				else if(std::strcmp(token, "r") == 0) step.state.LeftShoulder1 = 255;
-				else if(std::strcmp(token, "zl") == 0) step.state.LeftShock = 255;
-				else if(std::strcmp(token, "l2") == 0) step.state.LeftShoulder2 = 255;
-				else if(std::strcmp(token, "zr") == 0) step.state.RightShoulder2 = 255;
-			}
+			applyButtonTokens(buttons, step.state);
 		}
 		s_scriptSteps++;
 	}
@@ -3006,6 +3063,38 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 			if(t >= step.start + step.duration)
 				break;
 			applyScriptedStep(step, state);
+			if(!step.applied){
+				step.applied = true;
+				SYS_Report("WII input: step %d (player %d) at t=%u\n", i, step.player, t);
+			}
+			break;
+		case SCRIPT_TAPS:
+			if(t >= step.endMs)
+				break;
+			if((t - step.start) % step.period >= step.onMs)
+				break;
+			applyScriptedStep(step, state);
+			if(!step.applied){
+				step.applied = true;
+				SYS_Report("WII input: step %d (player %d) at t=%u\n", i, step.player, t);
+			}
+			break;
+		case SCRIPT_DANCEHIT:
+			if(t >= step.endMs)
+				break;
+			if((t - step.start) % step.period >= step.onMs)
+				break;
+			{
+				const int prompt = CCoopModes::GetDancePrompt(step.player - 1);
+				if(prompt == DANCE_JUMP)
+					state.Square |= 255;
+				else if(prompt == DANCE_DUCK)
+					state.LeftShock |= 255;
+				else if(prompt == DANCE_TWO)
+					state.Triangle |= 255;
+				else
+					break;
+			}
 			if(!step.applied){
 				step.applied = true;
 				SYS_Report("WII input: step %d (player %d) at t=%u\n", i, step.player, t);

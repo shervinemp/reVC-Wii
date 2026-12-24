@@ -1,0 +1,33 @@
+# Scripted pad input for the REVC-50 dance-off with chip hits validation (debug only)
+# <start_ms> <duration_ms> <player> <buttons> [stickX stickY]
+# dancehit <start_ms> <end_ms> <player> <period_ms> <on_ms>
+#
+# Menu route to the dance-off (Minigames page, mode 4; 5 down(s) from the top).
+8000 280 1 start
+10000 150 1 down
+10500 150 1 down
+11000 150 1 down
+11500 150 1 down
+12000 150 1 down
+12500 150 1 down
+13500 200 1 a
+15000 150 1 down
+16000 200 1 a
+17500 150 1 down
+18000 150 1 down
+18500 150 1 down
+19000 150 1 down
+19500 150 1 down
+20000 150 1 down
+21000 200 1 a
+22500 150 1 down
+23000 150 1 down
+23500 150 1 down
+24000 150 1 down
+24500 150 1 down
+26500 200 1 a
+# Player 1 taps the chip the game is showing (jump, duck or the nod) for 30 ms
+# every 120 ms from just before the lobby countdown ends until after the 60 s
+# round and its linger: the last tap before each beat lands inside the window.
+dancehit 29000 96000 1 120 30
+                                                                                                                                                         

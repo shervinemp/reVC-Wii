@@ -247,6 +247,12 @@ public:
 	// 0 when no shift is on.
 	static uint32 GetShiftStreak(void);
 
+	// The dance-off chip player `player` (0..3) is being asked for right now:
+	// 0 jump, 1 duck, 2 the nod, or -1 when no chip is up.  Used by the
+	// scripted input's dance step (WiiPad.cpp) so an unattended run can press
+	// the prompted button itself.
+	static int GetDancePrompt(int player);
+
 	// The menu's shortcuts into the modes.  Each one teleports the party to a
 	// clear piece of the map and puts them in whatever the mode needs -- cars
 	// for the derby and Caddy football, a police car for the shift, boats for

@@ -12,6 +12,7 @@
 #include "CopPed.h"
 #include "Coronas.h"
 #include "DMAudio.h"
+#include "DancePrompt.h"
 #include "Font.h"
 #include "Frontend.h"
 #include "GameLogic.h"
@@ -536,14 +537,6 @@ const uint32 kDanceWindowMaxMs = 240;
 const int kDanceHitPay = 2;		// the hit money is a participation fee, not a prize
 const int kDanceWinPot = 500;		// the same as the other modes' pots
 
-enum eDancePrompt
-{
-	DANCE_JUMP,
-	DANCE_DUCK,
-	DANCE_TWO,
-	DANCE_PROMPTS
-};
-
 // How a press landed on the beat.
 enum eDanceGrade
 {
@@ -584,6 +577,10 @@ struct DanceState
 	int combo[NUMPLAYERS];
 	int winner;
 	bool triangleHeld[NUMPLAYERS];
+	// REVC-50: how many chips of each kind were offered this round.  The old
+	// picker never returned the last free prompt, so the nod was never asked
+	// for on a clean pad; the round's log line shows all three are now offered.
+	int promptsGiven[DANCE_PROMPTS];
 };
 DanceState s_dance;
 
@@ -6021,20 +6018,9 @@ DancePickPrompt(int player)
 	// off the floor and into it.
 	if(free[DANCE_TWO] && VehicleInReach(ped))
 		free[DANCE_TWO] = false;
-	int count = 0;
-	for(int i = 0; i < DANCE_PROMPTS; i++)
-		if(free[i])
-			count++;
-	if(count == 0)
-		return -1;
-	int pick = CGeneral::GetRandomNumberInRange(0, count - 1);
-	for(int i = 0; i < DANCE_PROMPTS; i++)
-		if(free[i]){
-			if(pick == 0)
-				return i;
-			pick--;
-		}
-	return -1;
+	// REVC-50: the roll is count-wide (0..count-1), not GetRandomNumberInRange's
+	// 0..count-2: its high bound is never returned.  See DancePrompt.h.
+	return DancePickPromptFromRandom(free, CGeneral::GetRandomNumber(), MYRAND_MAX);
 }
 
 // The stage: a ring in the four players' colours, the same colours the
@@ -6096,6 +6082,9 @@ FinishDance(uint32 now)
 	s_dance.winner = tie ? -1 : best;
 	CWorld::Players[CWorld::PlayerInFocus].m_nMoney += kDanceHitPay*totalHits;
 	COOP_LOG("WII coop: dance-off, %d hits\n", totalHits);
+	COOP_LOG("WII coop: dance-off prompts jump=%d duck=%d nod=%d\n",
+	         s_dance.promptsGiven[DANCE_JUMP], s_dance.promptsGiven[DANCE_DUCK],
+	         s_dance.promptsGiven[DANCE_TWO]);
 	if(best >= 0 && !tie){
 		CWorld::Players[CWorld::PlayerInFocus].m_nMoney += PotFor(kDanceWinPot, PlayersPresent());
 		CCoopModes::AwardTrophy(best);
@@ -6138,6 +6127,8 @@ StartDance(uint32 now, const CVector &centre)
 	s_dance.beatClicked = false;
 	s_dance.centre = centre;
 	s_dance.winner = -1;
+	for(int i = 0; i < DANCE_PROMPTS; i++)
+		s_dance.promptsGiven[i] = 0;
 	for(int i = 0; i < kDanceRingMarks; i++){
 		const float angle = 2.0f*PI*(float)i/(float)kDanceRingMarks;
 		CVector mark = centre + CVector(Cos(angle), Sin(angle), 0.0f)*kDanceFloor;
@@ -6333,8 +6324,11 @@ UpdateDance(uint32 now)
 			s_dance.prompt[i] = -1;
 			s_dance.promptHit[i] = false;
 			s_dance.pressAt[i] = 0;
-			if(onFloor[i])
+			if(onFloor[i]){
 				s_dance.prompt[i] = DancePickPrompt(i);
+				if(s_dance.prompt[i] >= 0)
+					s_dance.promptsGiven[s_dance.prompt[i]]++;
+			}
 		}
 	}
 
@@ -8542,6 +8536,14 @@ uint32
 CCoopModes::GetShiftStreak(void)
 {
 	return s_shift.active ? s_shift.streak : 0;
+}
+
+int
+CCoopModes::GetDancePrompt(int player)
+{
+	if(!s_dance.active || s_dance.finished || player < 0 || player >= NUMPLAYERS)
+		return -1;
+	return s_dance.prompt[player];
 }
 
 bool
