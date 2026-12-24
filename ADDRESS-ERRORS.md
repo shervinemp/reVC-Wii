@@ -202,3 +202,51 @@ The near-NULL reent fault is still unfixed and its printf caller is still
 unnamed; the probes stay armed in the debug build.  The `__call_resetfuncs`
 read is a separate libogc reset-list fault, not seen before, and no game
 caller is implied.
+
+## REVC-48: a gameplay invalid read from a Predator spawned on the crew
+
+Not a shutdown fault, and not near-NULL.  On unmodified `07fc841b`, running
+the smuggling run on a route whose first drop is at (-322,-1111) crashed
+right after the first police boat spawned (`dolphin-revc48-base1.log`, debug
+build with the memset guard armed):
+
+```
+47:38:259 N[OSREPORT]: WII coop: drop 1 at -322 -1111
+47:38:307 N[OSREPORT]: WII coop: heat on the water
+47:38:315 W[MASTER]: Warning: Invalid read from 0xbf7f8783, PC = 0x801941fc.
+```
+
+The PC maps through that build's symbol table to
+`CPhysical::ProcessShiftSectorList(CPtrList*) + 0xd4`, the `lwzu r27,4(r30)`
+that reads a sector list entry.  `r30` was the `lists` pointer passed in from
+`CPhysical::ProcessShift`, i.e. `node->sector->m_lists` for an entry-info
+node; `0xbf7f8783` (a subnormal-float-looking word, not a Wii pointer) was
+the value reached there.
+
+The trigger was the first Predator spawning on top of a crew boat.  The
+water-node search in `SpawnPursuer` aims `kPursuerDistance` (130 m) from the
+crew but calls `FindWaterNodeNear(..., 200.0f)`, so near a sparse coast it
+can return the node the crew is on.  A diagnostic boot with the random seed
+fixed to 1 (`dolphin-revc48-seed1.log`, temporary instrumentation) shows it:
+
+```
+WII coop: drop 1 at -633 -1132
+WII coop dbg: police boat 1 spawn at -604 -1280 6, boat at -604 -1280
+WII clearspace: entity model=160 at -604.5 -1279.5 6.8: 2 found
+WII clearspace:  [0] type=2 model=176 pos=-604.5 -1279.5 7.4
+WII clearspace:  [1] type=3 model=0 pos=-603.8 -1279.1 8.0
+15:32:232 W[PowerPC]: ISI exception at 0x3d76c704
+15:32:239 W[MASTER]: Warning: Invalid read from 0xbceb26d1, PC = 0x803d1884.
+```
+
+The ISI and the second read are the panic path (`__libogc_print_stack`);
+the corruption came from spawning the Predator on the player's boat.  Fixed in
+REVC-48 in `SpawnPursuer`: up to 8 headings are tried, and a candidate within
+`kPursuerMinDistance` (80 m) of any crew boat is rejected by
+`RunSpawnClearOfCrew` (host-tested in `tests/wii_run_target_test.cpp`).
+After the fix, `dolphin-revc48-final1.log` and `final2.log` spawned the two
+Predators 150 m and 163 m from the crew, completed all three drops, and had 0
+`Invalid read` and 0 `Invalid write` lines (each armed memguard log had only
+its boot line).
+
+DOLPHIN-DEBUGGING.md has the complete REVC-48 run evidence.

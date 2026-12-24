@@ -1495,13 +1495,197 @@ The loadable image is the concatenation of the PT_LOAD segments with
 of the same length.  The raw hashes change with the build stamp and commit; the
 normalized image does not.
 
+### The smuggling run, end to end under fire, and the crash and dead heat it exposed (REVC-48)
+
+The smuggling run was the last minigame without a completed hidden-Dolphin run.
+REVC-47 added the per-boat unload points and the `seekrun` script step
+(`input-script-smuggling-run-sail.txt`, four `seekrun` lines) that let the
+scripted boats fetch their own crates and unload them.  Running it exposed
+three real defects, all fixed here, and the run then completed all three drops.
+
+Setup: the debug build with `REVC_WII_MEMSET_GUARD=ON`, Dolphin hidden and
+muted (`Dolphin.exe -b -e build-wii/src/reVC.elf -u
+dolphin-profile-revc27`, profile `Config/Dolphin.ini` with `SIDevice0..3 = 6`,
+`Backend = No Audio Output`, `Muted = True`, `Volume = 0`, `ConfirmStop =
+False`, `WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`), `autotest.txt` on
+the SD image `4 600`, and `input-script.txt` = `input-script-smuggling-run-sail.txt`
+(SHA256 `C5C92572EC8CBF3DD095768285155D3C7B718BE5D9ECB03158458CC34D0C2FDB`).
+The two final runs were made with the debug build from commit
+`d2d9fae1a9e187a5481b2656751fe8d092d976c8` (`dol
+d2d9fae1a9e187a5481b2656751fe8d092d976c8   built Dec 24 2026 05:07:30 UTC`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc48-run.ps1 -Name final1 -MaxSeconds 450
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc48-run.ps1 -Name final2 -MaxSeconds 450
+```
+
+**Three defects fixed.**
+
+1. **The 50 m party leash teleported partner boats during the run.**  The
+   REVC-47 final runs (the debug build of `07fc841b`) completed, but logged
+   **31** (`dolphin-revc47-final1.log`) and **29**
+   (`dolphin-revc47-final2.log`) `player N's boat brought back (too far from
+   player 1)` lines in about 153 s of run.  The four boats work a 42 m crate
+   line and a 35 m drop ring; while waiting for the whole crew to pick up
+   their crates, and while turning for the ring, legitimate boats crossed the
+   50 m `kLeashDriving` and were teleported behind player 1, resetting their
+   approach and unloading time.  `CCoopModes::FreeRoam()` already stands the
+   party wall and leash aside for the cop shift, cops & robbers, toy race,
+   King of the Hill and Caddy football; the smuggling run was deliberately
+   left out on the theory that its crates and ring kept the party together.
+   It is now included through `RunStandsPartyWallAside(s_run.active)` in
+   `src/core/RunFormation.h`.  The final runs logged `WII coop: the party
+   wall stands aside for the mode` when the run started, `WII coop: the party
+   wall is back` when it ended, and **0** `brought back` lines.
+
+2. **The first Predator could spawn on top of a crew boat and crash the run.**
+   `SpawnPursuer` aims 130 m from the crew (`kPursuerDistance`) but searches a
+   200 m radius for a water node, so near a sparse coast the nearest node can
+   be the one the crew is sitting on.  On unmodified `07fc841b`
+   (`dolphin-revc48-base1.log`, route with drop 1 at `-322 -1111`):
+
+   ```
+   WII coop: drop 1 at -322 -1111
+   WII coop: heat on the water
+   Warning: Invalid read from 0xbf7f8783, PC = 0x801941fc.
+   ```
+
+   The PC is `CPhysical::ProcessShiftSectorList+0xd4` (`lwzu r27,4(r30)` reading
+   a `CEntryInfoNode`'s sector's list).  A seed-1 diagnostic boot
+   (`dolphin-revc48-seed1.log`) showed the Predator spawned at `-604 -1280 6`,
+   exactly player 1's boat, with `ClearSpace` finding the player's Squalo
+   (model 176) and a ped there, then `ISI exception at 0x3d76c704` and
+   `Invalid read from 0xbceb26d1`.  Fixed in `SpawnPursuer`: up to 8 headings
+   are tried and a candidate within `kPursuerMinDistance` (80 m) of **any**
+   crew boat is rejected (`RunSpawnClearOfCrew`, host-tested).  The successful
+   spawn now logs its position and distance, e.g. `WII coop: police boat 1 at
+   -633 -1132, 150 m from the crew` and `police boat 2 at -633 -1132, 163 m
+   from the crew`.  Both final runs spawned both Predators at 150 m and 163 m.
+
+3. **The Predators never fired.**  `FirePursuer` returns immediately if
+   `predator->pDriver == nil`, and it always was.  `SpawnPursuer` gave the
+   `CCopPed` `OBJECTIVE_ENTER_CAR_AS_DRIVER` and called `WarpPedIntoCar`;
+   `CPed::SetObjective` refuses that order for a non-player on a boat unless
+   `m_pCurrentPhysSurface == entity` (`PedAI.cpp`, the boat guard in the
+   `OBJECTIVE_ENTER_CAR_AS_DRIVER` case), so it restored the cop's previous
+   objective, and `WarpPedIntoCar` set `bInVehicle`/`PED_DRIVING` but returned
+   before `car->SetDriver(this)`.  The Predator's autopilot still sailed, so
+   the run looked alive, but the cop was not its driver.  The diagnostic
+   (`dolphin-revc48-heatdiag1.log`, temporary instrumentation) logged 0
+   `police boat N fires` lines and `driver=0` for every 3 s sample while the
+   Predator closed to 5 m.  `SpawnPursuer` now sets the cop's
+   `m_pCurrentPhysSurface` to the Predator for the `SetObjective` call and
+   restores it before `WarpPedIntoCar`, so the cop is the driver.  Each final
+   run logged **36** `WII coop dbg: police boat N fires at ... from ... m`
+   lines and **2** `player N sank a police boat, +$100` lines.
+
+**Final runs.**  `dolphin-revc48-final1.log` and `dolphin-revc48-final2.log`
+were consecutive runs of the same build and script; both gave the same result.
+From `final1`:
+
+```
+08:25:746 WII coop: smuggling run on
+08:25:751 WII coop: drop 1, 4 crates
+08:25:751 WII coop: drop 1 at -720 -984
+08:25:752 WII coop: crate for player 1 at -689 -1051, unload at -722 -991
+08:25:752 WII coop: crate for player 2 at -676 -1046, unload at -713 -988
+08:25:752 WII coop: crate for player 3 at -702 -1056, unload at -731 -995
+08:25:752 WII coop: crate for player 4 at -663 -1041, unload at -704 -984
+08:25:753 WII coop: the party wall stands aside for the mode
+08:25:806 WII coop: heat on the water
+08:25:807 WII coop: police boat 1 at -633 -1132, 150 m from the crew
+...
+08:47:401 WII coop: player 2 unloaded
+08:47:401 WII coop: drop pay +$100, money $100
+08:50:104 WII coop: player 1 unloaded
+08:50:104 WII coop: drop pay +$100, money $200
+08:50:235 WII coop: player 3 unloaded
+08:50:235 WII coop: drop pay +$100, money $300
+08:53:673 WII coop: player 4 unloaded
+08:53:673 WII coop: drop pay +$100, money $400
+08:53:673 WII coop: drop 1 of 3
+08:53:681 WII coop: heat on the water
+08:53:681 WII coop: police boat 2 at -633 -1132, 163 m from the crew
+08:53:681 WII coop: drop 2, 4 crates
+08:53:681 WII coop: drop 2 at -709 -726
+...
+09:00:655 WII coop: player 4 lost their boat, and their cargo
+09:04:381 WII coop: player 4 out (wasted)
+09:04:382 WII coop: player 4 in (escort boat)
+...
+09:11:322 WII coop: drop 2 of 3
+09:11:333 WII coop: drop 3, 4 crates
+09:11:333 WII coop: drop 3 at -744 -530
+...
+09:48:190 WII coop: drop 3 of 3
+09:48:190 WII coop: smuggling cache +$300, money $1600
+09:48:191 WII coop: player 2 out (smuggling run over)
+09:48:191 WII coop: player 3 out (smuggling run over)
+09:48:191 WII coop: player 4 out (smuggling run over)
+09:48:192 WII coop: smuggling run off (delivered)
+09:48:193 WII coop: the party wall is back
+12:17:683 WII autotest: 600 s played, quitting
+```
+
+Player 4 lost their boat and cargo on drop 2 while the Predators were firing,
+was wasted, came back in an escort boat, and took a crate on drop 3; the run
+went on and paid.  Counts in both final logs (identical):
+
+| line | final1 | final2 |
+|---|---|---|
+| `player N unloaded` / `drop pay +$100` | 11 | 11 |
+| `sank a police boat, +$100` | 2 | 2 |
+| `police boat N fires at` | 36 | 36 |
+| `brought back (too far from player 1)` | 0 | 0 |
+| `drop 1 of 3` / `drop 2 of 3` / `drop 3 of 3` | 1 each | 1 each |
+| `smuggling cache +$300` (final money `$1600`) | 1 | 1 |
+| `smuggling run off (delivered)` | 1 | 1 |
+| `Invalid read` / `Invalid write` | 0 / 0 | 0 / 0 |
+| `WII memguard` lines | 1 | 1 |
+| `ISI exception` | 0 | 0 |
+
+Both runs ended with a clean Dolphin shutdown (`ES: Close` then `Shutdown
+complete`), and the armed memguard logged only its boot line, so
+`ADDRESS-ERRORS.md` has one new, fixed gameplay finding (the Predator spawn
+invalid read) and no new shutdown-cluster finding.
+
+Host tests (standalone, all exit 0):
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_rc_result_test.cpp -o rc_result_test && ./rc_result_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_pitch_spot_test.cpp -o pitch_spot_test && ./pitch_spot_test
+g++ -std=c++17 -Wall -Wextra -I src/wii-port tests/wii_memguard_test.cpp -o memguard_test && ./memguard_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_venue_search_test.cpp -o venue_search_test && ./venue_search_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_run_target_test.cpp -o run_target_test && ./run_target_test
+```
+
+`tests/wii_run_target_test.cpp` now also checks `RunStandsPartyWallAside` (true
+while the run is on, false after) and `RunSpawnClearOfCrew` (same spot
+rejected, 79.9 m rejected, exactly 80 m accepted, near any of the four crew
+boats rejected, 130 m aim point accepted, zero crew accepted).
+
+Release identity at REVC-48: built from commit
+`d2d9fae1a9e187a5481b2656751fe8d092d976c8` with `REVC_WII_MEMSET_GUARD` OFF
+(`REVC_WII_MEMSET_GUARD:BOOL=OFF` in the release cache), 0 `__wrap_` symbols,
+no "WII memguard" string.  Loadable segments: offset 16128 size 4663080 and
+offset 4679232 size 759696 (5,422,776 bytes).
+
+- raw ELF SHA256: `3c0d31f110ae8f2745c9dab55651cc55a3d02478efb687a9abadff1e261fd1c1`
+- raw loadable image SHA256: `311f8c15f159c2ea436d861b3861a48f68f1715ec94ec2d24b626c3347f97ace`
+- **normalized loadable image SHA256: `562594d872dd2bc60eb39288e2c0af90ac2ae7b4171e16405c69065091cabc42`**
+
+The normalization replaces the exact 24-byte build stamp string (`Dec 24 2026
+05:07:36 UTC`) and the exact 40-byte `g_GIT_SHA1` string
+(`d2d9fae1a9e187a5481b2656751fe8d092d976c8`) with NUL bytes of the same length.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end
   to end in REVC-46 (dance-off with 0 hits; cops & robbers to the 300 s cap
-  and one scripted delivery; toy race to its cap at STADIUM CAR PARK).  Still
-  without a completed run: a smuggling run past drop 1, a cop shift takedown
-  and payout, a dance-off with chip hits, and a cops & robbers match to three.
+  and one scripted delivery; toy race to its cap at STADIUM CAR PARK).  The
+  smuggling run completed all three drops under fire in REVC-48.  Still
+  without a completed run: a cop shift takedown and payout, a dance-off with
+  chip hits, and a cops & robbers match to three.
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
   would mean profiling inside the frame (streaming update vs model parsing),
   not changing the watchdog.

@@ -860,6 +860,60 @@ bytes; stamp `Dec 23 2026 23:12:03 UTC` and `g_GIT_SHA1`
 `9976f11369e8ae7d17afb0db287662f84c007fa5` replaced with NULs for the
 normalized hash).
 
+## REVC-48: the smuggling run completed end to end under fire
+
+The last minigame without a completed hidden-Dolphin run was the smuggling run.
+REVC-47 added the per-boat unload points and the `seekrun` script step; running
+`input-script-smuggling-run-sail.txt` with the four `seekrun` lines exposed
+three defects and then delivered all three drops in two consecutive runs.
+Full logs, commands and release hashes are in `DOLPHIN-DEBUGGING.md`, "The
+smuggling run, end to end under fire, and the crash and dead heat it exposed
+(REVC-48)".
+
+- **The 50 m party leash teleported partner boats mid-run.**  The REVC-47
+  final runs (debug `07fc841b`) logged 31 and 29 `player N's boat brought back
+  (too far from player 1)` lines in about 153 s: the four boats work a 42 m
+  crate line and a 35 m drop ring, and waiting for the whole crew pushed
+  legitimate boats past `kLeashDriving`.  `CCoopModes::FreeRoam()` now includes
+  `s_run.active` through `RunStandsPartyWallAside` (`src/core/RunFormation.h`),
+  as it already did for the other minigames.  Final runs: 0 `brought back`
+  lines, `the party wall stands aside for the mode` at start and `the party
+  wall is back` at end.
+- **The first Predator could spawn on the crew and crash the run.**  On
+  unmodified `07fc841b`, a route with drop 1 at `-322 -1111` hit
+  `WII coop: heat on the water` and then `Invalid read from
+  0xbf7f8783, PC = 0x801941fc` (`CPhysical::ProcessShiftSectorList+0xd4`,
+  `dolphin-revc48-base1.log`).  A seed-1 diagnostic boot put the Predator at
+  `-604 -1280`, exactly player 1's boat, and crashed in the same window.  The
+  200 m water-node search radius (`SpawnPursuer`) is wider than the 130 m aim
+  distance, so it could return the crew's own node.  `SpawnPursuer` now tries
+  up to 8 headings and rejects any node within 80 m (`kPursuerMinDistance`) of
+  any crew boat via `RunSpawnClearOfCrew`.  Final runs spawned the two
+  Predators 150 m and 163 m from the crew.
+- **The heat never fired.**  `FirePursuer` requires `predator->pDriver`, but
+  the copied-in `CCopPed` was never made driver: `CPed::SetObjective` refuses a
+  non-player's `OBJECTIVE_ENTER_CAR_AS_DRIVER` for a boat unless the ped is
+  already on it (`PedAI.cpp`), restored its old objective, and `WarpPedIntoCar`
+  stopped before `SetDriver`.  The Predator's autopilot still sailed, hiding it.
+  `SpawnPursuer` now stands the cop on the Predator for the `SetObjective`
+  call and restores its surface before `WarpPedIntoCar`.  Final runs: 36
+  `police boat N fires at ...` lines each, 2 police boats sunk each, and player
+  4 lost their boat/cargo, was wasted, returned in an escort boat, and still
+  finished the run.
+
+Final evidence (`dolphin-revc48-final1.log` and `final2.log`, debug build from
+`d2d9fae1`): 11 unloads and `drop pay +$100`, 2 `sank a police boat, +$100`,
+`drop 1 of 3`, `drop 2 of 3`, `drop 3 of 3`, `smuggling cache +$300, money
+$1600`, `smuggling run off (delivered)`; 0 `Invalid read`, 0 `Invalid write`,
+1 `WII memguard` boot line, 0 `ISI exception`, clean shutdown.  Host tests
+(`wii_run_target_test`, `wii_rc_result_test`, `wii_pitch_spot_test`,
+`wii_memguard_test`, `wii_venue_search_test`) all exit 0.  Release build from
+`d2d9fae1` with `REVC_WII_MEMSET_GUARD=OFF`: raw ELF SHA256
+`3c0d31f110ae8f2745c9dab55651cc55a3d02478efb687a9abadff1e261fd1c1`, raw
+loadable image `311f8c15f159c2ea436d861b3861a48f68f1715ec94ec2d24b626c3347f97ace`,
+**normalized loadable image
+`562594d872dd2bc60eb39288e2c0af90ac2ae7b4171e16405c69065091cabc42`**.
+
 ## Not covered
 
 About 100 `IsPlayer()` sites in `Ped.cpp` / `PedAI.cpp` (grep only), seat-entry logic
