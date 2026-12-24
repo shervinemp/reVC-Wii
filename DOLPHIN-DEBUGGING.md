@@ -1080,12 +1080,428 @@ The loadable image is the concatenation of the PT_LOAD segments with
 of the same length.  The raw hashes change with the build stamp and commit; the
 normalized image does not.
 
+### The dance-off, cops & robbers, the stadium venue, and the cop shift's flying cruiser (REVC-46)
+
+The next two minigames with no hidden-Dolphin evidence were run end to end
+(the dance-off and cops & robbers), the toy race was re-run at the stadium,
+and the cop shift and smuggling run were opened for the first time.  Every
+run used the 4-player autotest setup of REVC-45: debug build with
+`REVC_WII_MEMSET_GUARD=ON`, `Dolphin.exe -b -e build-wii/src/reVC.elf -u
+dolphin-profile-revc27` (hidden, detached; profile `Config/Dolphin.ini` has
+`SIDevice0..3 = 6`, `WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`),
+`autotest.txt` patched on the SD image in place and restored to `4 400`
+afterwards, and `input-script.txt` patched in place and restored to the Caddy
+script afterwards.  The final runs were made with the debug build from commit
+`9976f113` (`dol 9976f11369e8ae7d17afb0db287662f84c007fa5   built Dec 23 2026 22:52:20 UTC`).
+
+**The STADIUM CAR PARK and OCEAN BEACH venues were both in the sea.**  This
+was the open STADIUM CAR PARK question from REVC-45, and running the
+dance-off showed OCEAN BEACH had the same defect.  The venue table had
+`kStadiumMenu = (1250,-950)` and `kBeachMenu = (700,-1450)`.  The stadium is
+at about (-1200,1330).  At y -1400 the sand's collision runs out near x 677
+and the ground is already below sea level by x 660; there is no collision at
+all at (700,-1450).  So both bases failed `MenuVenueOnLand`, the ring search
+walked 25 m and 50 m around a point in the water and also found nothing, and
+both modes always fell back to the airport.  Before the fix, with the REVC-45
+debug build
+(`dol 57710894726eefc3574239aead1539c4b011f7c8   built Dec 23 2026 21:07:24 UTC`,
+`dolphin-revc46-dance1.log`):
+
+```
+WII coop: menu minigame 4 armed
+WII coop: no open ground near OCEAN BEACH, using the airport
+WII coop: lobby armed for mode 4
+WII coop: dance-off on
+WII coop: camera players=4 sep=11.3 spread=11.3 framing=0 dist=17.3 fov=74 clear=1.00 yaw=0 turn=0 lead=0.0 target=-1524,-1135,15 reticle=-0.00,0.00 frame=16ms
+WII coop: dance-off, 0 hits
+WII coop: dance-off, nobody hit a chip
+WII coop: dance-off off (over)
+```
+
+and for the toy race, the REVC-45 lines already in this file
+(`dolphin-revc45-rc-explore1.log`):
+
+```
+WII coop: menu minigame 3 armed
+WII coop: no open ground near STADIUM CAR PARK, using the airport
+```
+
+The fixes are in `src/core/CoopModes.cpp` and the new header
+`src/core/VenueSearch.h`:
+
+- `kStadiumMenu` is **(-1120, 1230, 7.7)**: `dt_stadiumland_a`'s open plaza
+  south of the stadium entrance canopy, ground 7.70, 16 m ring clear.  The
+  stadium's actual building is at about (-1200,1330) and its entrance faces
+  east at (-1086,1331).
+- `kBeachMenu` is **(540, -1400, 11.5)**: on the sand (`miamiland_kb02`),
+  ground 11.52, 12 m ring clear (enough for cops & robbers' 12 m and the
+  dance-off's 8 m).
+- `ResolveMenuVenue` and `StartMenuFoot` now keep the **ground height** that
+  `MenuVenueOnLand` finds and test `AreaOpen` 1.2 m above that, instead of
+  1.2 m above the table's guessed z.  `AreaOpen` uses `VenueProbeZ(ground)`
+  (`VenueSearch.h`).
+- The ring search's vertical ground query starts at `VenueRingQueryZ`
+  (base ground + 5 m, or the stored z + 5 m when the base is not on land)
+  instead of the old stored z + 60 m.
+- A base that passes the clearance test now logs
+  `WII coop: <name> venue at <x> <y>` like a ring candidate does, so the log
+  shows which branch was taken.
+
+Two attempts are recorded because the first exposed how the search could put a
+party on a roof.  With the first candidate, `kStadiumMenu = (-1110,1240)`, the
+base was on the stadium plaza but the 16 m ring hit the stadium wall
+(`dolphin-revc46-rc1.log`, `dolphin-revc46-rc3.log`):
+
+```
+WII coop dbg: venue base STADIUM CAR PARK at -1110.0 1240.0 7.7 -> ground 7.70 onLand 1 open 0
+WII coop dbg: venue spoke 0 blocked by dt_stadiumland_a at -1104.9 1240.0 8.9
+WII coop dbg: venue spoke 1 blocked by dt_stadiumland_a at -1100.9 1245.3 8.9
+```
+
+and the old `+ 60 m` ground query selected the stadium's canopy roof at
+(-1094,1259) (ground 33.2), which put all four toys at z 33
+(`dolphin-revc46-rc1.log`):
+
+```
+WII coop: STADIUM CAR PARK venue at -1094 1259
+WII coop: rc car 1 at -1098 1258 33
+WII coop: rc car 2 at -1090 1258 33
+WII coop: rc car 3 at -1098 1266 33
+WII coop: rc car 4 at -1090 1266 33
+WII coop: camera players=4 sep=31.5 spread=31.5 framing=0 dist=43.8 fov=84 clear=1.00 yaw=-0 turn=0 lead=0.0 target=-1094,1259,34 reticle=-0.00,0.00 frame=16ms
+```
+
+After the roof-safe query height was added, that same (-1110,1240) base still
+had `open 0` on all four ring candidates and fell back to the airport
+(`dolphin-revc46-rc2.log`, `dolphin-revc46-rc3.log`):
+
+```
+WII coop: no open ground near STADIUM CAR PARK, using the airport
+WII coop: rc car 1 at -1528 -1136 14
+```
+
+With the base moved to (-1120,1230), the final runs log
+`STADIUM CAR PARK venue at -1120 1230` and all four toys at z 8.
+
+**The cop shift's menu start launched its cruiser 500 m into the sky and
+killed player 1.**  This was the first time the cop shift was run under
+Dolphin.  The first two runs (`dolphin-revc46-shift1.log`,
+`dolphin-revc46-shift2.log`, ELF `947eeaf7`):
+
+```
+WII coop: menu minigame 0 armed
+WII coop: AIRPORT APRON venue at -1524 -1135
+WII coop: lobby armed for mode 0
+WII coop: cop shift on
+WII coop: the party wall stands aside for the mode
+WII coop: case open
+WII coop: session off: player 1 down
+WII coop: cop shift off (session)
+```
+
+The drive debug for the player's police car (model 156) shows it rising from
+the apron with no collision record (`dolphin-revc46-shift1.log`):
+
+```
+WII drive geo: base=0.870 z=14.698 colz=-14.70,-14.70,-14.70,-14.70 nz=0.00,0.00,0.00,0.00 ratio=1.00,1.00,1.00,1.00 spring=0.45 line=0.80 t=10588
+WII drive geo: base=0.870 z=212.156 colz=-198.33,-198.33,-198.33,-198.33 nz=1.00,1.00,1.00,1.00 ratio=1.00,1.00,1.00,1.00 spring=0.45 line=0.80 t=11603
+WII drive geo: base=0.870 z=327.200 colz=-313.37,-313.37,-313.37,-313.37 nz=1.00,1.00,1.00,1.00 ratio=1.00,1.00,1.00,1.00 spring=0.45 line=0.80 t=12605
+WII drive geo: base=0.870 z=454.090 colz=-440.26,-440.26,-440.26,-440.26 nz=1.00,1.00,1.00,1.00 ratio=1.00,1.00,1.00,1.00 spring=0.45 line=0.80 t=14606
+WII drive geo: base=0.870 z=483.180 colz=-469.35,-469.35,-469.35,-469.35 nz=1.00,1.00,1.00,1.00 ratio=1.00,1.00,1.00,1.00 spring=0.45 line=0.80 t=15607
+```
+
+The collision map at (-1547,-1138) (the nearest car path node the shift picks)
+is flat `ap_rland04` at ground 13.83, clear from z 14 to 20.  The car was
+placed with its base exactly on the surface; on the first physics frames its
+wheel probe had no contact and the suspension then launched it.  The fix is in
+`MenuSpawnPolice`: `pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel() +
+0.75f`, a drop onto the ground.  In the final runs the cruiser settles with
+four wheels on the ground:
+
+```
+WII drive geo: base=0.870 z=14.375 colz=-0.55,-0.55,-0.55,-0.55 nz=1.00,1.00,1.00,1.00 ratio=0.29,0.28,0.28,0.27 spring=0.45 line=0.80 t=11601
+WII drive geo: base=0.870 z=14.622 colz=-0.79,-0.79,-0.79,-0.79 nz=1.00,1.00,1.00,1.00 ratio=0.83,0.83,0.83,0.83 spring=0.45 line=0.80 t=12602
+WII drive geo: base=0.870 z=14.622 colz=-0.79,-0.79,-0.79,-0.79 nz=1.00,1.00,1.00,1.00 ratio=0.83,0.83,0.83,0.83 spring=0.45 line=0.80 t=13603
+```
+
+The cop shift's case loop then runs.  Two consecutive final runs
+(`dolphin-revc46-shift-final1.log`, `dolphin-revc46-shift-final2.log`, both
+with the `input-script-cop-shift.txt` route: one down, then all four press
+Triangle at 90 s).  Complete mode lines, with the periodic camera lines left
+out:
+
+```
+shift-final1:
+  WII coop: menu minigame 0 armed
+  WII coop: AIRPORT APRON venue at -1524 -1135
+  WII coop: lobby armed for mode 0
+  WII coop: cop shift on
+  WII coop: the party wall stands aside for the mode
+  WII coop: player 2 out (player 1 was moved)
+  WII coop: player 3 out (player 1 was moved)
+  WII coop: player 4 out (player 1 was moved)
+  WII coop: player 2 in (riding along)
+  WII coop: player 3 in (riding along)
+  WII coop: player 4 in (riding along)
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case lost
+  WII coop: cop shift off (no crew)
+  WII coop: the party wall is back
+shift-final2:
+  WII coop: menu minigame 0 armed
+  WII coop: AIRPORT APRON venue at -1524 -1135
+  WII coop: lobby armed for mode 0
+  WII coop: cop shift on
+  WII coop: the party wall stands aside for the mode
+  WII coop: player 2 out (player 1 was moved)
+  WII coop: player 3 out (player 1 was moved)
+  WII coop: player 4 out (player 1 was moved)
+  WII coop: player 2 in (riding along)
+  WII coop: player 3 in (riding along)
+  WII coop: player 4 in (riding along)
+  WII coop: case open
+  WII coop: case open
+  WII coop: case lost
+  WII coop: case open
+  WII coop: case open
+  WII coop: case lost
+  WII coop: case open
+  WII coop: case open
+  WII coop: case open
+  WII coop: case lost
+  WII coop: cop shift off (no crew)
+  WII coop: the party wall is back
+```
+
+The repeated `case open` lines before a chase mean `SpawnSuspect` returned false
+several times (the other callers of case open are not reached while a case is
+active); the suspect spawn was not instrumented further.  No takedown was
+attempted because the script drives nobody, and the shift was ended by the
+crew leaving the cruisers (`no crew`).  So the cop shift now starts, seats,
+runs cases and ends cleanly, but a chase, takedown and payout are still
+unverified under Dolphin.
+
+**Dance-off: validated end to end, no defect in the round itself.**  Two
+consecutive final runs (`dolphin-revc46-dance-final1.log`,
+`dolphin-revc46-dance-final2.log`, `input-script-dance-off.txt`, `autotest.txt`
+`4 140`):
+
+```
+dance-final1:
+  WII coop: menu minigame 4 armed
+  WII coop: OCEAN BEACH venue at 540 -1400
+  WII coop: lobby armed for mode 4
+  WII coop: dance-off on
+  WII coop: camera players=4 sep=11.3 spread=11.3 framing=0 dist=17.3 fov=74 clear=1.00 yaw=0 turn=0 lead=0.0 target=540,-1400,13 reticle=-0.00,0.00 frame=16ms
+  WII coop: dance-off, 0 hits
+  WII coop: dance-off, nobody hit a chip
+  WII coop: dance-off off (over)
+  WII autotest: 140 s played, quitting
+dance-final2:
+  WII coop: menu minigame 4 armed
+  WII coop: OCEAN BEACH venue at 540 -1400
+  WII coop: lobby armed for mode 4
+  WII coop: dance-off on
+  WII coop: camera players=4 sep=11.3 spread=11.3 framing=0 dist=17.3 fov=74 clear=1.00 yaw=0 turn=0 lead=0.0 target=540,-1400,13 reticle=-0.00,0.00 frame=16ms
+  WII coop: dance-off, 0 hits
+  WII coop: dance-off, nobody hit a chip
+  WII coop: dance-off off (over)
+  WII autotest: 140 s played, quitting
+```
+
+The 60 s round ran at the beach, all four players were placed on the 8 m
+floor (camera target 540,-1400), and a round with no input ended with no hits,
+no trophy, no pot and the mode off.  A round with chip hits and a winner has
+not been scripted under Dolphin.
+
+**Cops & robbers: validated end to end, including one case delivered.**  The
+cap run (`dolphin-revc46-cnr-final1.log`, `input-script-cnr.txt`, `autotest.txt`
+`4 360`):
+
+```
+WII coop: menu minigame 5 armed
+WII coop: OCEAN BEACH venue at 540 -1400
+WII coop: lobby armed for mode 5
+WII coop: cops & robbers on
+WII coop: the party wall stands aside for the mode
+WII coop: camera players=4 sep=11.3 spread=11.3 framing=0 dist=17.3 fov=74 clear=1.00 yaw=0 turn=0 lead=0.0 target=540,-1400,13 reticle=-0.00,0.00 frame=16ms
+WII coop: cops & robbers, nobody scored
+WII coop: cops & robbers off (over)
+WII coop: the party wall is back
+WII autotest: 360 s played, quitting
+```
+
+The match ran from 01:30.560 to the 300 s cap and ended with `cops & robbers,
+nobody scored` (no pot, no trophy) at 04:06.483, then `off (over)` at 04:08.254.
+A scripted run (`dolphin-revc46-cnr-play-final1.log`,
+`input-script-cnr-play.txt`, `autotest.txt` `4 100`) has player 1 run from the
+slot into the case and then north to the getaway:
+
+```
+WII coop: menu minigame 5 armed
+WII coop: OCEAN BEACH venue at 540 -1400
+WII coop: lobby armed for mode 5
+WII coop: cops & robbers on
+WII coop: the party wall stands aside for the mode
+WII coop: case to player 1
+WII coop: case delivered by player 1
+```
+
+A first-to-three match with a winner has not been scripted under Dolphin.
+
+**Toy race at the stadium: validated end to end at STADIUM CAR PARK.**  Two
+consecutive final runs (`dolphin-revc46-rc-final1.log`,
+`dolphin-revc46-rc-final2.log`, `input-script-rc-race.txt`, `autotest.txt`
+`4 200`):
+
+```
+rc-final1:
+  WII coop: menu minigame 3 armed
+  WII coop: STADIUM CAR PARK venue at -1120 1230
+  WII coop: lobby armed for mode 3
+  WII coop: rc race armed (toy model loaded)
+  WII coop: rc car 1 at -1124 1228 8
+  WII coop: player 1 seated in rc car
+  WII coop: rc car 2 at -1116 1228 8
+  WII coop: player 2 seated in rc car
+  WII coop: rc car 3 at -1124 1236 8
+  WII coop: player 3 seated in rc car
+  WII coop: rc car 4 at -1116 1236 8
+  WII coop: player 4 seated in rc car
+  WII coop: the party wall stands aside for the mode
+  WII coop: rc race on
+  WII coop: rc race over on time, nobody raced
+  WII coop: player 1 leaving rc car
+  WII coop: player 1 left rc car
+  WII coop: player 2 leaving rc car
+  WII coop: player 2 left rc car
+  WII coop: player 3 leaving rc car
+  WII coop: player 3 left rc car
+  WII coop: player 4 leaving rc car
+  WII coop: player 4 left rc car
+  WII coop: rc race off (over)
+  WII coop: the party wall is back
+  WII autotest: 200 s played, quitting
+rc-final2:
+  WII coop: menu minigame 3 armed
+  WII coop: STADIUM CAR PARK venue at -1120 1230
+  WII coop: lobby armed for mode 3
+  WII coop: rc race armed (toy model loaded)
+  WII coop: rc car 1 at -1124 1228 8
+  WII coop: player 1 seated in rc car
+  WII coop: rc car 2 at -1116 1228 8
+  WII coop: player 2 seated in rc car
+  WII coop: rc car 3 at -1124 1236 8
+  WII coop: player 3 seated in rc car
+  WII coop: rc car 4 at -1116 1236 8
+  WII coop: player 4 seated in rc car
+  WII coop: the party wall stands aside for the mode
+  WII coop: rc race on
+  WII coop: rc race over on time, nobody raced
+  WII coop: player 1 leaving rc car
+  WII coop: player 1 left rc car
+  WII coop: player 2 leaving rc car
+  WII coop: player 2 left rc car
+  WII coop: player 3 leaving rc car
+  WII coop: player 3 left rc car
+  WII coop: player 4 leaving rc car
+  WII coop: player 4 left rc car
+  WII coop: rc race off (over)
+  WII coop: the party wall is back
+  WII autotest: 200 s played, quitting
+```
+
+Each run had `camera ... target=-1120,1230,9`, all four toys at z 8, a race
+with nobody moving, `nobody raced` at the 150 s cap, and the party wall back.
+The fallback line `no open ground near STADIUM CAR PARK, using the airport` is
+absent from both logs (0 occurrences).
+
+**Smuggling run: opened and partially exercised, not completed.**  With
+`input-script-smuggling-run.txt` (two downs, then all four leave at 90 s) and
+`autotest.txt` `4 140`, `dolphin-revc46-run-final1.log` shows:
+
+```
+WII coop: menu minigame 1 armed
+WII coop: lobby armed for mode 1
+WII coop: smuggling run on
+WII coop: escort boat for player 2
+WII coop: escort boat for player 3
+WII coop: escort boat for player 4
+WII coop: drop 1, 4 crates
+WII coop: heat on the water
+WII coop: player 4's boat brought back (too far from player 1)
+WII coop: player 1 lost their boat, and their cargo
+WII coop: player 2's boat brought back (too far from player 1)
+WII autotest: 140 s played, quitting
+```
+
+The run starts, seats four boats, lays out four crates for drop 1 and spawns the
+first Predator.  Nobody was scripted to sail or pick up a crate, so the run did
+not complete a leg, reach drops 2 or 3, or end naturally; the autotest quit
+ended it.  A completed smuggling run is still open.
+
+**Memory checks.**  Across every REVC-46 Dolphin log (including the
+intermediate ones), there were 0 lines matching `Invalid read` or `Invalid
+write`, and the armed memguard logged only its boot line (1 `WII memguard`
+line per log, 0 further probe lines).  `ADDRESS-ERRORS.md` has no new
+record.  The pre-existing Dolphin `ISI exception at 0x00000000` after
+`ES: Close` at shutdown appears as in REVC-43/44/45.
+
+Host tests, all four exit 0:
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_rc_result_test.cpp -o rc_result_test && ./rc_result_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_pitch_spot_test.cpp -o pitch_spot_test && ./pitch_spot_test
+g++ -std=c++17 -Wall -Wextra -I src/wii-port tests/wii_memguard_test.cpp -o memguard_test && ./memguard_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_venue_search_test.cpp -o venue_search_test && ./venue_search_test
+```
+
+`tests/wii_venue_search_test.cpp` checks `VenueProbeZ` (1.2 m above ground:
+7.7 -> 8.9, 11.52 -> 12.72, 13.83 -> 15.03) and `VenueRingQueryZ` (base
+ground + 5 m: stadium 7.7 -> 12.7, below the 31 m canopy; beach 11.52 -> 16.52;
+not-on-land stored z 10 -> 15; a base z below its terrain still uses the real
+ground).
+
+Release identity at REVC-46: with `REVC_WII_MEMSET_GUARD` OFF (verified
+`REVC_WII_MEMSET_GUARD:BOOL=OFF` in the release cache), the release ELF has 0
+`__wrap_` symbols and no "WII memguard" string.  Built from commit
+`9976f113` with:
+
+```
+cmake -S . -B build-wii-release -G Ninja -DCMAKE_TOOLCHAIN_FILE=${DEVKITPRO}/cmake/Wii.cmake -DREVC_VENDORED_LIBRW=ON -DWII_GAME_BOOT=ON
+cmake --build build-wii-release -j4
+```
+
+- raw ELF SHA256: `18d3511fb891f9af0f19f289028dd1ae995f7d0a7019afb70fc3d407fa7190a4`
+- raw loadable image SHA256: `708c6865f5aa74160c3ea1f0fb3227246e338d170311edc18ac23003f5978089`
+- **normalized loadable image SHA256: `ebcd9233fdaf822da341acfea1575cbd5eb37228201ebaf4dc20b05257031faf`**
+
+The loadable image is the concatenation of the PT_LOAD segments with
+`p_filesz > 0` in program-header order: offset 16128 size 4661356 and offset
+4677504 size 759376 (5,420,732 bytes).  The normalization replaces the exact
+24-byte build stamp string (`Dec 23 2026 23:12:03 UTC`) and the exact 40-byte
+`g_GIT_SHA1` string (`9976f11369e8ae7d17afb0db287662f84c007fa5`) with NUL bytes
+of the same length.  The raw hashes change with the build stamp and commit; the
+normalized image does not.
+
 ## What remains
 
-- Minigames still with no hidden-Dolphin 4-player run: cop shift, smuggling
-  run, dance-off, cops & robbers.  The toy race's STADIUM CAR PARK venue also
-  never resolves its 16 m ring within the four-scene-load budget and falls
-  back to the airport on every run (REVC-45).
+- Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end
+  to end in REVC-46 (dance-off with 0 hits; cops & robbers to the 300 s cap
+  and one scripted delivery; toy race to its cap at STADIUM CAR PARK).  Still
+  without a completed run: a smuggling run past drop 1, a cop shift takedown
+  and payout, a dance-off with chip hits, and a cops & robbers match to three.
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
   would mean profiling inside the frame (streaming update vs model parsing),
   not changing the watchdog.

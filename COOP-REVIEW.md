@@ -762,6 +762,104 @@ The remaining minigames without a hidden-Dolphin 4-player run are the cop
 shift, the smuggling run, the dance-off and cops & robbers.  The toy race's
 STADIUM CAR PARK venue still does not resolve and falls back to the airport.
 
+## REVC-46: dance-off and cops & robbers run end to end, the stadium and beach venues fixed, and the cop shift's flying cruiser
+
+The next two unverified minigames were run in the same 4-player hidden-Dolphin
+setup (menu route, debug build with the memset guard on).  Full logs, commands
+and release hashes are in `DOLPHIN-DEBUGGING.md`, "The dance-off, cops &
+robbers, the stadium venue, and the cop shift's flying cruiser (REVC-46)".
+The final runs use the debug build from commit `9976f113` (`dol
+9976f11369e8ae7d17afb0db287662f84c007fa5   built Dec 23 2026 22:52:20 UTC`).
+
+- **The STADIUM CAR PARK and OCEAN BEACH menu venues were in the sea.**
+  `kStadiumMenu` was (1250,-950) and `kBeachMenu` was (700,-1450); the stadium
+  is at about (-1200,1330), and at y -1400 the sand's collision ends near x 677
+  and the ground is below sea level by x 660.  Every toy race and every
+  dance-off / cops & robbers logged `no open ground near <venue>, using the
+  airport` and played at the airport.  Fixed in `947eeaf7`: `kStadiumMenu` is
+  (-1120,1230,7.7) on `dt_stadiumland_a`'s open plaza (ground 7.70, 16 m ring
+  clear) and `kBeachMenu` is (540,-1400,11.5) on the sand (`miamiland_kb02`,
+  ground 11.52, 12 m ring clear).  `ResolveMenuVenue`/`StartMenuFoot` now keep
+  the ground height that `MenuVenueOnLand` finds and test clearance 1.2 m above
+  that (the old code probed at the table's guessed z, which could be
+  underground).  The ring search's vertical query now starts at base ground +
+  5 m (`VenueRingQueryZ` in the new `src/core/VenueSearch.h`) instead of stored
+  z + 60 m -- the old +60 query found the stadium canopy roof at z 31..33 and
+  put the party on the roof (`dolphin-revc46-rc1.log`: `STADIUM CAR PARK venue
+  at -1094 1259`, `rc car 1 at -1098 1258 33`).  An accepted base now logs
+  `WII coop: <name> venue at <x> <y>`.
+- **The cop shift's menu start launched its cruiser 500 m into the sky and
+  killed player 1.**  First runs of the cop shift under Dolphin
+  (`dolphin-revc46-shift1.log`, `dolphin-revc46-shift2.log`, ELF `947eeaf7`):
+  `cop shift on`, `case open`, then `session off: player 1 down` and `cop shift
+  off (session)`.  The drive debug shows model 156 at z 14.698 rising to
+  212.156, 327.200, 454.090, 483.180 with zero collision records while the
+  collision map at (-1547,-1138) is flat `ap_rland04` at ground 13.83.  The
+  cruiser was seated with its base exactly on the surface and its suspension
+  launched it on the first physics frames.  Fixed in `44a43a7e`:
+  `MenuSpawnPolice` lifts it by 0.75 m so it drops onto the ground; the final
+  logs show it stable at z 14.622 with `wheels=4 drive=4 ratio=0.83`.  The
+  case loop then runs (`case open` retried while the suspect spawn returns
+  false, then `case lost`), and when the crew leaves at 90 s the shift logs
+  `cop shift off (no crew)` and `the party wall is back`.  A takedown and its
+  payout are still unverified because the script drives nobody.
+- **Dance-off: validated end to end, no defect in the round.**
+  `dolphin-revc46-dance-final1.log` and `dance-final2.log`, both with
+  `input-script-dance-off.txt` (5 downs) and `autotest.txt` `4 140`:
+  `dance-off on`, camera target `540,-1400,13` (the beach), `dance-off, 0 hits`,
+  `dance-off, nobody hit a chip`, `dance-off off (over)`; no trophy or pot was
+  paid.  A round with chip hits and a winner was not scripted.
+- **Cops & robbers: validated end to end, including one case delivered.**
+  `dolphin-revc46-cnr-final1.log` (`input-script-cnr.txt`, 6 downs, autotest
+  `4 360`): `cops & robbers on` at OCEAN BEACH (540,-1400), `cops & robbers,
+  nobody scored` at the 300 s cap, `cops & robbers off (over)`, party wall
+  back.  `dolphin-revc46-cnr-play-final1.log` (`input-script-cnr-play.txt`,
+  autotest `4 100`) has player 1 run to the case and then through the getaway:
+  `case to player 1` then `case delivered by player 1`.  A match to three
+  points was not scripted.
+- **Toy race: validated end to end at STADIUM CAR PARK.** Two consecutive
+  final runs (`dolphin-revc46-rc-final1.log`, `rc-final2.log`,
+  `input-script-rc-race.txt`, autotest `4 200`): `STADIUM CAR PARK venue at
+  -1120 1230`, all four toys at z 8 (`rc car 1 at -1124 1228 8` ...
+  `rc car 4 at -1116 1236 8`), `rc race on`, `rc race over on time, nobody
+  raced`, all four leave their toys, `rc race off (over)`, party wall back.
+  Zero `no open ground near STADIUM CAR PARK` lines in either final log.
+- **Smuggling run: opened, not completed.** `dolphin-revc46-run-final1.log`
+  (`input-script-smuggling-run.txt`, 2 downs, autotest `4 140`): `smuggling run
+  on`, escort boats for players 2-4, `drop 1, 4 crates`, `heat on the water`,
+  then boats brought back / player 1 lost their boat and cargo; the autotest
+  quit ended it.  No crate was picked up and no drop was delivered; drops 2-3
+  and a natural end are still open.
+
+Host tests (standalone, all exit 0), including the new
+`tests/wii_venue_search_test.cpp` for `VenueSearch.h`:
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_rc_result_test.cpp -o rc_result_test && ./rc_result_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_pitch_spot_test.cpp -o pitch_spot_test && ./pitch_spot_test
+g++ -std=c++17 -Wall -Wextra -I src/wii-port tests/wii_memguard_test.cpp -o memguard_test && ./memguard_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_venue_search_test.cpp -o venue_search_test && ./venue_search_test
+```
+
+No invalid memory access appeared in any REVC-46 log (0 lines matching
+`Invalid read`/`Invalid write`), and each armed memguard log had only its boot
+line (1 `WII memguard` line, 0 probe lines), so `ADDRESS-ERRORS.md` has no new
+record.  The pre-existing Dolphin `ISI exception at 0x00000000` at shutdown
+(after `ES: Close`) appears as in REVC-43/44/45.
+
+Release identity at REVC-46: built from commit `9976f113` with
+`REVC_WII_MEMSET_GUARD` OFF (`REVC_WII_MEMSET_GUARD:BOOL=OFF`), 0 `__wrap_`
+symbols, no "WII memguard" string.  Raw ELF SHA256
+`18d3511fb891f9af0f19f289028dd1ae995f7d0a7019afb70fc3d407fa7190a4`; raw
+loadable image SHA256
+`708c6865f5aa74160c3ea1f0fb3227246e338d170311edc18ac23003f5978089`;
+**normalized loadable image SHA256
+`ebcd9233fdaf822da341acfea1575cbd5eb37228201ebaf4dc20b05257031faf`** (loadable
+segments: offset 16128 size 4661356 and offset 4677504 size 759376, 5,420,732
+bytes; stamp `Dec 23 2026 23:12:03 UTC` and `g_GIT_SHA1`
+`9976f11369e8ae7d17afb0db287662f84c007fa5` replaced with NULs for the
+normalized hash).
+
 ## Not covered
 
 About 100 `IsPlayer()` sites in `Ped.cpp` / `PedAI.cpp` (grep only), seat-entry logic
