@@ -112,6 +112,44 @@ main()
 			failures++;
 	}
 
+	// --- party wall ---------------------------------------------------------
+	// The smuggling run stands the co-op party wall and the 50 m driving
+	// leash aside while it is on, and puts them back when it ends.  Without
+	// this the leash teleported boats that were working the crate line and
+	// the drop ring back behind player 1 (REVC-47 final logs: 31 and 29
+	// "brought back" lines per completed run).
+	if(!RunStandsPartyWallAside(true))
+		failures++;
+	if(RunStandsPartyWallAside(false))
+		failures++;
+
+	// --- police boat spawn clearance ---------------------------------------
+	// The Predator must not spawn on top of a crew boat: the water-node
+	// search accepts a node up to 200 m from its 130 m aim point, and a
+	// seed-1 boot put it at -604,-1280 on player 1's boat and crashed.
+	{
+		const float crewX[4] = { -604.0f, -590.0f, -618.0f, -604.0f };
+		const float crewY[4] = { -1280.0f, -1288.0f, -1288.0f, -1296.0f };
+		// The exact same spot is rejected.
+		if(RunSpawnClearOfCrew(-604.0f, -1280.0f, crewX, crewY, 4, 80.0f))
+			failures++;
+		// One metre inside 80 m is rejected.
+		if(RunSpawnClearOfCrew(-604.0f, -1280.0f + 79.9f, crewX, crewY, 4, 80.0f))
+			failures++;
+		// Exactly 80 m from the nearest boat is accepted (the test is '<').
+		if(!RunSpawnClearOfCrew(-604.0f, -1280.0f + 80.0f, crewX, crewY, 4, 80.0f))
+			failures++;
+		// Near the fourth boat, far from the first, is still rejected.
+		if(RunSpawnClearOfCrew(-604.0f, -1296.0f + 10.0f, crewX, crewY, 4, 80.0f))
+			failures++;
+		// The 130 m aim point is accepted.
+		if(!RunSpawnClearOfCrew(-604.0f, -1280.0f + 130.0f, crewX, crewY, 4, 80.0f))
+			failures++;
+		// No crew boats: nothing to collide with.
+		if(!RunSpawnClearOfCrew(0.0f, 0.0f, crewX, crewY, 0, 80.0f))
+			failures++;
+	}
+
 	// --- speed cap ----------------------------------------------------------
 	// Fetching a crate: full throttle until 30 m, then 0.05 (2.5 m/s).
 	if(!Near(RunSeekSpeedCap(false, 100.0f), 1.0f))

@@ -32,6 +32,41 @@ inline void RunUnloadPoint(float dropX, float dropY, float dirX, float dirY,
 	outY = dropY - dirY*6.0f - dirX*lateral*0.7f;
 }
 
+// Whether the smuggling run stands the co-op party wall and the driving leash
+// aside.  The run's own rules replace them: the crate line is 42 m wide with
+// four boats and the drop ring is 35 m across, so four boats playing it
+// properly can be well over the 50 m driving leash apart (a completed run
+// with the leash still on logged 31 "boat brought back (too far from player 1)"
+// teleports in 153 s, dolphin-revc47-final1.log).  The run ends only when the
+// whole crew has no boat, and the shared drop ring is the objective.  Other
+// minigames get the same room from CCoopModes::FreeRoam.
+inline bool RunStandsPartyWallAside(bool runActive)
+{
+	return runActive;
+}
+
+// Whether a police boat spawn point is clear of every crew boat.  The water
+// node search aims kPursuerDistance (130 m) out but accepts a node up to 200 m
+// from that point, so near a sparse coast it can return the node the crew is
+// sitting on: a seed-1 boot put the Predator at -604,-1280, the exact spot of
+// player 1's boat, and the run crashed in CPhysical::ProcessShift before the
+// heat fired a shot.  A spawn inside minDistance of any crew boat is skipped
+// and another heading is tried; if every heading fails, the heat waits for a
+// later frame.
+inline bool RunSpawnClearOfCrew(float spawnX, float spawnY,
+                                 const float *crewX, const float *crewY,
+                                 int count, float minDistance)
+{
+	const float minSq = minDistance*minDistance;
+	for(int i = 0; i < count; i++){
+		const float dx = spawnX - crewX[i];
+		const float dy = spawnY - crewY[i];
+		if(dx*dx + dy*dy < minSq)
+			return false;
+	}
+	return true;
+}
+
 // The scripted seek's speed cap for the smuggling run.
 //  - Fetching a crate: full throttle until the last 30 m, then 0.05 (2.5 m/s).
 //  - Unloading: 0.12 (6 m/s) -- a boat needs thrust to steer -- until 18 m

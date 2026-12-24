@@ -2799,8 +2799,10 @@ CCoop::LimitSeparation(CPed *ped, CVector2D &moved)
 {
 	if(!ms_bRunning)
 		return;
-	// A mode that needs room -- a pursuit, the run, the toy race, the hill --
-	// stands the wall aside; the parties in it have to be able to separate.
+	// A mode that needs room -- a pursuit, the smuggling run, the toy race,
+	// the hill -- stands the wall aside; the parties in it have to be able to
+	// separate.  The smuggling run's fourth drop-line boat can be 42 m from
+	// player 1's crate before anybody even turns for the ring.
 	if(CCoopModes::FreeRoam())
 		return;
 	const int index = GetPlayerIndex(ped);

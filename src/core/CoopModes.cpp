@@ -189,6 +189,7 @@ const float kCargoRadius = 10.0f;	// a boat this close to its own crate picks it
 const float kMinDropSeparation = 150.0f;
 const uint32 kUnloadMs = 2000;
 const float kPursuerDistance = 130.0f;	// heat spawns this far out
+const float kPursuerMinDistance = 80.0f;	// ...and never this close to a crew boat
 const uint32 kPursuerRetargetMs = 3000;
 const float kPursuerFireRange = 70.0f;	// the Predator's guns reach this far
 const float kPursuerFireCone = 0.5f;		// ...and fire within about sixty degrees of the nose
@@ -2186,10 +2187,32 @@ SpawnPursuer(uint32 now, CVehicle *boat, int index)
 
 	CVector spawnPos;
 	bool found = false;
-	for(int attempt = 0; attempt < 4 && !found; attempt++){
+	for(int attempt = 0; attempt < 8 && !found; attempt++){
 		const float angle = DEGTORAD((float)CGeneral::GetRandomNumberInRange(0, 360));
 		const CVector dir(Cos(angle), Sin(angle), 0.0f);
-		found = FindWaterNodeNear(boat->GetPosition() + dir * kPursuerDistance, 200.0f, spawnPos);
+		CVector candidate;
+		if(!FindWaterNodeNear(boat->GetPosition() + dir * kPursuerDistance, 200.0f, candidate))
+			continue;
+		// The 200 m search radius is wider than the 130 m it aims for, so the
+		// nearest water node can be the one under the crew.  Spawning the
+		// Predator on top of a crew boat crashed the run (seed-1 boot: spawn
+		// at -604,-1280, exactly player 1's boat).  Check every crew boat.
+		float crewX[NUMPLAYERS];
+		float crewY[NUMPLAYERS];
+		int crewCount = 0;
+		for(int p = 0; p < NUMPLAYERS; p++){
+			CVehicle *crewBoat = BoatOfPlayer(p);
+			if(crewBoat == nil)
+				continue;
+			crewX[crewCount] = crewBoat->GetPosition().x;
+			crewY[crewCount] = crewBoat->GetPosition().y;
+			crewCount++;
+		}
+		if(!RunSpawnClearOfCrew(candidate.x, candidate.y, crewX, crewY,
+		                         crewCount, kPursuerMinDistance))
+			continue;
+		spawnPos = candidate;
+		found = true;
 	}
 	if(!found)
 		return;
@@ -2236,7 +2259,18 @@ SpawnPursuer(uint32 now, CVehicle *boat, int index)
 	CWorld::Add(cop);
 	cop->m_nZoneLevel = CTheZones::GetLevelFromPosition(&copPos);
 	++CPopulation::ms_nTotalMissionPeds;
+	// CPed::SetObjective refuses to give a non-player an ENTER_CAR_AS_DRIVER
+	// order for a boat unless the ped is already standing on it (PedAI.cpp,
+	// the boat guard in the ENTER_CAR case), and WarpPedIntoCar then seats
+	// nobody in the driver's place.  The cop was left bInVehicle with
+	// predator->pDriver nil, so DrivePursuer sailed the Predator but
+	// FirePursuer returned at its pDriver check: the heat never fired a shot.
+	// The cop is being warped straight into the boat, so stand it on the boat
+	// for the order and restore its surface afterwards.
+	CPhysical *savedSurface = cop->m_pCurrentPhysSurface;
+	cop->m_pCurrentPhysSurface = predator;
 	cop->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, predator);
+	cop->m_pCurrentPhysSurface = savedSurface;
 	cop->WarpPedIntoCar(predator);
 
 	predator->RegisterReference((CEntity**)&s_run.pursuer[index]);
@@ -2247,6 +2281,17 @@ SpawnPursuer(uint32 now, CVehicle *boat, int index)
 	PlacePursuerBlip(index, predator);
 	DrivePursuer(index, now, boat);
 	COOP_LOG("WII coop: heat on the water\n");
+	float nearest = -1.0f;
+	for(int p = 0; p < NUMPLAYERS; p++){
+		CVehicle *crewBoat = BoatOfPlayer(p);
+		if(crewBoat == nil)
+			continue;
+		const float d = (spawnPos - crewBoat->GetPosition()).Magnitude2D();
+		if(nearest < 0.0f || d < nearest)
+			nearest = d;
+	}
+	COOP_LOG("WII coop: police boat %d at %.0f %.0f, %.0f m from the crew\n",
+	         index + 1, spawnPos.x, spawnPos.y, nearest);
 }
 
 // The boat the heat goes for, from where a police boat is: the nearest with a
@@ -8860,13 +8905,16 @@ CCoopModes::FreeRoam(void)
 	// two of them across the pitch are already 39 m apart, at the driving
 	// leash's edge -- and a session showed the leash deleting and reseating
 	// partners mid-match ("player 4 out (too far from player 1)", "in (riding
-	// along)").  The smuggling run is not on the list: its crates lie together
-	// and its ring is shared, so nobody has a reason to leave the others, and
-	// the leash keeps the boats within the shared camera's reach.  See
-	// CCoop::LimitSeparation and NeedsRegroup.
+	// along)").  The smuggling run belongs with them: its four boats work a
+	// 42 m crate line and a 35 m drop ring, so the 50 m driving leash caught
+	// them in the middle of a run and teleported them back behind player 1
+	// over and over (dolphin-revc47-final1.log: 31 "brought back" lines in
+	// 153 s).  The run already ends only when the whole crew has no boat, and
+	// its drop ring is shared.  See CCoop::LimitSeparation and NeedsRegroup.
 	static bool s_last;
 	const bool free = s_shift.active || s_cnr.active ||
-	                  s_rc.active || s_koth.active || s_pitch.active;
+	                  s_rc.active || s_koth.active || s_pitch.active ||
+	                  RunStandsPartyWallAside(s_run.active);
 	if(free != s_last){
 		s_last = free;
 		COOP_LOG("WII coop: the party wall %s\n",
