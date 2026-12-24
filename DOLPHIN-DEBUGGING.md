@@ -2253,6 +2253,181 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,430,288 bytes, MD5
 `3525F98B34C3A04BAB8C040BC230F72F`, SHA256
 `6F37C459AE93AD59387C83980BCF027CA013942536A3E4A591EB8CE8FAD7B195`.
 
+### The garage sees the whole party (REVC-52)
+
+The Pay'n'Spray and the bomb shop already picked whichever of the party's cars
+was inside (`CGarage::CarToWorkOn`, commit `6df35296`), but the rest of the
+garage still asked player 1.  With partner 2's car inside the Ocean Beach
+Pay'n'Spray and player 1 on foot outside, `CGarage::IsPlayerOutsideGarage()`
+returned true the moment the door opened, so `GS_OPENEDCONTAINSCAR` went back
+to `GS_OPENED` and restarted the respray again and again; the controls frozen
+were player 1's, not the driver's; and `CGarage::CenterCarInGarage` excepted
+player 1's car and ped instead of the car being worked on.
+
+**The rule and its host test.**  `src/core/GarageParty.h` has
+`GaragePlayerPlace` (line 24), `GaragePlayerOutside` (line 34),
+`GaragePlayerInside` (line 40), `GaragePartyOutside` (line 49) and
+`GaragePartyInside` (line 61).  A player in a vehicle counts as their vehicle;
+the party is outside only when every present player is outside, and inside
+only when at least one is present and every one is inside.
+`src/control/Garages.cpp` uses it in `PartyGaragePlaces` (line 71),
+`IsPlayerOutsideGarage` (line 1436) and `IsPlayerEntirelyInsideGarage` (line
+2733).  `CenterCarInGarage` (line 2361) now excepts `pVehicle` and
+`PedInCarToWorkOn()`.  Respray and the bomb shop freeze the driver's pad
+(`GetPadFromPlayer`, lines 491 and 679) and release `PLAYERCONTROL_GARAGE` on
+every player (lines 552 and 762).
+
+The new test `tests/wii_garage_party_test.cpp` was first compiled against the
+stock single-player rule in the helper (it only asked `places[0]`):
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_garage_party_test.cpp -o garage_party_test
+./garage_party_test
+garage party tests: 4 failure(s)
+exit=1
+```
+
+The four failures are the partner-inside cases (player 1 outside and partner's
+car inside; partner on foot inside; four players with one inside; and
+`GaragePartyInside` with one player outside).  With the party rule:
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_garage_party_test.cpp -o garage_party_test
+./garage_party_test
+garage party tests: all passed
+exit=0
+```
+
+All nine host tests (`wii_rc_result_test`, `wii_pitch_spot_test`,
+`wii_memguard_test`, `wii_venue_search_test`, `wii_run_target_test`,
+`wii_shift_chase_test`, `wii_dance_prompt_test`, `wii_arena_clear_test`,
+`wii_garage_party_test`) built with `g++ -std=c++17 -Wall -Wextra` (with
+`-I src/wii-port` for the memguard test) and exited 0.  The printing ones
+printed `shift chase tests: all passed`, `dance prompt tests: all passed`,
+`arena clear tests: all passed`, `garage party tests: all passed`.
+
+**The hidden Dolphin route.**  `input-script-coop-garage.txt` has partner 2
+press the enter button to take the car at the spawn point at 12 s, add $2,000
+to the party's wallet at 20 s, put player 1 on foot outside the Ocean Beach
+Pay'n'Spray (`idx=4`, box `-7.6..2.6, -1261.2..-1253.7, 9.3..14.4`) at 25 s and
+warp partner 2's car inside it at 28 s.  The `warp` and `money` steps are the
+REVC-52 additions to `src/wii-port/WiiPad.cpp` (parser lines 2936-2939, step
+kinds at 3009-3021, `ApplyWarp` at 3072, dispatch at 3178-3193).
+`autotest.txt` was `2 55`.  The SD files were patched in place with
+`revc52-work/sdput.py`, and the originals were restored and verified afterwards:
+`input-script.txt` 1088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt` 5 bytes `4 400` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+
+Runs used the same hidden, muted private profile as REVC-45..51
+(`dolphin-profile-revc27`, `DSP.Backend=No Audio Output`, `Muted=True`,
+`Volume=0`, `ConfirmStop=False`, `WiiSDCardPath=F:/opencode_tmp/reVC-sd-39.img`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc52-run.ps1 -Name before-garage -MaxSeconds 180
+name=before-garage killed=False exitCode=0 elapsed=58s
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc52-run.ps1 -Name after-garage1 -MaxSeconds 180
+name=after-garage1 killed=False exitCode=0 elapsed=75.3s
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc52-run.ps1 -Name after-garage2 -MaxSeconds 180
+name=after-garage2 killed=False exitCode=0 elapsed=45.2s
+```
+
+**Before the fix** (`dolphin-revc52-before-garage.log`, built from `b3e0ebcf`
+plus the REVC-52 logging and warp/money harness, before the garage party rule
+was applied; banner
+`dol b3e0ebcf576319bd3c0eea744856927dbe335e8e-dirty   built Dec 24 2026 16:43:07 UTC`,
+`WII memguard: live (memset, _sbrk_r, _malloc_r wrapped)`):
+
+```
+44:18:333 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 2 player(s), 55 s of free roam, then quit
+44:30:567 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 2) at t=12008
+44:36:907 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 money +2000 = 2000 at t=20000
+44:41:122 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 1) warp to -2.5 -1238.0 at t=25005
+44:41:123 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 (player 2) warp to -2.5 -1245.0 at t=25005
+44:43:536 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 4 (player 2) warp to -2.5 -1257.4 at t=28008
+44:43:541 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray on player 2's car
+44:43:542 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray froze player 1's controls
+44:46:999 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: garage released controls
+44:49:068 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray on player 2's car
+44:49:068 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray froze player 1's controls
+44:52:352 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: garage released controls
+44:54:506 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray on player 2's car
+44:54:506 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray froze player 1's controls
+44:57:801 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: garage released controls
+44:59:891 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 55 s played, quitting
+44:59:891 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII game boot: exiting
+44:59:919 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+45:00:721 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Counts in that log: `respray on player 2` 3, `respray froze player 1` 3,
+`respray froze player 2` 0, `garage released controls` 3, `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, `CoreTiming.*assert` 0, exit 0.
+
+**After the fix** (`dolphin-revc52-after-garage1.log` and
+`dolphin-revc52-after-garage2.log`, built from code commit `89870b1d`; banner
+`dol 89870b1d52a77b5502b27c422c11f0ee56f2118b   built Dec 24 2026 16:59:22 UTC`,
+`WII memguard: live (memset, _sbrk_r, _malloc_r wrapped)`).  Both logs have
+the same lines and counts; run 1:
+
+```
+00:30:186 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 2 player(s), 55 s of free roam, then quit
+00:47:745 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 2) at t=12008
+00:54:926 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 money +2000 = 2000 at t=20000
+00:58:942 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 1) warp to -2.5 -1238.0 at t=25005
+00:58:943 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 (player 2) warp to -2.5 -1245.0 at t=25005
+01:01:672 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 4 (player 2) warp to -2.5 -1257.4 at t=28008
+01:01:676 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray on player 2's car
+01:01:677 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray froze player 2's controls
+01:05:331 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: garage released controls
+01:17:975 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 55 s played, quitting
+01:17:975 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII game boot: exiting
+01:18:054 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+01:19:106 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Counts in both after logs: `respray on player 2` 1, `respray froze player 1`
+0, `respray froze player 2` 1, `garage released controls` 1, `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, `CoreTiming.*assert` 0, exit 0.  Run 2 has the
+same lines at timestamps
+`01:53:660 respray on player 2's car`, `01:53:660 respray froze player 2's
+controls`, `01:56:121 garage released controls`, `02:05:953 autotest: 55 s
+played, quitting`, `02:05:974 ES: Close`, `02:06:498 Shutdown complete`.
+
+**Release identity at REVC-52.**  Built from code commit
+`89870b1d52a77b5502b27c422c11f0ee56f2118b` with `REVC_WII_MEMSET_GUARD` OFF
+(`REVC_WII_MEMSET_GUARD:BOOL=OFF` in `build-wii-release/CMakeCache.txt`), 0
+`__wrap_` symbols, no "WII memguard" string.  Build command:
+
+```
+cmake --build build-wii-release -j4
+```
+
+Gate output (`python revc44-release-gate.py build-wii-release/src/reVC.elf build-wii-release`):
+
+```
+file build-wii-release/src/reVC.elf bytes 37390900
+raw sha256 233963de3256338d22f60f9d3ddb148ace343298b69b3abbffee58e6435989e1
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4671340 memsz=4671340 flags=5
+PT_LOAD[2] off=4687488 vaddr=0x80478680 filesz=760592 memsz=760592 flags=6
+PT_LOAD[3] off=8592 vaddr=0x80532190 filesz=0 memsz=3948192 flags=6
+loadable bytes 5431932
+raw loadable sha256 47842e5bb1cec194d01528ca83993e8006659f1a3d9f539d8a3cb2e246f66a88
+stamp 'Dec 24 2026 17:03:16 UTC' git sha '89870b1d52a77b5502b27c422c11f0ee56f2118b'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 17:03:16 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '89870b1d52a77b5502b27c422c11f0ee56f2118b' -> NUL bytes
+normalized loadable sha256 51e7d2f01675c5e7b140f79470aac052eeec65343a35f299e793fe9d99cfd14c
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,432,208 bytes, MD5
+`3F1D9B726EF66E4EFB8A298D5D9B9463`, SHA256
+`EEF8A379D8B535DD48E672C38E9B8D58F8438980562A98B7FAA89F2D931AAB63`.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end

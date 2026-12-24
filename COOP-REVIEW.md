@@ -473,6 +473,8 @@ design. What they found, and what was done about it.
   manager refills outside it and after it ends.
 - The pay'n'Spray and the bomb shop are player 1's, and the design says so.
   What it does not say is that the party is more than one person.
+  Settled since (REVC-52, below): the garage's outside, centring and frozen
+  controls rules ask the whole party, and the driver's pad is the one frozen.
 - The arrest path still ends the hill, where the death path does not: the
   busted sequence is the engine's and it takes player 1 away.
 
@@ -1135,13 +1137,207 @@ raw loadable image SHA256
 `3525F98B34C3A04BAB8C040BC230F72F`, SHA256
 `6F37C459AE93AD59387C83980BCF027CA013942536A3E4A591EB8CE8FAD7B195`.
 
+## REVC-52: the Pay'n'Spray and the bomb shop see the whole party
+
+The "Still to look at" item: the Pay'n'Spray and the bomb shop were player
+1's, and the party is more than one person.  The garages already chose
+whichever of the party's cars was inside (`CGarage::CarToWorkOn`, commit
+`6df35296`), but the rest of the garage still asked player 1: whether the
+player was outside, which pad to freeze, and which car and ped to except from
+centring.  A partner sitting in a Pay'n'Spray with player 1 on foot outside
+therefore looked, to the garage, empty the moment the door opened:
+`GS_OPENEDCONTAINSCAR` went straight back to `GS_OPENED` and started the
+respray again, over and over, freezing player 1's controls and never the
+driver's.  Full logs, commands and release hashes are in
+`DOLPHIN-DEBUGGING.md`, "The garage sees the whole party (REVC-52)".
+
+- **The party rule lives in `src/core/GarageParty.h`, host-tested in
+  `tests/wii_garage_party_test.cpp`.**  `GaragePlayerPlace` (line 24) records
+  one present player: whether they are in a vehicle, and the
+  `IsEntityEntirelyOutside` / `IsEntityEntirelyInside3D` answers for their
+  vehicle or body.  `GaragePlayerOutside` (line 34) and `GaragePlayerInside`
+  (line 40) use the vehicle when the player is in one.  `GaragePartyOutside`
+  (line 49) is true only when every present player is outside; with one player
+  it is the stock test.  `GaragePartyInside` (line 61) requires at least one
+  player and every one entirely inside.
+- **Code seams in `src/control/Garages.cpp`.**  `PartyGaragePlaces` (line 71)
+  collects one place per non-nil `CWorld::Players[]` slot.
+  `CGarage::IsPlayerOutsideGarage` (line 1436) and
+  `CGarage::IsPlayerEntirelyInsideGarage` (line 2733) ask the helper instead of
+  `FindPlayerVehicle()`/`FindPlayerPed()`.  `CGarage::CenterCarInGarage` (line
+  2361) now excepts the car being worked on (`pVehicle`) and its driver
+  (`PedInCarToWorkOn()`), not player 1's.  When a respray starts (line 491) or
+  a bomb is fitted (line 679) the pad that is disabled is the driver's
+  (`GetPadFromPlayer`), and when the work finishes (lines 552 and 762) every
+  present player's `PLAYERCONTROL_GARAGE` is cleared.  The wallet check and
+  `FindPlayerPed()->m_pWanted` stay player 1's: the wallet is the party's one
+  wallet and the police read player 1, as `COUCH-COOP-DESIGN.md` says.
+- **What the final runs showed.**  The script `input-script-coop-garage.txt`
+  has partner 2 take the car at the spawn point, adds $2,000 to the party's
+  wallet, puts player 1 on foot outside the Ocean Beach Pay'n'Spray
+  (`idx=4`, `x -7.6..2.6`, `y -1261.2..-1253.7`) and warps partner 2's car
+  inside it; `autotest.txt` is `2 55`.  Before the fix
+  (`dolphin-revc52-before-garage.log`, ELF `b3e0ebcf...-dirty`), the garage
+  restarted three times in 27 s and froze player 1 each time:
+
+```
+44:43:541 WII coop: respray on player 2's car
+44:43:542 WII coop: respray froze player 1's controls
+44:46:999 WII coop: garage released controls
+44:49:068 WII coop: respray on player 2's car
+44:49:068 WII coop: respray froze player 1's controls
+44:52:352 WII coop: garage released controls
+44:54:506 WII coop: respray on player 2's car
+44:54:506 WII coop: respray froze player 1's controls
+44:57:801 WII coop: garage released controls
+```
+
+  After the fix (`dolphin-revc52-after-garage1.log` and
+  `dolphin-revc52-after-garage2.log`, ELF `89870b1d...`) there is one respray,
+  the driver's controls are frozen, and the garage stays on that car with no
+  further cycle while partner 2 remains inside:
+
+```
+01:01:676 WII coop: respray on player 2's car
+01:01:677 WII coop: respray froze player 2's controls
+01:05:331 WII coop: garage released controls
+```
+
+  Both after runs have `Invalid read` 0, `Invalid write` 0, `PANIC` 0,
+  `CoreTiming.*assert` 0 and exit 0; so does the before run.
+- **Host tests.**  All nine pass with `g++ -std=c++17 -Wall -Wextra`; the new
+  test printed `garage party tests: all passed`.  Written first against the
+  stock single-player rule in the helper, it printed
+  `garage party tests: 4 failure(s)` (the partner-inside cases), then passed
+  once `GaragePartyOutside`/`GaragePartyInside` asked every player.
+
+### The IsPlayer() audit (REVC-52)
+
+All 159 `IsPlayer()` occurrences were checked: 98 in `src/peds/Ped.cpp` and 61
+in `src/peds/PedAI.cpp` (one of the 98, Ped.cpp line 2645, is a comment).
+Every row below lists the exact line numbers; the counts add up to the 159.
+`CPed::IsPlayer()` returns true for `PEDTYPE_PLAYER1..4`, and the player-side
+code uses `GetPadFromPlayer(ped)` / `GetPlayerInfoForThisPlayerPed()`, so the
+sites marked OK behave the same for every member of the party.  "Player 1 by
+design" is the anchor rule in `COUCH-COOP-DESIGN.md`: the wallet is player 1's
+and the police read player 1's wanted level.
+
+**Ped.cpp (98 occurrences)**
+
+| Function | Lines | Count | Verdict |
+|---|---|---|---|
+| `CPed::SetMoveAnim` | 652 | 1 | OK: leader is a player |
+| `CPed::RestorePreviousState` | 807 | 1 | OK: self |
+| `CPed::ScanForThreats` | 894 | 1 | OK: excludes player peds |
+| `CPed::ClearLookFlag` | 1090 | 1 | OK: self |
+| `CPed::MoveHeadToLook` | 1143 | 1 | OK: self |
+| `CPed::ClearAimFlag` | 1237 | 1 | OK: self |
+| `CPed::AimGun` | 1250, 1260, 1269 | 3 | OK: self |
+| `CPed::RestoreGunPosition` | 1286 | 1 | OK: self |
+| `CPed::WillChat` | 1408 | 1 | OK: stranger is a player |
+| `CPed::WorkOutHeadingForMovingFirstPerson` | 1519 | 1 | OK: self, own pad (`GetPadFromPlayer` at 1522) |
+| `CPed::UpdatePosition` | 1567, 1575 | 2 | OK: self (party leash / boat surface) |
+| `CPed::ProcessControl` | 1833, 1906, 1937, 1942, 1970, 2159, 2166, 2199, 2223, 2236, 2330, 2385, 2449, 2481, 2497, 2569, 2645, 2653, 2771, 2818, 2860, 2914, 2931 | 23 | OK: self/target; 2645 is a comment; 2818 is under `#ifdef CAR_AIRBREAK` (not compiled); 2172-2182 use the shared `PlayerInFocus` bump timer; jump reads own pad (2386); 2653 is the per-player cancel-jack latch |
+| `CPed::ProcessEntityCollision` | 2970, 3092, 3123 | 3 | OK: self |
+| `CPed::PlayFootSteps` | 3324, 3334 | 2 | OK: self |
+| `CPed::SetDirectionToWalkAroundObject` | 3528, 3553 | 2 | 3553 OK; 3528-3532 reads `FindPlayerPed()->m_fMoveSpeed` for any player's walk-around timer (minor; not fixed) |
+| `CPed::PedSetOutCarCB` | 4108, 4118, 4135, 4186, 4197 | 5 | OK: 4135 hooker uses the shared `PlayerInFocus` wallet (player 1 by design) |
+| `CPed::PedSetDraggedOutCarCB` | 4263 | 1 | OK: self |
+| `CPed::PedSetInCarCB` | 4303, 4340, 4354, 4358, 4384, 4531, 4533 | 7 | OK: self; 4340 hooker uses the shared wallet (player 1 by design) |
+| `CPed::AddWeaponModel` | 4589 | 1 | OK: self |
+| `CPed::RemoveWeaponModel` | 4620 | 1 | OK: self |
+| `CPed::SetCurrentWeapon` | 4727 | 1 | OK: self's selected slot |
+| `CPed::RemoveWeaponWhenEnteringVehicle` | 4811, 4817 | 2 | OK: self's `CPlayerInfo` |
+| `CPed::ReplaceWeaponWhenExitingVehicle` | 4832 | 1 | OK: self |
+| `CPed::PreRender` | 4855, 4932 | 2 | OK: self |
+| `CPed::Render` | 5083, 5100 | 2 | OK: self |
+| `CPed::Idle` | 5194 | 1 | OK: self |
+| `CPed::SetFall` | 5229, 5253 | 2 | OK: self |
+| `CPed::Fall` | 5294, 5330 | 2 | OK: self |
+| `CPed::SetLanding` | 5422 | 1 | OK: self |
+| `CPed::SetGetUp` | 5469 | 1 | OK: self (pad 0 only in the non-player branch) |
+| `CPed::SetWanderPath` | 6100 | 1 | OK: players do not wander |
+| `CPed::SetEvasiveStep` | 6867, 6885 | 2 | OK: self |
+| `CPed::SetEvasiveDive` | 6950, 6966, 7024, 7049 | 4 | OK: self; 7049-7050 register the crime on `FindPlayerPed()` -- law reads player 1 by design |
+| `CPed::SetDie` | 7117 | 1 | OK: self |
+| `CPed::AnswerMobile` | 7436 | 1 | Commented out |
+| `CPed::SeekCar` | 7544, 7546, 7549, 7631, 7641 | 5 | OK: self |
+| `CPed::FlagToDestroyWhenNextProcessed` | 8948 | 1 | OK: self |
+| `CPed::FinishLaunchCB` | 9296, 9335 | 2 | OK: self/target |
+| `CPed::SetRadioStation` | 9435 | 1 | OK: players keep their station |
+| `CPed::WarpPedIntoCar` | 9481 | 1 | OK: self |
+| `CPed::AttachPedToEntity` | 9554, 9560, 9572 | 3 | OK: self (mission attach; the camera mode is player 1's) |
+| `CPed::PositionAttachedPed` | 9624 | 1 | OK: self |
+| `CPed::Undress` | 9681 | 1 | OK: self (player 1's model change suspends the party) |
+
+**PedAI.cpp (61 occurrences)**
+
+| Function | Lines | Count | Verdict |
+|---|---|---|---|
+| `CPed::SetObjective` | 139, 327 | 2 | OK: non-player states |
+| `CPed::ClearObjective` | 563 | 1 | OK: non-player wander flag |
+| `CPed::UpdateFromLeader` | 657, 678 | 2 | OK: leader is a player |
+| `CPed::ProcessObjective` | 897, 1100, 1226, 1265, 1544, 1745, 2001, 2015 | 8 | 897/1226/1544/1745/2001/2015 OK; 1100-1101 reads `FindPlayerPed()->m_fMoveSpeed` and 1265 uses `CPad::GetPad(0)->ArePlayerControlsDisabled()` for any player (minor; not fixed) |
+| `CPed::ReactToPointGun` | 2148, 2155, 2181, 2192, 2210 | 5 | OK: self/target; 2181 sets the gun holder's own wanted level |
+| `CPed::ReactToAttack` | 2233, 2240 | 2 | OK: self/attacker |
+| `CPed::PedAnimDoorOpenCB` | 2592, 2602, 2705 | 3 | 2602/2705 OK; 2592 reads pad 0's controls-disabled for any player in the seat (minor; not fixed) |
+| `CPed::PedAnimPullPedOutCB` | 2789 | 1 | OK: own pad (`GetPadFromPlayer` at 2794) |
+| `CPed::PedAnimGetInCB` | 2856, 2869, 2919, 2935, 2946 | 5 | 2856/2919/2935 OK; 2869 reads `Pads[0]` for the accelerate/brake quick jump-in (minor; not fixed); 2946 sets wanted on `FindPlayerPed()` (law reads player 1 by design) |
+| `CPed::PedAnimDoorCloseCB` | 3045 | 1 | OK: non-player |
+| `CPed::PedAnimStepOutCarCB` | 3208 | 1 | OK: own pad |
+| `CPed::SetCarJack` | 3684 | 1 | OK: self |
+| `CPed::SetBeingDraggedFromCar` | 3759 | 1 | OK: driver is a player |
+| `CPed::SetExitCar` | 4131, 4140, 4145, 4252, 4326, 4349, 4506 | 7 | OK: self/vehicle player (door callbacks read the ped's own pad) |
+| `CPed::ExitCar` | 4578 | 1 | OK: player exception |
+| `CPed::GetNearestDoor` | 4698, 4699 | 2 | OK: self |
+| `CPed::PedSetQuickDraggedOutCarPositionCB` | 5067, 5079 | 2 | OK: driver is a player |
+| `CPed::PedSetDraggedOutCarPositionCB` | 5156, 5172, 5184 | 3 | 5156/5172 OK; 5184 reads `FindPlayerPed()->m_carInObjective` for an NPC stealing the car (minor; not fixed) |
+| `CPed::SetEnterTrain` | 5311 | 1 | OK: self |
+| `CPed::RegisterThreatWithGangPeds` | 5443, 5455 | 2 | OK: attacker is a player (the 5427/5429 `FindPlayerPed()` tests are mission-friend/gang-7 anchor checks) |
+| `CPed::Duck` | 5925 | 1 | OK: self |
+| `CPed::KillCharOnFootArmed` | 6405, 6428, 6441, 6460, 6524 | 5 | 6405/6441/6524 OK; 6428-6442 read `FindPlayerPed()->m_pWanted` (law reads player 1 by design); 6460 uses pad 0 for controls-disabled (minor; not fixed) |
+| `CPed::KillCharOnFootMelee` | 6681, 6742, 6775, 6814 | 4 | 6681/6742/6814 OK; 6710-6723 read `FindPlayerPed()->m_pWanted` (by design); 6775 uses pad 0 for controls-disabled (minor; not fixed) |
+
+**Garage checks (`src/control/Garages.cpp`, the fixed seam)**
+
+| Check | Lines | Before | REVC-52 |
+|---|---|---|---|
+| `CGarage::IsPlayerOutsideGarage` | 1436 | `FindPlayerVehicle()`/`FindPlayerPed()` -- player 1 only | **Fixed:** `PartyGaragePlaces` + `GaragePartyOutside` ask every present player (vehicle if in one) |
+| `CGarage::IsPlayerEntirelyInsideGarage` | 2733 | player 1's vehicle/body only (no callers in `src/`) | **Fixed:** `PartyGaragePlaces` + `GaragePartyInside` |
+| `CGarage::CenterCarInGarage` | 2361 | excepted `FindPlayerVehicle()` / `FindPlayerPed()` | **Fixed:** excepts `pVehicle` and `PedInCarToWorkOn()` |
+| respray freeze / release | 491, 552 | `CPad::GetPad(0)` | **Fixed:** freezes the driver's pad; releases `PLAYERCONTROL_GARAGE` on every player |
+| bomb shop freeze / release | 679, 762 | `CPad::GetPad(0)` | **Fixed:** freezes the driver's pad; releases `PLAYERCONTROL_GARAGE` on every player |
+| respray/bomb shop money and ignored-by-cops | 485, 668, 492, 680 | `CWorld::Players[PlayerInFocus].m_nMoney`, `FindPlayerPed()->m_pWanted` | Player 1 by design: shared wallet, police read player 1 |
+| garage camera / rotated-door collision | 412-420, 435-450 | `FindPlayerVehicle()` / `FindPlayerPed()` | Cosmetic only; not changed |
+| `CGarage::IsStaticPlayerCarEntirelyInside` | 1273 (used at 1007) | player 1's car | Used by `GARAGE_KEEPS_OPENING_FOR_SPECIFIC_CAR` (mission garage), not the Pay'n'Spray or bomb shop; not changed |
+
+Related non-`IsPlayer()` player-1 reads left alone (same audit): `Ped.cpp`
+2172-2182 (shared bump-car timer), 4330-4331 (bus fare credited to the shared
+wallet), 8827/8909/8995 (sunbathers and the hooker solicit read
+`FindPlayerPed()`).  And `PedFight.cpp:3492` has the same pad-0
+controls-disabled read outside the two files audited here.
+
+Release identity at REVC-52, built from code commit `89870b1d` with
+`REVC_WII_MEMSET_GUARD=OFF`, 0 `__wrap_` symbols and no "WII memguard" string:
+ELF 37,390,900 bytes, raw ELF SHA256
+`233963de3256338d22f60f9d3ddb148ace343298b69b3abbffee58e6435989e1`;
+raw loadable image SHA256
+`47842e5bb1cec194d01528ca83993e8006659f1a3d9f539d8a3cb2e246f66a88`;
+**normalized loadable image SHA256
+`51e7d2f01675c5e7b140f79470aac052eeec65343a35f299e793fe9d99cfd14c`**
+(5,431,932 bytes); converted DOL 5,432,208 bytes, MD5
+`3F1D9B726EF66E4EFB8A298D5D9B9463`, SHA256
+`EEF8A379D8B535DD48E672C38E9B8D58F8438980562A98B7FAA89F2D931AAB63`.
+
 ## Not covered
 
-About 100 `IsPlayer()` sites in `Ped.cpp` / `PedAI.cpp` (grep only), seat-entry logic
-(`PedSetInCarCB`, `SeekCar`, hop-in), garages, death/arrest flow, `pedtype.dat` relationships for
-PLAYER2-4 (the data isn't in the repo), replay playback of a recorded partner, and anything that
-needs hardware: Wii frame cost, the librw async-present and skin-ring changes, whether VRes survives
-a remote reconnecting.
+The 159 `IsPlayer()` occurrences in `Ped.cpp` / `PedAI.cpp` and the garage
+checks were audited in REVC-52 (table above).  Still not covered: seat-entry
+logic beyond the audit (`PedSetInCarCB`, `SeekCar`, hop-in), death/arrest flow,
+`pedtype.dat` relationships for PLAYER2-4 (the data isn't in the repo), replay
+playback of a recorded partner, and anything that needs hardware: Wii frame
+cost, the librw async-present and skin-ring changes, whether VRes survives a
+remote reconnecting.
 
 ### The Dolphin route, and what it needs
 
