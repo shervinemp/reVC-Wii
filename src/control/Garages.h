@@ -168,10 +168,9 @@ public:
 	bool IsAnyOtherCarTouchingGarage(CVehicle* pException);
 	bool IsStaticPlayerCarEntirelyInside();
 	// Couch co-op: the car the garage is working on, and the player in it.
-	// The garage is player 1's -- it asks for player 1's car, player 1's
-	// money and player 1's wanted level -- so a partner's own car standing
-	// in the Pay'n'Spray was not resprayed, not repaired and not even
-	// noticed, and the bomb shop fitted nothing to it.
+	// The car, the party-outside test and the frozen controls are the party's;
+	// the wallet and the wanted level stay player 1's, because the money is
+	// the party's one wallet and the police read player 1.
 	CVehicle* CarToWorkOn();
 	CPed* PedInCarToWorkOn();
 	bool IsStaticCarEntirelyInside(CVehicle*);

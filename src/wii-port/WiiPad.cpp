@@ -2372,6 +2372,8 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 //   seekcase <start_ms> <player> [max_ms] [catches]
 //   taps <start_ms> <end_ms> <player> <period_ms> <on_ms> <buttons>
 //   dancehit <start_ms> <end_ms> <player> <period_ms> <on_ms>
+//   warp <start_ms> <player> <targetX> <targetY> [queryZ]
+//   money <start_ms> <amount>
 //
 // The first form sets buttons and an optional stick (percent) for a time.
 // The taps form (REVC-50) presses its buttons for on_ms out of every period_ms
@@ -2392,7 +2394,11 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // many caught cases, so an unattended run parks the cruiser instead of
 // chasing case after case into the traffic.
 // Player 1..4 is the lead and the partners, times start at the first frame
-// the game is playing, and '#' starts a comment.
+// the game is playing, and '#' starts a comment.  The warp form (REVC-52)
+// moves a player, or the vehicle they are in, to a ground point once -- used
+// to put a partner's car inside a Pay'n'Spray without a cross-city drive.
+// The money form adds to the party's wallet (player 1's), so an unattended
+// run can pay for a respray.
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2400,7 +2406,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY };
 
 struct ScriptedStep
 {
@@ -2421,6 +2427,8 @@ struct ScriptedStep
 	bool applied;
 	float targetX;
 	float targetY;
+	float targetZ;
+	bool hasTargetZ;
 	float tolerance;
 	u32 maxMs;
 	u32 logAt;
@@ -2893,6 +2901,10 @@ loadInputScript(void)
 		char tapButtons[128] = {0};
 		int danceHitFields = 0;
 		unsigned int danceEnd = 0, dancePeriod = 0, danceOn = 0;
+		int warpFields = 0;
+		float warpZ = 0.0f;
+		int moneyFields = 0;
+		unsigned int moneyAmount = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2918,6 +2930,13 @@ loadInputScript(void)
 					}
 				}
 			}
+		}
+		if(calFields != 2 && seekFields < 4 && seekBallFields < 2 && seekRunFields < 2
+		   && seekCaseFields < 2 && tapFields < 6 && danceHitFields < 5){
+			warpFields = std::sscanf(line, "warp %u %d %f %f %f",
+			                          &start, &player, &targetX, &targetY, &warpZ);
+			if(warpFields < 4)
+				moneyFields = std::sscanf(line, "money %u %u", &start, &moneyAmount);
 		}
 		ScriptedStep &step = s_script[s_scriptSteps];
 		step = ScriptedStep();
@@ -2987,6 +3006,20 @@ loadInputScript(void)
 			step.period = dancePeriod;
 			step.onMs = danceOn;
 			step.player = player;
+		}else if(warpFields >= 4){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_WARP;
+			step.start = start;
+			step.player = player;
+			step.targetX = targetX;
+			step.targetY = targetY;
+			step.targetZ = warpZ;
+			step.hasTargetZ = warpFields >= 5;
+		}else if(moneyFields == 2){
+			step.kind = SCRIPT_MONEY;
+			step.start = start;
+			step.duration = moneyAmount;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3030,6 +3063,36 @@ applyScriptedStep(const ScriptedStep &step, CControllerState &state)
 		state.LeftStickX = step.stickX;
 		state.LeftStickY = step.stickY;
 	}
+}
+
+// Moves a player -- or the vehicle they are sitting in -- to a ground point
+// once.  Used by the hidden Dolphin checks to put a partner's car inside a
+// garage; the party leash is told this was a teleport.
+void
+ApplyWarp(const ScriptedStep &step)
+{
+	CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+	if(ped == nullptr)
+		return;
+	CVector target(step.targetX, step.targetY, 0.0f);
+	bool found = false;
+	const float queryZ = step.hasTargetZ ? step.targetZ : ped->GetPosition().z + 2.0f;
+	const float ground = CWorld::FindGroundZFor3DCoord(target.x, target.y, queryZ, &found);
+	target.z = found ? ground : ped->GetPosition().z;
+	CVehicle *veh = (ped->bInVehicle && ped->m_pMyVehicle != nullptr) ? ped->m_pMyVehicle : nullptr;
+	if(veh != nullptr){
+		target.z += veh->GetDistanceFromCentreOfMassToBaseOfModel() + 0.20f;
+		veh->Teleport(target);
+		veh->SetOrientation(0.0f, 0.0f, 0.0f);
+		veh->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+		veh->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+		veh->AutoPilot.m_nCarMission = MISSION_NONE;
+		veh->bIsHandbrakeOn = true;
+	}else{
+		target.z += 1.0f;
+		ped->Teleport(target);
+	}
+	CCoop::ClearTeleportWatch();
 }
 
 } // namespace
@@ -3111,6 +3174,22 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 			// Kept running after it has arrived, so it can brake to a stop.
 			if(t < step.start + step.maxMs)
 				ApplySeek(step, state, t);
+			break;
+		case SCRIPT_WARP:
+			if(!step.applied){
+				step.applied = true;
+				ApplyWarp(step);
+				SYS_Report("WII input: step %d (player %d) warp to %.1f %.1f at t=%u\n",
+				           i, step.player, step.targetX, step.targetY, t);
+			}
+			break;
+		case SCRIPT_MONEY:
+			if(!step.applied){
+				step.applied = true;
+				CWorld::Players[CWorld::PlayerInFocus].m_nMoney += (int)step.duration;
+				SYS_Report("WII input: step %d money +%u = %d at t=%u\n",
+				           i, step.duration, CWorld::Players[CWorld::PlayerInFocus].m_nMoney, t);
+			}
 			break;
 		}
 	}

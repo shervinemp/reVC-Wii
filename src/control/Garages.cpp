@@ -1,6 +1,7 @@
 #include "common.h"
 
 #include "Garages.h"
+#include "GarageParty.h"
 #include "main.h"
 
 #include "Bike.h"
@@ -52,6 +53,44 @@ WhichPlayersCar(CVehicle *car)
 			return i + 1;
 	}
 	return 0;
+}
+
+static int
+PlayerNumberOfPed(CPed *ped)
+{
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		if (CWorld::Players[i].m_pPed == ped)
+			return i + 1;
+	}
+	return 0;
+}
+
+// One place per present player for the garage's party tests (REVC-52): the
+// body, or the vehicle they are sitting in.  Nil slot = player not present.
+static int
+PartyGaragePlaces(CGarage *garage, GaragePlayerPlace *places)
+{
+	int count = 0;
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		if (ped == nil)
+			continue;
+		GaragePlayerPlace &place = places[count++];
+		place = GaragePlayerPlace();
+		place.inVehicle = ped->InVehicle();
+		if (place.inVehicle) {
+			place.vehicleOutside = garage->IsEntityEntirelyOutside(ped->m_pMyVehicle, 0.0f);
+			place.vehicleInside = garage->IsEntityEntirelyInside3D(ped->m_pMyVehicle, 0.0f);
+			place.pedOutside = true;
+			place.pedInside = false;
+		} else {
+			place.vehicleOutside = true;
+			place.vehicleInside = false;
+			place.pedOutside = garage->IsEntityEntirelyOutside(ped, 0.0f);
+			place.pedInside = garage->IsEntityEntirelyInside3D(ped, 0.0f);
+		}
+	}
+	return count;
 }
 
 // Couch co-op: whether any player is in this vehicle, or is on their way into
@@ -445,7 +484,11 @@ void CGarage::Update()
 					if (CGarages::IsCarSprayable(car)) {
 						if (CWorld::Players[CWorld::PlayerInFocus].m_nMoney >= RESPRAY_PRICE || CGarages::RespraysAreFree) {
 							m_eGarageState = GS_CLOSING;
-							CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+							CPlayerPed *garageDriver = (CPlayerPed*)PedInCarToWorkOn();
+							if (garageDriver == nil)
+								garageDriver = FindPlayerPed();
+							GetPadFromPlayer(garageDriver)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+							GARAGE_LOG("WII coop: respray froze player %d's controls\n", PlayerNumberOfPed(garageDriver));
 							FindPlayerPed()->m_pWanted->m_bIgnoredByCops = true;
 						}
 						else {
@@ -502,7 +545,11 @@ void CGarage::Update()
 					bTakeMoney = true;
 					FindPlayerPed()->m_pWanted->Suspend();
 				}
-				CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_GARAGE);
+				for (int i = 0; i < NUMPLAYERS; i++) {
+					if (CWorld::Players[i].m_pPed != nil)
+						GetPadFromPlayer(CWorld::Players[i].m_pPed)->SetEnablePlayerControls(PLAYERCONTROL_GARAGE);
+				}
+				GARAGE_LOG("WII coop: garage released controls\n");
 				FindPlayerPed()->m_pWanted->m_bIgnoredByCops = false;
 #ifdef FIX_BUGS
 				bool bChangedColour = false;
@@ -625,7 +672,11 @@ void CGarage::Update()
 						break;
 					}
 					m_eGarageState = GS_CLOSING;
-					CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+					CPlayerPed *garageDriver = (CPlayerPed*)PedInCarToWorkOn();
+					if (garageDriver == nil)
+						garageDriver = FindPlayerPed();
+					GetPadFromPlayer(garageDriver)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+					GARAGE_LOG("WII coop: bomb shop froze player %d's controls\n", PlayerNumberOfPed(garageDriver));
 					FindPlayerPed()->m_pWanted->m_bIgnoredByCops = true;
 				}
 			}
@@ -704,7 +755,11 @@ void CGarage::Update()
 						CHud::SetHelpMessage(TheText.Get("GA_8"), false); // Use the detonator to activate the bomb.
 						break;
 					}
-					CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_GARAGE);
+					for (int i = 0; i < NUMPLAYERS; i++) {
+						if (CWorld::Players[i].m_pPed != nil)
+							GetPadFromPlayer(CWorld::Players[i].m_pPed)->SetEnablePlayerControls(PLAYERCONTROL_GARAGE);
+					}
+					GARAGE_LOG("WII coop: garage released controls\n");
 					FindPlayerPed()->m_pWanted->m_bIgnoredByCops = false;
 				}
 				else {
@@ -1380,9 +1435,9 @@ bool CGarage::IsGarageEmpty()
 
 bool CGarage::IsPlayerOutsideGarage()
 {
-	if (FindPlayerVehicle())
-		return IsEntityEntirelyOutside(FindPlayerVehicle(), 0.0f);
-	return IsEntityEntirelyOutside(FindPlayerPed(), 0.0f);
+	GaragePlayerPlace places[NUMPLAYERS];
+	int count = PartyGaragePlaces(this, places);
+	return GaragePartyOutside(places, count);
 }
 
 bool CGarage::IsEntityTouching3D(CEntity* pEntity)
@@ -2305,9 +2360,9 @@ void CGarage::PlayerArrestedOrDied()
 
 void CGarage::CenterCarInGarage(CVehicle* pVehicle)
 {
-	if (IsAnyOtherCarTouchingGarage(FindPlayerVehicle()))
+	if (IsAnyOtherCarTouchingGarage(pVehicle))
 		return;
-	if (IsAnyOtherPedTouchingGarage(FindPlayerPed()))
+	if (IsAnyOtherPedTouchingGarage(PedInCarToWorkOn()))
 		return;
 	CVector pos = pVehicle->GetPosition();
 	float garageX = GetGarageCenterX();
@@ -2677,5 +2732,7 @@ void CGarage::MarkThisCarAsCollectedFor60Seconds(int mi)
 
 bool CGarage::IsPlayerEntirelyInsideGarage()
 {
-	return IsEntityEntirelyInside3D(FindPlayerVehicle() ? (CEntity*)FindPlayerVehicle() : (CEntity*)FindPlayerPed(), 0.0f);
+	GaragePlayerPlace places[NUMPLAYERS];
+	int count = PartyGaragePlaces(this, places);
+	return GaragePartyInside(places, count);
 }
