@@ -1,0 +1,8 @@
+# Player 1 holds accelerate (token a = Cross) while partner 2 enters the car
+# parked at the spawn from the driver's (left) side (REVC-53).
+# Before the fix PedAnimGetInCB read Pads[0], so player 1's accelerate wrongly
+# triggered partner 2's quick jump-in.  After the fix partner 2's own pad is
+# read and no quick jump-in happens.
+warp 9000 2 79.9 -873.9
+11800 12000 1 a
+12000 200 2 y

@@ -41,9 +41,57 @@
 #include "Wanted.h"
 #include "SaveBuf.h"
 #include "Coop.h"
+#include "PartyPad.h"
 
 CPed *gapTempPedList[50];
 uint16 gnNumTempPedList;
+
+namespace {
+// The first player in a vehicle heading at `pos` (predicted within 5 m in the
+// next maxTime seconds), or nil.  Sunbathers used to watch only player 1's car.
+CPlayerPed *
+FindPlayerVehicleApproaching(const CVector &pos, float maxTime)
+{
+	CPlayerPed *closest = nil;
+	float closestTime = maxTime;
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *player = CWorld::Players[i].m_pPed;
+		if (player == nil || !player->InVehicle() || player->m_pMyVehicle == nil)
+			continue;
+		CVector vehSpeedPerSec = player->m_pMyVehicle->m_vecMoveSpeed * GAME_SPEED_TO_METERS_PER_SECOND;
+		float speedSqr = vehSpeedPerSec.MagnitudeSqr();
+		if (speedSqr <= 0.0f)
+			continue;
+		CVector vehPos = player->m_pMyVehicle->GetPosition();
+		float timeUntilVehReachPed = DotProduct(pos - vehPos, vehSpeedPerSec) / speedSqr;
+		if (timeUntilVehReachPed > 0.0f && timeUntilVehReachPed < closestTime) {
+			if ((pos - (timeUntilVehReachPed * vehSpeedPerSec + vehPos)).Magnitude() < 5.0f) {
+				closest = player;
+				closestTime = timeUntilVehReachPed;
+			}
+		}
+	}
+	return closest;
+}
+
+CPlayerPed *
+NearestPlayerPed(const CVector &pos)
+{
+	CPlayerPed *nearest = nil;
+	float nearestDistSqr = 0.0f;
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *player = CWorld::Players[i].m_pPed;
+		if (player == nil)
+			continue;
+		float distSqr = (player->GetPosition() - pos).MagnitudeSqr();
+		if (nearest == nil || distSqr < nearestDistSqr) {
+			nearest = player;
+			nearestDistSqr = distSqr;
+		}
+	}
+	return nearest;
+}
+}
 
 static CColPoint aTempPedColPts[MAX_COLLISION_POINTS];
 
@@ -2163,23 +2211,32 @@ CPed::ProcessControl(void)
 								|| m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER
 								|| IsUseAttractorObjective(m_objective))) {
 
+							bool inBumpedCar[NUMPLAYERS];
+							for (int i = 0; i < NUMPLAYERS; i++) {
+								CPlayerPed *p = CWorld::Players[i].m_pPed;
+								inBumpedCar[i] = p != nil && collidingVeh != nil &&
+									(collidingVeh->pDriver == p || collidingVeh->IsPassenger(p));
+							}
+							CPlayerInfo *bumpInfo = &CWorld::Players[PartyPlayerInfoSlot(
+								IsPlayer() ? CCoop::GetPlayerIndex(this) : -1,
+								PartyFirstPlayerSlot(inBumpedCar, NUMPLAYERS))];
 							if (collidingVeh != m_pCurrentPhysSurface || IsPlayer()) {
 								if (!bVehEnterDoorIsBlocked) {
 									if (collidingVeh->GetStatus() != STATUS_PLAYER || CharCreatedBy == MISSION_CHAR) {
 
 										if (m_nPedState == PED_SEEK_CAR) {
 											SetDirectionToWalkAroundObject(collidingVeh);
-											CWorld::Players[CWorld::PlayerInFocus].m_nLastBumpPlayerCarTimer = m_nPedStateTimer;
+											bumpInfo->m_nLastBumpPlayerCarTimer = m_nPedStateTimer;
 										} else {
 											SetDirectionToWalkAroundVehicle(collidingVeh);
 										}
 									} else {
-										if (CTimer::GetTimeInMilliseconds() >= CWorld::Players[CWorld::PlayerInFocus].m_nLastBumpPlayerCarTimer
+										if (CTimer::GetTimeInMilliseconds() >= bumpInfo->m_nLastBumpPlayerCarTimer
 											|| m_nPedStateTimer >= CTimer::GetTimeInMilliseconds()) {
 
 											if (m_nPedState == PED_SEEK_CAR) {
 												SetDirectionToWalkAroundObject(collidingVeh);
-												CWorld::Players[CWorld::PlayerInFocus].m_nLastBumpPlayerCarTimer = m_nPedStateTimer;
+												bumpInfo->m_nLastBumpPlayerCarTimer = m_nPedStateTimer;
 											} else {
 												SetDirectionToWalkAroundVehicle(collidingVeh);
 											}
@@ -3526,10 +3583,11 @@ CPed::SetDirectionToWalkAroundObject(CEntity *obj)
 	float objTopRightHeading = Atan2(adjustedColMax.x - adjustedColMin.x, adjustedColMax.y - adjustedColMin.y);
 
 	if (IsPlayer()) {
-		if (FindPlayerPed()->m_fMoveSpeed <= 0.0f)
+		float moveSpeed = ((CPlayerPed*)this)->m_fMoveSpeed;
+		if (moveSpeed <= 0.0f)
 			checkIntervalInTime = 0.0f;
 		else
-			checkIntervalInTime = 2.0f / FindPlayerPed()->m_fMoveSpeed;
+			checkIntervalInTime = 2.0f / moveSpeed;
 	} else {
 		switch (m_nMoveState) {
 			case PEDMOVE_WALK:
@@ -4327,8 +4385,16 @@ CPed::PedSetInCarCB(CAnimBlendAssociation *animAssoc, void *arg)
 	}
 	if (ped->bCollectBusFare) {
 		ped->bCollectBusFare = false;
-		if (FindPlayerPed())
-			FindPlayerPed()->m_nLastBusFareCollected += 5;
+		bool inVeh[NUMPLAYERS];
+		for (int i = 0; i < NUMPLAYERS; i++) {
+			CPlayerPed *p = CWorld::Players[i].m_pPed;
+			inVeh[i] = p != nil && veh != nil &&
+				(veh->pDriver == p || veh->IsPassenger(p));
+		}
+		int fareSlot = PartyFirstPlayerSlot(inVeh, NUMPLAYERS);
+		CPlayerPed *farePlayer = fareSlot >= 0 ? CWorld::Players[fareSlot].m_pPed : FindPlayerPed();
+		if (farePlayer)
+			farePlayer->m_nLastBusFareCollected += 5;
 	}
 
 	if (!ped->IsNotInWreckedVehicle() || ped->DyingOrDead())
@@ -8824,24 +8890,14 @@ CPed::Wait(void)
 						SetGetUp();
 						ClearWaitState();
 					}
-					CPlayerPed *player = FindPlayerPed();
+					CPlayerPed *player = FindPlayerVehicleApproaching(GetPosition(), 8.0f);
 					if (player) {
-						// Get up if player coming towards us with a car
-						if (player->InVehicle()){
-							CVector vehSpeedPerSec = player->m_pMyVehicle->m_vecMoveSpeed * GAME_SPEED_TO_METERS_PER_SECOND;
-							CVector vehPos = player->m_pMyVehicle->GetPosition();
-							CVector ourPos = GetPosition();
-							float timeUntilVehReachPed = DotProduct(ourPos - vehPos, vehSpeedPerSec) / vehSpeedPerSec.MagnitudeSqr();
-							if (timeUntilVehReachPed > 0.0 && timeUntilVehReachPed < 8.0f) {
-								if ((ourPos - (timeUntilVehReachPed * vehSpeedPerSec + vehPos)).Magnitude() < 5.0f) {
-									m_pNextPathNode = nil;
-									m_threatEx = player;
-									bFleeWhenStanding = true;
-									SetGetUp();
-									ClearWaitState();
-								}
-							}
-						}
+						// Get up if a player is coming towards us with a car
+						m_pNextPathNode = nil;
+						m_threatEx = player;
+						bFleeWhenStanding = true;
+						SetGetUp();
+						ClearWaitState();
 					}
 				} else {
 					m_pNextPathNode = nil;
@@ -8906,7 +8962,10 @@ CPed::DeleteSunbatheIdleAnimCB(CAnimBlendAssociation *assoc, void *arg)
 		&& !ped->bGotUpOfMyOwnAccord && !ped->bFleeWhenStanding && !ped->m_threatEx) {
 		ped->m_pNextPathNode = nil;
 		ped->bFleeWhenStanding = true;
-		ped->m_threatEx = FindPlayerPed();
+		{
+			CPlayerPed *nearest = NearestPlayerPed(ped->GetPosition());
+			ped->m_threatEx = nearest != nil ? nearest : FindPlayerPed();
+		}
 		ped->SetGetUp();
 		ped->ClearWaitState();
 	}
@@ -8991,9 +9050,15 @@ CPed::Solicit(void)
 	if (m_chatTimer >= CTimer::GetTimeInMilliseconds() && m_carInObjective) {
 		CVector doorPos = GetPositionToOpenCarDoor(m_carInObjective, m_vehDoor, 0.0f);
 		Say(SOUND_PED_SOLICIT);
-		if (FindPlayerVehicle() == m_carInObjective) {
-			FindPlayerPed()->Say(SOUND_PED_SOLICIT);
+		bool playerInCar[NUMPLAYERS];
+		for (int i = 0; i < NUMPLAYERS; i++) {
+			CPlayerPed *player = CWorld::Players[i].m_pPed;
+			playerInCar[i] = player != nil &&
+				(m_carInObjective->pDriver == player || m_carInObjective->IsPassenger(player));
 		}
+		int carPlayerSlot = PartyFirstPlayerSlot(playerInCar, NUMPLAYERS);
+		if (carPlayerSlot >= 0)
+			CWorld::Players[carPlayerSlot].m_pPed->Say(SOUND_PED_SOLICIT);
 		SetMoveState(PEDMOVE_STILL);
 
 		// Game uses GetAngleBetweenPoints and converts it to radian

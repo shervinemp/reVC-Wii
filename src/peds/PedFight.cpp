@@ -26,6 +26,7 @@
 #include "Glass.h"
 #include "SpecialFX.h"
 #include "Coop.h"
+#include "PartyPad.h"
 
 // One per player: the flag means "this player is mid-combo", and a single shared
 // one let either player's combo suppress another's.  Only ever touched for a
@@ -3489,7 +3490,8 @@ CPed::CollideWithPed(CPed *collideWith)
 							if (weAreMissionChar && (m_nPedState == PED_SEEK_POS || m_nPedState == PED_SEEK_ENTITY)) {
 
 								if (collideWith->m_nMoveState != PEDMOVE_STILL
-									&& (!collideWith->IsPlayer() || collideWith->IsPlayer() && CPad::GetPad(0)->ArePlayerControlsDisabled())) {
+									&& (!collideWith->IsPlayer() || PartyTargetControlsDisabled(true,
+										GetPadFromPlayer((CPlayerPed*)collideWith)->ArePlayerControlsDisabled()))) {
 									float seekPosDist = (GetPosition() - m_vecSeekPos).MagnitudeSqr2D();
 									float heAndSeekPosDist = (collideWith->GetPosition() - m_vecSeekPos).MagnitudeSqr2D();
 

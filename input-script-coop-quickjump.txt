@@ -1,0 +1,10 @@
+# Partner 2 enters the car parked at the spawn from the driver's (left) side
+# while holding accelerate on their own pad (REVC-53).  Token y = Triangle
+# (enter car), a = Cross (accelerate / gas).
+# The car sits at 81.3,-871.8 facing -0.84,0.54; its left-front door is on the
+# -x/-y side, so warp partner 2 to 79.9,-873.9 first.
+# Before the fix PedAnimGetInCB read Pads[0] (player 1), so partner 2's pedal
+# was ignored and no quick jump-in happened.
+warp 9000 2 79.9 -873.9
+12000 200 2 y
+11800 12000 2 a

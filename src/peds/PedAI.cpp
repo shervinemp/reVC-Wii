@@ -29,7 +29,35 @@
 #include "Weather.h"
 #include "GameLogic.h"
 #include "Streaming.h"
+#include "Coop.h"
 #include "CoopModes.h"
+#include "PartyPad.h"
+#include "PlayerPed.h"
+#ifdef NINTENDO_WII
+#include "wii-port/WiiTrace.h"
+#define PED_LOG(...) WiiTraceReport(__VA_ARGS__)
+#else
+#define PED_LOG(...) debug(__VA_ARGS__)
+#endif
+
+// PartyPad.h mirrors the engine's pad slots; keep the two in step.
+static_assert(PAD_COOP == 2, "PartyPad.h expects PAD_COOP to be pad slot 2");
+
+namespace {
+// True if any present player has this vehicle as their car objective.  The
+// NPC steal decision used to ask player 1 only, so a partner waiting to get
+// into their own car was ignored.
+bool
+AnyPlayerWantsCar(CVehicle *veh)
+{
+	bool wants[NUMPLAYERS];
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *player = CWorld::Players[i].m_pPed;
+		wants[i] = player != nil && player->m_carInObjective == veh;
+	}
+	return PartyFirstPlayerSlot(wants, NUMPLAYERS) >= 0;
+}
+}
 
 CVector vecPedCarDoorAnimOffset;
 CVector vecPedCarDoorLoAnimOffset;
@@ -340,7 +368,10 @@ CPed::SetObjective(eObjective newObj, void *entity)
 			if (newObj == OBJECTIVE_SOLICIT_VEHICLE) {
 				m_objectiveTimer = CTimer::GetTimeInMilliseconds() + 10000;
 			} else if (m_objective == OBJECTIVE_ENTER_CAR_AS_PASSENGER && CharCreatedBy == MISSION_CHAR &&
-					(m_carInObjective->GetStatus() == STATUS_PLAYER_DISABLED || CPad::GetPad(CWorld::PlayerInFocus)->ArePlayerControlsDisabled())) {
+					(m_carInObjective->GetStatus() == STATUS_PLAYER_DISABLED ||
+					 ((m_carInObjective->pDriver != nil && m_carInObjective->pDriver->IsPlayer()
+					   ? GetPadFromPlayer((CPlayerPed*)m_carInObjective->pDriver)
+					   : CPad::GetPad(0))->ArePlayerControlsDisabled()))) {
 				SetObjectiveTimer(14000);
 			} else {
 				m_objectiveTimer = 0;
@@ -1098,7 +1129,7 @@ CPed::ProcessObjective(void)
 								if (m_leader && m_leader->m_nMoveState != PEDMOVE_STILL
 									&& m_leader->m_nMoveState != PEDMOVE_NONE) {
 									if (m_leader->IsPlayer()) {
-										if (distWithTargetSc >= 3.0f && FindPlayerPed()->m_fMoveSpeed >= 1.3f)
+										if (distWithTargetSc >= 3.0f && ((CPlayerPed*)m_leader)->m_fMoveSpeed >= 1.3f)
 											SetMoveState(PEDMOVE_RUN);
 										else
 											SetMoveState(PEDMOVE_WALK);
@@ -1262,7 +1293,7 @@ CPed::ProcessObjective(void)
 										WarpPedToNearEntityOffScreen(m_carInObjective);
 
 									if (CharCreatedBy != MISSION_CHAR || m_prevObjective == OBJECTIVE_KILL_CHAR_ANY_MEANS
-										|| IsPlayer() && !CPad::GetPad(0)->ArePlayerControlsDisabled()) {
+										|| IsPlayer() && PartyEnterCarCanRestore(true, GetPadFromPlayer((CPlayerPed*)this)->ArePlayerControlsDisabled())) {
 										RestorePreviousObjective();
 										RestorePreviousState();
 										if (IsPedInControl())
@@ -1849,8 +1880,9 @@ CPed::ProcessObjective(void)
 				// fall through
 			case OBJECTIVE_LEAVE_CAR:
 				if (CTimer::GetTimeInMilliseconds() > m_leaveCarTimer) {
+					CPad *leavePad = IsPlayer() ? GetPadFromPlayer((CPlayerPed*)this) : nil;
 					if (InVehicle() &&
-						(FindPlayerPed() != this || !CPad::GetPad(0)->GetAccelerate() || bBusJacked)) {
+						(PartyLeaveCarCanExit(IsPlayer(), leavePad ? leavePad->GetAccelerate() : 0, bBusJacked))) {
 
 						if (m_nPedState != PED_EXIT_CAR && m_nPedState != PED_DRAG_FROM_CAR && m_nPedState != PED_EXIT_TRAIN
 							&& (m_nPedType != PEDTYPE_COP
@@ -1986,8 +2018,12 @@ CPed::ProcessObjective(void)
 							SetObjective(OBJECTIVE_ENTER_CAR_AS_PASSENGER, pBus);
 							bDontDragMeOutCar = true;
 							bRemoveMeWhenIGotIntoCar = true;
-							CPlayerPed *player = FindPlayerPed();
-							if (pBus->IsPassenger(player) || pBus->IsDriver(player)) {
+							bool inBus[NUMPLAYERS];
+							for (int i = 0; i < NUMPLAYERS; i++) {
+								CPlayerPed *player = CWorld::Players[i].m_pPed;
+								inBus[i] = player != nil && (pBus->IsPassenger(player) || pBus->IsDriver(player));
+							}
+							if (PartyFirstPlayerSlot(inBus, NUMPLAYERS) >= 0) {
 								bCollectBusFare = true;
 							}
 						}
@@ -2442,7 +2478,7 @@ CPed::PedAnimAlignCB(CAnimBlendAssociation *animAssoc, void *arg)
 			if (pedToDragOut->IsGangMember())
 				pedToDragOut->RegisterThreatWithGangPeds(ped);
 
-			if (ped->m_nPedType == PEDTYPE_COP && pedToDragOut == FindPlayerPed() && veh->IsBike())
+			if (ped->m_nPedType == PEDTYPE_COP && pedToDragOut->IsPlayer() && veh->IsBike())
 				((CCopPed*)ped)->m_bDragsPlayerFromCar = 1;
 
 			if (pedToDragOut == veh->pDriver) {
@@ -2589,7 +2625,9 @@ CPed::PedAnimDoorOpenCB(CAnimBlendAssociation* animAssoc, void* arg)
 		default: assert(0);
 	}
 
-	if (ped->m_fHealth == 0.0f || CPad::GetPad(0)->ArePlayerControlsDisabled() && pedInSeat && pedInSeat->IsPlayer()) {
+	bool seatIsPlayer = pedInSeat != nil && pedInSeat->IsPlayer();
+	bool seatControlsDisabled = seatIsPlayer && GetPadFromPlayer((CPlayerPed*)pedInSeat)->ArePlayerControlsDisabled();
+	if (PartyDoorOpenAborts(ped->m_fHealth == 0.0f, seatIsPlayer, seatControlsDisabled)) {
 		ped->QuitEnteringCar();
 		return;
 	}
@@ -2866,10 +2904,13 @@ CPed::PedAnimGetInCB(CAnimBlendAssociation *animAssoc, void *arg)
 		}
 		return;
 	}
-	if (ped->IsPlayer() && ped->m_vehDoor == CAR_DOOR_LF
-		&& (Pads[0].GetAccelerate() >= 255.0f || Pads[0].GetBrake() >= 255.0f)
-		&& veh->IsCar() && !veh->pDriver) {
+	CPad *enterPad = ped->IsPlayer() ? GetPadFromPlayer((CPlayerPed*)ped) : nil;
+	if (PartyQuickJumpIn(ped->IsPlayer(), ped->m_vehDoor == CAR_DOOR_LF,
+		enterPad ? enterPad->GetAccelerate() : 0,
+		enterPad ? enterPad->GetBrake() : 0,
+		veh->IsCar(), !veh->pDriver)) {
 
+		PED_LOG("WII coop: quick jump-in player=%d\n", CCoop::GetPlayerIndex(ped) + 1);
 		if (!animAssoc || animAssoc->animId != ANIM_STD_CAR_JUMP_IN_LO_LHS)
 		if (((CAutomobile*)veh)->Damage.GetDoorStatus(DOOR_FRONT_LEFT) != DOOR_STATUS_MISSING)
 			((CAutomobile*)veh)->Damage.SetDoorStatus(DOOR_FRONT_LEFT, DOOR_STATUS_SWINGING);
@@ -5082,7 +5123,7 @@ CPed::PedSetQuickDraggedOutCarPositionCB(CAnimBlendAssociation *animAssoc, void 
 
 		} else if (ped->m_pedStats->m_temper > ped->m_pedStats->m_fear
 			&& ped->CharCreatedBy != MISSION_CHAR && veh->VehicleCreatedBy != MISSION_VEHICLE
-			&& !veh->pDriver && FindPlayerPed()->m_carInObjective == veh
+			&& !veh->pDriver && AnyPlayerWantsCar(veh)
 			&& !CTheScripts::IsPlayerOnAMission()) {
 			ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, veh);
 
@@ -5186,7 +5227,7 @@ CPed::PedSetDraggedOutCarPositionCB(CAnimBlendAssociation* animAssoc, void* arg)
 
 	} else if (ped->m_pedStats->m_temper > ped->m_pedStats->m_fear && ped->CharCreatedBy != MISSION_CHAR
 		&& ped->m_pMyVehicle->VehicleCreatedBy != MISSION_VEHICLE && !driver
-		&& FindPlayerPed()->m_carInObjective == ped->m_pMyVehicle && !CTheScripts::IsPlayerOnAMission())
+		&& AnyPlayerWantsCar(ped->m_pMyVehicle) && !CTheScripts::IsPlayerOnAMission())
 		ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, ped->m_pMyVehicle);
 	else {
 		ped->SetPedState(PED_NONE);
@@ -6457,7 +6498,8 @@ CPed::KillCharOnFootArmed(CVector &ourPos, CVector &targetPos, CVector &distWith
 	if (m_pedInObjective->bInVehicle && m_pedInObjective->m_nPedState != PED_DRAG_FROM_CAR) {
 		CVehicle *vehOfTarget = m_pedInObjective->m_pMyVehicle;
 		if (vehOfTarget->bIsInWater || vehOfTarget->GetStatus() == STATUS_PLAYER_DISABLED
-			|| m_pedInObjective->IsPlayer() && CPad::GetPad(0)->ArePlayerControlsDisabled()) {
+			|| PartyTargetControlsDisabled(m_pedInObjective->IsPlayer(),
+				m_pedInObjective->IsPlayer() && GetPadFromPlayer((CPlayerPed*)m_pedInObjective)->ArePlayerControlsDisabled())) {
 			SetIdle();
 			return WATCH_UNTIL_HE_DISAPPEARS;
 		}
@@ -6772,7 +6814,8 @@ CPed::KillCharOnFootMelee(CVector &ourPos, CVector &targetPos, CVector &distWith
 
 		if (vehOfTarget){
 			if (vehOfTarget->bIsInWater || vehOfTarget->GetStatus() == STATUS_PLAYER_DISABLED
-				|| m_pedInObjective->IsPlayer() && CPad::GetPad(0)->ArePlayerControlsDisabled()) {
+				|| PartyTargetControlsDisabled(m_pedInObjective->IsPlayer(),
+					m_pedInObjective->IsPlayer() && GetPadFromPlayer((CPlayerPed*)m_pedInObjective)->ArePlayerControlsDisabled())) {
 				SetIdle();
 				return WATCH_UNTIL_HE_DISAPPEARS;
 			}
