@@ -1329,15 +1329,131 @@ raw loadable image SHA256
 `3F1D9B726EF66E4EFB8A298D5D9B9463`, SHA256
 `EEF8A379D8B535DD48E672C38E9B8D58F8438980562A98B7FAA89F2D931AAB63`.
 
+## REVC-53: the party's own pads in car entry and combat
+
+The REVC-52 `IsPlayer()` audit left six player-1 pad reads in the car-entry and
+combat callbacks, plus several minor player-1 state reads.  In a party, a
+partner's car entry read player 1's controls and player 1's accelerate/brake,
+and a combat callback watching a partner read player 1's controls.  Full logs,
+commands and release hashes are in `DOLPHIN-DEBUGGING.md`, "The party's own
+pads in car entry and combat (REVC-53)".
+
+- **The party rule lives in `src/core/PartyPad.h`, host-tested in
+  `tests/wii_party_pad_test.cpp`.**  `PartyPadSlot` (line 23) is the mapping the
+  engine already has in `GetPadIndexFromPlayer` (`src/peds/PlayerPed.cpp` lines
+  68-79): player slot 0 (player 1, `PEDTYPE_PLAYER1`) is pad 0, player slots
+  1..3 (`PEDTYPE_PLAYER2..4`) are `PAD_COOP..PAD_COOP3` (2..4), and a
+  non-player is -1.  Pad 1 is the engine's debug pad (`PAD2`) and belongs to no
+  player.  `PedAI.cpp` line 44 has
+  `static_assert(PAD_COOP == 2, "PartyPad.h expects PAD_COOP to be pad slot 2")`
+  so the helper and the engine cannot drift.  The pure decisions are
+  `PartyDoorOpenAborts` (line 36), `PartyQuickJumpIn` (line 45),
+  `PartyTargetControlsDisabled` (line 58), `PartyLeaveCarCanExit` (line 66),
+  `PartyEnterCarCanRestore` (line 74), `PartyPlayerInfoSlot` (line 83) and
+  `PartyFirstPlayerSlot` (line 95).
+- **The six reported pad-0 reads, fixed with the engine's own lookup
+  (`GetPadFromPlayer`).**
+  - `PedAI.cpp` `CPed::PedAnimDoorOpenCB` lines 2628-2633: the seated player's
+    own pad (`GetPadFromPlayer((CPlayerPed*)pedInSeat)`) is read through
+    `PartyDoorOpenAborts`, instead of `CPad::GetPad(0)`.
+  - `PedAI.cpp` `CPed::PedAnimGetInCB` lines 2907-2913: the entering player's
+    own pad (`GetPadFromPlayer((CPlayerPed*)ped)`) is read through
+    `PartyQuickJumpIn`, instead of `Pads[0]`.  A successful quick jump-in logs
+    `WII coop: quick jump-in player=%d` (1-based player number from
+    `CCoop::GetPlayerIndex(ped) + 1`).
+  - `PedAI.cpp` `CPed::KillCharOnFootArmed` line 6501 and
+    `CPed::KillCharOnFootMelee` line 6817: `m_pedInObjective`'s own pad through
+    `PartyTargetControlsDisabled`, instead of `CPad::GetPad(0)`.
+  - `PedFight.cpp` `CPed::ProcessEntityCollision` line 3493: `collideWith`'s own
+    pad through `PartyTargetControlsDisabled`, instead of `CPad::GetPad(0)`.
+- **The other minor player-1 reads, fixed where the player was the wrong one.**
+  - `PedAI.cpp` line 1132 (`ProcessObjective`, follower speed): the leader's own
+    `m_fMoveSpeed` instead of `FindPlayerPed()->m_fMoveSpeed`.
+  - `PedAI.cpp` line 1296 (`OBJECTIVE_ENTER_CAR` at range): the entering
+    player's own controls-disabled via `PartyEnterCarCanRestore` instead of pad
+    0.
+  - `PedAI.cpp` lines 1883-1885 (`OBJECTIVE_LEAVE_CAR`): the player's own
+    accelerate via `PartyLeaveCarCanExit`, instead of `FindPlayerPed() != this
+    || !CPad::GetPad(0)->GetAccelerate()` (which let a partner leave while
+    holding accelerate and held player 1 on a partner's pad).
+  - `PedAI.cpp` lines 368-374 (`SetObjective`, mission passenger enter-car
+    timer): the vehicle driver's pad when the driver is a player, else pad 0,
+    instead of `CPad::GetPad(CWorld::PlayerInFocus)`.
+  - `PedAI.cpp` line 2481 (`PedAnimAlignCB`, cop pulling a rider off a bike):
+    any player (`pedToDragOut->IsPlayer()`), not just `FindPlayerPed()`.
+  - `PedAI.cpp` lines 2018-2027 and `Ped.cpp` lines 4386-4398 (bus fare): the
+    bus check looks at every present player and the fare is credited to the
+    player actually in the bus, not always player 1.
+  - `PedAI.cpp` `AnyPlayerWantsCar` (line 51, used at lines 5126 and 5230): an
+    NPC deciding whether a player is trying to enter a car checks every
+    player's `m_carInObjective`, not only player 1's.
+  - `Ped.cpp` lines 2214-2239 (car-bump timer): the `CPlayerInfo` of the bumping
+    player, or of a player in the bumped car, instead of always
+    `CWorld::Players[CWorld::PlayerInFocus]`.
+  - `Ped.cpp` lines 3586-3590 (`SetDirectionToWalkAroundObject`): this
+    player's own `m_fMoveSpeed`, not `FindPlayerPed()->m_fMoveSpeed`.
+  - `Ped.cpp` helpers `FindPlayerVehicleApproaching` (line 53) and
+    `NearestPlayerPed` (line 78), used at lines 8893, 8966 and 9059: sunbathers
+    watch every player's car and threaten the nearest player; the hooker says
+    her line to the player in the car, not only player 1.
+- **Seat entry audited for partners.**  `PedSetInCarCB` (`Ped.cpp` 4346-4600),
+  `SeekCar` (`Ped.cpp` 7553-7680), `PedAnimDoorOpenCB`, `PedAnimGetInCB`,
+  `PedAnimStepOutCarCB` and `PedAnimAlignCB` were checked for player-1 reads.
+  The fixes above cover the pad reads, the bus fare, the cop bike-drag flag and
+  the NPC steal check; the remaining player-1 reads in these functions are
+  shared wallet/hooker state (`PlayerInFocus` at `Ped.cpp` 4194-4199,
+  4407-4410, 9089; `PedFight.cpp` 1035, 2733, 2746, 3151, 3164, 3217-3218,
+  3261-3262), the shared wanted level/law reads (`PedAI.cpp` 6471-6483, 6700,
+  6753-6765), the non-player branch of `SetGetUp` (`Ped.cpp` 5537) and the
+  "no player driver" fallbacks (`PedAI.cpp` 374, `PedFight.cpp` 3755).  The
+  `PedSetInCarCB` random-char check at `Ped.cpp` 4500 (`ped !=
+  FindPlayerPed()`) only runs for `RANDOM_CHAR`; partner peds are set
+  `CharCreatedBy = MISSION_CHAR` in `Coop.cpp` line 1410.  These shared
+  reads are kept as player 1 by design (the wallet and the police are player
+  1's, as `COUCH-COOP-DESIGN.md` says).
+- **What the final runs showed.**  The hidden Dolphin runs used the existing
+  `warp` step to put partner 2 on the driver's side of the spawn car
+  (`79.9,-873.9`; the car is at `81.3,-871.8`), then pressed Triangle on
+  partner 2.  Before the fix (`dolphin-revc53-before-jump-p2accel.log` and
+  `dolphin-revc53-before-jump-p1accel.log`, ELF banner
+  `e63c1810db4cdb4dcbdbf58c87ac0c468bd774bb-dirty`, stock quick jump-in plus the
+  new log line): partner 2 holding accelerate produced **no**
+  `quick jump-in` line, while player 1 holding accelerate produced
+  `WII coop: quick jump-in player=2` for partner 2's entry.  After the fix
+  (`dolphin-revc53-after-jump-p2accel.log` and
+  `dolphin-revc53-after-jump-p1accel.log`, ELF banner
+  `7e6a45c6fb1addcf0097824eb3261e6662a61b45`): partner 2 holding accelerate
+  produced `WII coop: quick jump-in player=2`, and player 1 holding accelerate
+  produced no quick jump-in (partner 2 still entered normally, `veh=1`).  All
+  four logs have `Invalid read` 0, `Invalid write` 0, `PANIC` 0,
+  `CoreTiming.*assert` 0 and exit 0.
+- **Host tests.**  All ten pass with `g++ -std=c++17 -Wall -Wextra`
+  (`-I src/core`, plus `-I src/wii-port` for the memguard test); the new test
+  printed `party pad tests: all passed`.  Against the stock single-player
+  mapping (`PartyPadSlot` always 0) the new test printed
+  `party pad tests: 13 failure(s)` and exited 1.
+
+Release identity at REVC-53, built from code commit `7e6a45c6` with
+`REVC_WII_MEMSET_GUARD=OFF`, 0 `__wrap_` symbols and no "WII memguard" string:
+ELF 37,400,680 bytes, raw ELF SHA256
+`dd78c6979bd9c9fd90117ef9dbdb54887262ab8665ae3eaeda66c404e3f23636`;
+raw loadable image SHA256
+`8e1d26f4ba991e95c747cc49b988bbf935a55d61cb98cf8b61512b8ff9b06f5d`;
+**normalized loadable image SHA256
+`f0c4f132355289ae50d0d7b9f4542a2468315506e9be0021d8c639832110ad13`**
+(5,433,300 bytes); converted DOL 5,433,584 bytes, MD5
+`90B222F37056455B27702101DB072934`, SHA256
+`7F03E3F6C7A61247E663ACE210C3C376706698E1DBEBE43581BEE760F54BBFAC`.
+
 ## Not covered
 
-The 159 `IsPlayer()` occurrences in `Ped.cpp` / `PedAI.cpp` and the garage
-checks were audited in REVC-52 (table above).  Still not covered: seat-entry
-logic beyond the audit (`PedSetInCarCB`, `SeekCar`, hop-in), death/arrest flow,
-`pedtype.dat` relationships for PLAYER2-4 (the data isn't in the repo), replay
-playback of a recorded partner, and anything that needs hardware: Wii frame
-cost, the librw async-present and skin-ring changes, whether VRes survives a
-remote reconnecting.
+The 159 `IsPlayer()` occurrences in `Ped.cpp` / `PedAI.cpp`, the garage checks
+and the car-entry callbacks/seat entry were audited in REVC-52 and REVC-53
+(tables above).  Still not covered: death/arrest flow, `pedtype.dat`
+relationships for PLAYER2-4 (the data isn't in the repo), replay playback of a
+recorded partner, and anything that needs hardware: Wii frame cost, the librw
+async-present and skin-ring changes, whether VRes survives a remote
+reconnecting.
 
 ### The Dolphin route, and what it needs
 

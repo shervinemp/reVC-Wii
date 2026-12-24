@@ -2428,6 +2428,254 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,432,208 bytes, MD5
 `3F1D9B726EF66E4EFB8A298D5D9B9463`, SHA256
 `EEF8A379D8B535DD48E672C38E9B8D58F8438980562A98B7FAA89F2D931AAB63`.
 
+### The party's own pads in car entry and combat (REVC-53)
+
+The REVC-52 `IsPlayer()` audit left six player-1 pad reads in the party's
+car-entry and combat callbacks: `PedAnimDoorOpenCB` (the seated player's
+controls-disabled test), `PedAnimGetInCB` (the quick jump-in
+accelerate/brake test), `KillCharOnFootArmed` and `KillCharOnFootMelee` (the
+target player's controls-disabled test), and `PedFight.cpp` (the colliding
+player's controls-disabled test).  It also listed minor player-1 reads in the
+same callbacks.  Partner 2 was ignored while holding accelerate/brake on their
+own pad, and player 1's pad could trigger partner 2's quick jump-in.
+
+**The rule and its host test.**  `src/core/PartyPad.h` has
+`PartyPadSlot` (line 23: slot 0 -> pad 0, slots 1..3 ->
+`PAD_COOP..PAD_COOP3` (2..4), non-player -1), mirroring
+`GetPadIndexFromPlayer` in `src/peds/PlayerPed.cpp` lines 68-79.
+`PedAI.cpp` line 44 statically asserts `PAD_COOP == 2`.  The pure decisions are
+`PartyDoorOpenAborts` (line 36), `PartyQuickJumpIn` (line 45),
+`PartyTargetControlsDisabled` (line 58), `PartyLeaveCarCanExit` (line 66),
+`PartyEnterCarCanRestore` (line 74), `PartyPlayerInfoSlot` (line 83) and
+`PartyFirstPlayerSlot` (line 95).
+
+The code seams are in `PedAI.cpp`: `PedAnimDoorOpenCB` lines 2628-2633 now
+reads `GetPadFromPlayer((CPlayerPed*)pedInSeat)` through
+`PartyDoorOpenAborts`; `PedAnimGetInCB` lines 2907-2913 reads
+`GetPadFromPlayer((CPlayerPed*)ped)` through `PartyQuickJumpIn` and logs
+`WII coop: quick jump-in player=%d` at line 2913;
+`KillCharOnFootArmed` line 6501 and `KillCharOnFootMelee` line 6817 use the
+objective player's own pad; `PedFight.cpp` line 3493 does the same for
+`collideWith`.  The minor sites fixed are the leader's own speed
+(`PedAI.cpp` 1132), the entering player's controls (`PedAI.cpp` 1296), the
+leaving player's own accelerate (`PedAI.cpp` 1883-1885), the mission
+passenger's driver pad (`PedAI.cpp` 368-374), the cop bike-drag flag for any
+player (`PedAI.cpp` 2481), bus fare for any player in the bus (`PedAI.cpp`
+2018-2027, `Ped.cpp` 4386-4398), `AnyPlayerWantsCar` for the NPC steal check
+(`PedAI.cpp` 51, 5126, 5230), the per-player bump timer (`Ped.cpp` 2214-2239),
+this player's own walk-around speed (`Ped.cpp` 3586-3590), and the
+sunbather/hooker player detection (`Ped.cpp` 53, 78, 8893, 8966, 9059).
+Shared wallet/hooker `PlayerInFocus` reads, law/wanted reads and the non-player
+pad-0 fallbacks were kept as player 1 by design.
+
+The new test was first run against the stock single-player mapping in
+`PartyPadSlot` (always 0):
+
+```
+g++ -std=c++17 -Wall -Wextra -I <stock PartyPad.h> -I src/core tests/wii_party_pad_test.cpp -o party_pad_stock_test
+./party_pad_stock_test
+FAIL: pad slot of player 2 is PAD_COOP (2)
+FAIL: pad slot of player 3 is PAD_COOP2 (3)
+FAIL: pad slot of player 4 is PAD_COOP3 (4)
+FAIL: no pad slot for non-player -1
+FAIL: no pad slot for slot 4
+FAIL: door open: partner 4 disabled in the seat aborts
+FAIL: quick jump-in: partner 2 accelerate on own pad triggers
+FAIL: quick jump-in: partner 3 brake on own pad triggers
+FAIL: quick jump-in: player 1 accelerate does not trigger partner 2
+FAIL: target controls-disabled: partner 4 disabled is seen
+FAIL: target controls-disabled: player 1 disabled does not affect partner 2
+FAIL: leave car: partner 2 holding accelerate waits
+FAIL: enter car restore: partner 4 disabled waits
+party pad tests: 13 failure(s)
+exit=1
+```
+
+With the fix:
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_party_pad_test.cpp -o party_pad_test
+./party_pad_test
+party pad tests: all passed
+exit=0
+```
+
+All ten host tests (`wii_rc_result_test`, `wii_pitch_spot_test`,
+`wii_memguard_test`, `wii_venue_search_test`, `wii_run_target_test`,
+`wii_shift_chase_test`, `wii_dance_prompt_test`, `wii_arena_clear_test`,
+`wii_garage_party_test`, `wii_party_pad_test`) built with
+`g++ -std=c++17 -Wall -Wextra` (with `-I src/wii-port` for the memguard test)
+and exited 0.
+
+**The hidden Dolphin route.**  The spawn car is at `81.3,-871.8` facing
+`-0.84,0.54`, so its left-front (driver) door is on the `-x/-y` side.  The
+scripts `input-script-coop-quickjump.txt` (partner 2 holds Cross/accelerate)
+and `input-script-coop-quickjump-player1.txt` (player 1 holds Cross) first
+`warp` partner 2 to `79.9,-873.9`, then press Triangle (`y`) on partner 2 at
+12 s while holding accelerate (`a`) from 11.8 s for 12 s.  `autotest.txt` was
+`2 30`.  The SD files were patched in place with `revc52-work/sdput.py`, and
+restored afterwards and verified: `input-script.txt` 1088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt` 5 bytes `4 400` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+The brake token (`l` = `RightShoulder1`) could not be held while entering in a
+live run because on foot it is the aim button and blocks entry; the host test
+covers both the accelerate and brake branches of `PartyQuickJumpIn`.
+
+Before the fix, the debug ELF had the new log line but the stock `Pads[0]`
+condition.  The four runs used the hidden, muted private profile
+(`dolphin-profile-revc27`, `WiiSDCardPath=F:/opencode_tmp/reVC-sd-39.img`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc53-run.ps1 -Name before-jump-p2accel -MaxSeconds 180 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc53-work/reVC-before.elf
+name=before-jump-p2accel killed=False exitCode=0 elapsed=27.7s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc53-before-jump-p2accel.log bytes=884030
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc53-run.ps1 -Name before-jump-p1accel -MaxSeconds 180 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc53-work/reVC-before.elf
+name=before-jump-p1accel killed=False exitCode=0 elapsed=40.7s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc53-before-jump-p1accel.log bytes=839540
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc53-run.ps1 -Name after-jump-p2accel -MaxSeconds 180
+name=after-jump-p2accel killed=False exitCode=0 elapsed=41s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc53-after-jump-p2accel.log bytes=890812
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc53-run.ps1 -Name after-jump-p1accel -MaxSeconds 180
+name=after-jump-p1accel killed=False exitCode=0 elapsed=27.3s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc53-after-jump-p1accel.log bytes=831221
+```
+
+**Before the fix, partner 2's accelerate is ignored**
+(`dolphin-revc53-before-jump-p2accel.log`, banner
+`dol e63c1810db4cdb4dcbdbf58c87ac0c468bd774bb-dirty   built Dec 24 2026 17:47:24 UTC`):
+
+```
+47:49:219 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: dol e63c1810db4cdb4dcbdbf58c87ac0c468bd774bb-dirty   built Dec 24 2026 17:47:24 UTC
+47:49:652 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 2 player(s), 30 s of free roam, then quit
+47:54:207 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+47:54:207 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-866 veh=0
+47:56:434 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 2) warp to 79.9 -873.9 at t=9005
+47:57:037 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+47:57:037 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-874 veh=0
+47:58:108 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 2) at t=11808
+47:58:219 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) at t=12008
+47:59:855 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+47:59:855 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=79,-871 veh=1
+48:03:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+48:03:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=62,-832 veh=1
+48:06:130 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+48:06:130 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII game boot: exiting
+48:06:152 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+48:06:760 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+**Before the fix, player 1's accelerate triggers partner 2's quick jump-in**
+(`dolphin-revc53-before-jump-p1accel.log`):
+
+```
+48:30:650 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: dol e63c1810db4cdb4dcbdbf58c87ac0c468bd774bb-dirty   built Dec 24 2026 17:47:24 UTC
+48:31:243 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 2 player(s), 30 s of free roam, then quit
+48:37:852 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+48:37:852 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-866 veh=0
+48:41:511 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 2) warp to 79.9 -873.9 at t=9005
+48:42:388 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+48:42:388 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-874 veh=0
+48:44:067 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 1) at t=11808
+48:44:255 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 2) at t=12008
+48:45:944 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: quick jump-in player=2
+48:46:860 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+48:46:860 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=81,-872 veh=1
+48:51:861 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+48:51:861 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=81,-872 veh=1
+48:55:873 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+48:55:873 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII game boot: exiting
+48:55:905 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+48:56:745 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+**After the fix, partner 2's own accelerate triggers the quick jump-in**
+(`dolphin-revc53-after-jump-p2accel.log`, banner
+`dol 7e6a45c6fb1addcf0097824eb3261e6662a61b45   built Dec 24 2026 17:57:10 UTC`):
+
+```
+58:17:996 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: dol 7e6a45c6fb1addcf0097824eb3261e6662a61b45   built Dec 24 2026 17:57:10 UTC
+58:18:603 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 2 player(s), 30 s of free roam, then quit
+58:25:358 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+58:25:358 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-866 veh=0
+58:28:797 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 2) warp to 79.9 -873.9 at t=9005
+58:29:682 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+58:29:682 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-874 veh=0
+58:31:423 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 2) at t=11808
+58:31:598 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) at t=12008
+58:33:161 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: quick jump-in player=2
+58:34:138 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+58:34:138 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=75,-868 veh=1
+58:38:855 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+58:38:855 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=53,-826 veh=1
+58:42:866 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+58:42:866 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII game boot: exiting
+58:42:891 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+58:43:584 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+**After the fix, player 1's accelerate does not trigger partner 2's quick
+jump-in** (`dolphin-revc53-after-jump-p1accel.log`):
+
+```
+59:10:979 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: dol 7e6a45c6fb1addcf0097824eb3261e6662a61b45   built Dec 24 2026 17:57:10 UTC
+59:11:377 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 2 player(s), 30 s of free roam, then quit
+59:15:870 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+59:15:870 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-866 veh=0
+59:18:085 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 2) warp to 79.9 -873.9 at t=9005
+59:18:634 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+59:18:634 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=80,-874 veh=0
+59:19:697 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 1) at t=11808
+59:19:821 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 2) at t=12008
+59:21:643 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+59:21:643 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=81,-872 veh=1
+59:24:365 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p1 pos=80,-867 veh=0
+59:24:365 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input:   p2 pos=81,-872 veh=1
+59:27:134 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+59:27:134 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII game boot: exiting
+59:27:164 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+59:27:806 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Counts across the four logs: `quick jump-in` was 0 (partner 2 accelerate) and 1
+(`player=2`, player 1 accelerate) before the fix; after the fix it was 1
+(`player=2`, partner 2 accelerate) and 0 (player 1 accelerate).  Every log has
+`Invalid read` 0, `Invalid write` 0, `PANIC` 0, `CoreTiming.*assert` 0, and
+every run exited 0.
+
+**Release identity at REVC-53.**  Built from code commit
+`7e6a45c6fb1addcf0097824eb3261e6662a61b45` with `REVC_WII_MEMSET_GUARD` OFF
+(`REVC_WII_MEMSET_GUARD:BOOL=OFF` in `build-wii-release/CMakeCache.txt`), 0
+`__wrap_` symbols, no "WII memguard" string.  Build command:
+
+```
+cmake --build build-wii-release -j4
+```
+
+Gate output (`python revc44-release-gate.py build-wii-release/src/reVC.elf build-wii-release`):
+
+```
+file C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf bytes 37400680
+raw sha256 dd78c6979bd9c9fd90117ef9dbdb54887262ab8665ae3eaeda66c404e3f23636
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4672676 memsz=4672676 flags=5
+PT_LOAD[2] off=4688832 vaddr=0x80478bc0 filesz=760624 memsz=760624 flags=6
+PT_LOAD[3] off=9968 vaddr=0x805326f0 filesz=0 memsz=3948192 flags=6
+loadable bytes 5433300
+raw loadable sha256 8e1d26f4ba991e95c747cc49b988bbf935a55d61cb98cf8b61512b8ff9b06f5d
+stamp 'Dec 24 2026 17:55:22 UTC' git sha '7e6a45c6fb1addcf0097824eb3261e6662a61b45'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 17:55:22 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '7e6a45c6fb1addcf0097824eb3261e6662a61b45' -> NUL bytes
+normalized loadable sha256 f0c4f132355289ae50d0d7b9f4542a2468315506e9be0021d8c639832110ad13
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,433,584 bytes, MD5
+`90B222F37056455B27702101DB072934`, SHA256
+`7F03E3F6C7A61247E663ACE210C3C376706698E1DBEBE43581BEE760F54BBFAC`.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end
