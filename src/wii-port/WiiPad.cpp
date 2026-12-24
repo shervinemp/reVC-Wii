@@ -16,7 +16,9 @@
 #include "ModelIndices.h"
 #include "Pad.h"
 #include "PlayerPed.h"
+#include "PathFind.h"
 #include "RunFormation.h"
+#include "ShiftChase.h"
 #include "Timer.h"
 #include "Vehicle.h"
 #include "Automobile.h"
@@ -2366,6 +2368,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 //   seek <start_ms> <player> <targetX> <targetY> [tolerance] [max_ms]
 //   seekball <start_ms> <player> [max_ms]
 //   seekrun <start_ms> <player> [max_ms]
+//   seekcase <start_ms> <player> [max_ms] [catches]
 //
 // The first form sets buttons and an optional stick (percent) for a time.
 // calibrate measures, in a car, which raw stick direction drives forward and
@@ -2374,7 +2377,12 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // distance once a second.  seekball is seek with the Caddy football as its
 // target every frame: it never arrives and keeps pushing the ball wherever
 // the mode has put it.  seekrun is seek with the smuggling run's target for
-// that player: their crate, then the drop ring, at unloading speed.
+// that player: their crate, then the drop ring, at unloading speed.  seekcase
+// is seek with the cop shift's open case as its target: the suspect's car (or
+// the runner on foot), chased down to a takedown.  With [catches] (REVC-49)
+// it stops driving -- and brakes -- once the shift's streak reaches that
+// many caught cases, so an unattended run parks the cruiser instead of
+// chasing case after case into the traffic.
 // Player 1..4 is the lead and the partners, times start at the first frame
 // the game is playing, and '#' starts a comment.
 
@@ -2384,7 +2392,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE };
 
 struct ScriptedStep
 {
@@ -2403,6 +2411,9 @@ struct ScriptedStep
 	u32 maxMs;
 	u32 logAt;
 	bool finished;
+	// REVC-49: seekcase stops chasing once the shift's streak reaches this
+	// many caught cases (0: never stops early).
+	int catches;
 	// REVC-47: the seekrun step's last target, so a new crate or the drop
 	// ring re-arms the arrival latch instead of holding the old brake.
 	bool runHasTarget;
@@ -2534,6 +2545,51 @@ ApplyCalibration(int player, CControllerState &state, u32 t)
 	}
 }
 
+// REVC-49: the cop shift's case, followed along the car path network while
+// the suspect is far away, so the scripted cruiser goes round buildings
+// instead of driving into a wall.  One cache per player, refreshed every
+// half second or when the suspect has moved 40 m.
+struct CasePathWaypoint
+{
+	CPathNode *nodes[32];
+	int num;
+	CVector target;
+	u32 at;
+};
+CasePathWaypoint s_casePath[4];
+
+bool
+CasePathAim(int player, CVehicle *veh, const CVector &target, u32 t, CVector &out)
+{
+	CasePathWaypoint &p = s_casePath[player];
+	if(p.num <= 0 || t < p.at || t - p.at >= 500 ||
+	   (target - p.target).Magnitude2D() > 40.0f){
+		p.at = t;
+		p.target = target;
+		p.num = 0;
+		if(veh != nullptr){
+			int16 num = 0;
+			float dist = 0.0f;
+			ThePaths.DoPathSearch(PATH_CAR, veh->GetPosition(), -1, target,
+			                       p.nodes, &num, 32, veh, &dist, 999999.9f, -1);
+			p.num = num;
+		}
+	}
+	if(p.num <= 0 || veh == nullptr)
+		return false;
+	const CVector pos = veh->GetPosition();
+	int pick = p.num - 1;
+	for(int i = 0; i < p.num; i++){
+		const CVector nodePos = p.nodes[i]->GetPosition();
+		if((nodePos - pos).Magnitude2D() >= 12.0f){
+			pick = i;
+			break;
+		}
+	}
+	out = p.nodes[pick]->GetPosition();
+	return true;
+}
+
 void
 ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 {
@@ -2555,6 +2611,12 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	// player's crate, then the drop ring.  It re-arms whenever the target
 	// moves (crate picked up, next leg laid out).
 	bool runUnloading = false;
+	float caseSpeed = 0.0f;
+	float caseAhead = 0.0f;
+	float caseDistance = 0.0f;
+	float caseHealth = -1.0f;
+	int caseStatus = -1;
+	bool casePath = false;
 	if(step.kind == SCRIPT_SEEKRUN){
 		CVector target;
 		if(!CCoopModes::GetRunTarget(step.player - 1, target, runUnloading))
@@ -2570,6 +2632,41 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		}
 		targetX = target.x;
 		targetY = target.y;
+	}else if(step.kind == SCRIPT_SEEKCASE){
+		if(step.catches > 0 && !step.finished &&
+		   CCoopModes::GetShiftStreak() >= (uint32)step.catches){
+			step.finished = true;
+			SYS_Report("WII seek: case p%d caught %u at t=%u\n", step.player,
+			           (unsigned)CCoopModes::GetShiftStreak(), t);
+		}
+		if(step.catches > 0 && step.finished){
+			if(veh != nullptr && speed > 0.02f)
+				state.RightShoulder1 = 255;
+			return;
+		}
+		CVector target, forward;
+		if(!CCoopModes::GetShiftTarget(step.player - 1, target, &caseSpeed, &forward,
+		                                &caseHealth, &caseStatus))
+			return;
+		const float rawDx = target.x - pos.x;
+		const float rawDy = target.y - pos.y;
+		const float rawDist = std::sqrt(rawDx*rawDx + rawDy*rawDy);
+		// How far the cruiser is ahead of the suspect along its heading
+		// (negative: behind it, positive: in front).
+		caseAhead = -rawDx*forward.x - rawDy*forward.y;
+		caseDistance = rawDist;
+		float aimAhead, aimRight;
+		ShiftCaseAimOffset(rawDist, caseAhead, aimAhead, aimRight);
+		// Right = (forward.y, -forward.x).
+		CVector aim(target.x + forward.x*aimAhead + forward.y*aimRight,
+		             target.y + forward.y*aimAhead - forward.x*aimRight,
+		             target.z);
+		// Far away, follow the car path network to the suspect so the cruiser
+		// goes round buildings instead of into a wall; close in, aim straight.
+		if(ShiftCaseUsePath(rawDist) && CasePathAim(step.player - 1, veh, target, t, aim))
+			casePath = true;
+		targetX = aim.x;
+		targetY = aim.y;
 	}else if(step.kind == SCRIPT_SEEKBALL){
 		CVector ball;
 		if(!CCoopModes::GetPitchBallPosition(ball, &ballSpeed))
@@ -2648,6 +2745,11 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		// unload point at 6 m/s and brake to 1.5 m/s so the boat enters the
 		// 35 m ring below the 3 m/s unloading speed.
 		speedCap = RunSeekSpeedCap(runUnloading, distance);
+	}else if(step.kind == SCRIPT_SEEKCASE){
+		// Chase the suspect at full speed; once inside the 12 m cornering
+		// range, come off the gas and brake so the crew stays on top of it
+		// while it is held still for the 1.2 s the takedown needs.
+		speedCap = ShiftCaseSeekSpeedCap(caseDistance, caseSpeed, caseAhead, casePath);
 	}else if(step.kind == SCRIPT_SEEKBALL){
 		// Lined up: match the ball's speed plus a small margin (dribble).
 		// Not lined up: turn round at a moderate speed -- a fast car turns in
@@ -2676,9 +2778,14 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	if(speed < speedCap)
 		state.Cross = 255;
 	else if(speed > speedCap*1.3f){
-		if(step.kind == SCRIPT_SEEKRUN)
+		if(step.kind == SCRIPT_SEEKRUN || step.kind == SCRIPT_SEEKCASE){
 			state.RightShoulder1 = 255;
-		else
+			// The case chase also pulls the handbrake (Wii: D-pad down,
+			// CPad::GetHandBrake) so a cruiser cutting in front stops dead
+			// as a roadblock instead of rolling through.
+			if(step.kind == SCRIPT_SEEKCASE)
+				state.DPadDown = 255;
+		}else
 			state.Square = 255;
 	}
 	if(t >= step.logAt){
@@ -2707,6 +2814,14 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		           auto_ != nullptr ? auto_->m_aSuspensionSpringRatio[0] : -1.0f,
 		           veh != nullptr ? (int)veh->GetStatus() : -1,
 		           ped != nullptr ? (int)ped->m_nPedState : -1, t);
+		if(step.kind == SCRIPT_SEEKCASE)
+			SYS_Report("WII seek: case p%d d=%.1f ahead=%.1f suspect=%.2f speed=%.2f health=%.0f status=%d car=%.0f fire=%d path=%d tx=%.1f ty=%.1f cap=%.2f at t=%u\n",
+			           step.player, caseDistance, caseAhead, caseSpeed,
+			           veh != nullptr ? veh->GetMoveSpeed().Magnitude() : -1.0f,
+			           caseHealth, caseStatus,
+			           veh != nullptr ? veh->m_fHealth : -1.0f,
+			           veh != nullptr && veh->m_pCarFire != nil ? 1 : 0,
+			           casePath ? 1 : 0, targetX, targetY, speedCap, t);
 	}
 }
 
@@ -2731,6 +2846,8 @@ loadInputScript(void)
 		int seekFields = 0;
 		int seekBallFields = 0;
 		int seekRunFields = 0;
+		int seekCaseFields = 0;
+		int catches = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2738,9 +2855,13 @@ loadInputScript(void)
 			if(seekFields < 4){
 				seekBallFields = std::sscanf(line, "seekball %u %d %u",
 				                              &start, &player, &maxMs);
-				if(seekBallFields < 2)
+				if(seekBallFields < 2){
 					seekRunFields = std::sscanf(line, "seekrun %u %d %u",
 					                             &start, &player, &maxMs);
+					if(seekRunFields < 2)
+						seekCaseFields = std::sscanf(line, "seekcase %u %d %u %d",
+						                              &start, &player, &maxMs, &catches);
+				}
 			}
 		}
 		ScriptedStep &step = s_script[s_scriptSteps];
@@ -2782,6 +2903,16 @@ loadInputScript(void)
 			step.tolerance = 6.0f;
 			step.maxMs = maxMs;
 			step.logAt = start;
+		}else if(seekCaseFields >= 2){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_SEEKCASE;
+			step.start = start;
+			step.player = player;
+			step.tolerance = 0.0f;
+			step.maxMs = maxMs;
+			step.logAt = start;
+			step.catches = catches > 0 ? catches : 0;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -2809,6 +2940,7 @@ loadInputScript(void)
 				else if(std::strcmp(token, "l") == 0) step.state.RightShoulder1 = 255;
 				else if(std::strcmp(token, "r") == 0) step.state.LeftShoulder1 = 255;
 				else if(std::strcmp(token, "zl") == 0) step.state.LeftShock = 255;
+				else if(std::strcmp(token, "l2") == 0) step.state.LeftShoulder2 = 255;
 				else if(std::strcmp(token, "zr") == 0) step.state.RightShoulder2 = 255;
 			}
 		}
@@ -2886,6 +3018,7 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 		case SCRIPT_SEEK:
 		case SCRIPT_SEEKBALL:
 		case SCRIPT_SEEKRUN:
+		case SCRIPT_SEEKCASE:
 			// Kept running after it has arrived, so it can brake to a stop.
 			if(t < step.start + step.maxMs)
 				ApplySeek(step, state, t);

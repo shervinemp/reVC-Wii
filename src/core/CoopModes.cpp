@@ -1510,7 +1510,7 @@ RunCleanup(void)
 }
 
 void
-CloseCase(uint32 now, bool caught)
+CloseCase(uint32 now, bool caught, const char *why)
 {
 	if(caught){
 		s_shift.streak++;
@@ -1522,13 +1522,17 @@ CloseCase(uint32 now, bool caught)
 		s_shift.resultKind = SHIFT_RESULT_CAUGHT;
 		s_shift.resultPay = pay;
 		// The money: a case caught is the one moment in a shift that pays.
+		// REVC-49: say what the takedown was, and what it paid, in the log,
+		// so an unattended run shows the takedown and the wallet.
 		ModeSound(SOUND_PICKUP_MONEY);
-		COOP_LOG("WII coop: case closed, streak %u\n", (unsigned)s_shift.streak);
+		COOP_LOG("WII coop: case closed (%s), streak %u, pay +$%u, money $%d\n",
+		         why, (unsigned)s_shift.streak, (unsigned)pay,
+		         CWorld::Players[CWorld::PlayerInFocus].m_nMoney);
 	}else{
 		s_shift.streak = 0;
 		s_shift.resultAt = now;
 		s_shift.resultKind = SHIFT_RESULT_AWAY;
-		COOP_LOG("WII coop: case lost\n");
+		COOP_LOG("WII coop: case lost (%s)\n", why);
 	}
 	if(s_shift.suspectCar != nil)
 		CRadar::ClearBlipForEntity(BLIP_CAR, CPools::GetVehiclePool()->GetIndex(s_shift.suspectCar));
@@ -1563,17 +1567,17 @@ UpdateCase(uint32 now)
 	CVehicle *car = s_shift.suspectCar;
 	CPed *ped = s_shift.suspectPed;
 	if(car == nil && ped == nil){
-		CloseCase(now, false);
+		CloseCase(now, false, "gone");
 		return;
 	}
 
 	// A wreck, or a driver who is not getting up, closes it.
 	if(car != nil && car->GetStatus() == STATUS_WRECKED){
-		CloseCase(now, true);
+		CloseCase(now, true, "wrecked");
 		return;
 	}
 	if(ped != nil && ped->m_nPedState == PED_DEAD){
-		CloseCase(now, true);
+		CloseCase(now, true, "ped down");
 		return;
 	}
 
@@ -1585,8 +1589,12 @@ UpdateCase(uint32 now)
 		ped->SetFlee(NearestPlayerPed(target), 60000);
 
 	const float nearest = NearestPlayerDist(target);
-	if(nearest > kCaseLeash || now - s_shift.caseStartAt > kCaseTimeoutMs){
-		CloseCase(now, false);
+	if(nearest > kCaseLeash){
+		CloseCase(now, false, "leash");
+		return;
+	}
+	if(now - s_shift.caseStartAt > kCaseTimeoutMs){
+		CloseCase(now, false, "timeout");
 		return;
 	}
 
@@ -1596,7 +1604,7 @@ UpdateCase(uint32 now)
 		if(s_shift.stoppedSince == 0)
 			s_shift.stoppedSince = now;
 		else if(now - s_shift.stoppedSince >= kStopHoldMs){
-			CloseCase(now, true);
+			CloseCase(now, true, onFoot ? "cornered on foot" : "cornered");
 			return;
 		}
 	}else{
@@ -1616,8 +1624,17 @@ StartCase(uint32 now)
 {
 	s_shift.spawnCarModel = kCaseCars[CGeneral::GetRandomNumberInRange(0, ARRAY_SIZE(kCaseCars))];
 	s_shift.spawnPedModel = MI_MALE01;
-	CStreaming::RequestModel(s_shift.spawnCarModel, 0);
-	CStreaming::RequestModel(s_shift.spawnPedModel, 0);
+	// REVC-49: STREAMFLAGS_PRIORITY, not a plain request.  CStreaming::Update
+	// drops every request that is still queued at the end of the frame
+	// unless it carries KEEP_IN_MEMORY or PRIORITY, and only one channel
+	// read starts per frame, so the ped dff and the car dff/txd/anim
+	// requests of a case were cancelled before they could load.  The case
+	// then sat in "case open" retrying every cooldown for as long as the
+	// shift lasted, and only spawned when the random car model happened to
+	// be loaded already by traffic.  Priority requests are kept in the
+	// queue and read first.
+	CStreaming::RequestModel(s_shift.spawnCarModel, STREAMFLAGS_PRIORITY);
+	CStreaming::RequestModel(s_shift.spawnPedModel, STREAMFLAGS_PRIORITY);
 	s_shift.spawnPending = true;
 	s_shift.spawnRequestAt = now;
 	COOP_LOG("WII coop: case open\n");
@@ -8485,6 +8502,46 @@ CCoopModes::GetPitchGoalPosition(int index, CVector &out)
 		return false;
 	out = s_pitch.goal[index];
 	return true;
+}
+
+bool
+CCoopModes::GetShiftTarget(int player, CVector &out, float *speed, CVector *forward,
+                            float *health, int *status)
+{
+	if(!s_shift.active || player < 0 || player >= NUMPLAYERS)
+		return false;
+	if(s_shift.suspectCar != nil){
+		out = s_shift.suspectCar->GetPosition();
+		if(speed != nullptr)
+			*speed = s_shift.suspectCar->GetMoveSpeed().Magnitude();
+		if(forward != nullptr)
+			*forward = s_shift.suspectCar->GetForward();
+		if(health != nullptr)
+			*health = s_shift.suspectCar->m_fHealth;
+		if(status != nullptr)
+			*status = (int)s_shift.suspectCar->GetStatus();
+		return true;
+	}
+	if(s_shift.suspectPed != nil){
+		CPed *ped = s_shift.suspectPed;
+		out = ped->GetPosition();
+		if(speed != nullptr)
+			*speed = ped->m_vecMoveSpeed.Magnitude();
+		if(forward != nullptr)
+			*forward = CVector(0.0f, 0.0f, 0.0f);
+		if(health != nullptr)
+			*health = ped->m_fHealth;
+		if(status != nullptr)
+			*status = (int)ped->m_nPedState;
+		return true;
+	}
+	return false;
+}
+
+uint32
+CCoopModes::GetShiftStreak(void)
+{
+	return s_shift.active ? s_shift.streak : 0;
 }
 
 bool

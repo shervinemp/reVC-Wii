@@ -233,6 +233,20 @@ public:
 	// (WiiPad.cpp) so an unattended run can fetch a crate and unload it.
 	static bool GetRunTarget(int player, CVector &out, bool &unloading);
 
+	// Where the cop shift's open case is: the suspect car, or the runner on
+	// foot once they are out of it.  `speed`, when given, receives the
+	// suspect's move speed; `forward`, when given, the vehicle's heading
+	// vector (zero on foot).  False when no case is open.  Used by the
+	// scripted seek's case step (WiiPad.cpp) so an unattended run can chase
+	// the suspect down.
+	static bool GetShiftTarget(int player, CVector &out, float *speed = nullptr,
+	                            CVector *forward = nullptr, float *health = nullptr,
+	                            int *status = nullptr);
+
+	// How many cases the open cop shift has caught in a row (its streak), or
+	// 0 when no shift is on.
+	static uint32 GetShiftStreak(void);
+
 	// The menu's shortcuts into the modes.  Each one teleports the party to a
 	// clear piece of the map and puts them in whatever the mode needs -- cars
 	// for the derby and Caddy football, a police car for the shift, boats for
