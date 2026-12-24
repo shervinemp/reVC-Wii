@@ -1323,7 +1323,7 @@ dance-final2:
 The 60 s round ran at the beach, all four players were placed on the 8 m
 floor (camera target 540,-1400), and a round with no input ended with no hits,
 no trophy, no pot and the mode off.  A round with chip hits and a winner has
-not been scripted under Dolphin.
+since been scripted under Dolphin in REVC-50 (66 hits, winner and payout).
 
 **Cops & robbers: validated end to end, including one case delivered.**  The
 cap run (`dolphin-revc46-cnr-final1.log`, `input-script-cnr.txt`, `autotest.txt`
@@ -1897,14 +1897,150 @@ The normalization replaces the exact 24-byte build stamp string (`Dec 24 2026
 08:43:18 UTC`) and the exact 40-byte `g_GIT_SHA1` string
 (`c2fd3528f9c9b9190dd3c00a556a614750304848`) with NUL bytes of the same length.
 
+### The dance-off with chip hits, and the chip that was never asked for (REVC-50)
+
+The dance-off had a completed round in REVC-46 but with 0 hits.  This run
+plays the chips: player 1 taps the prompt every 120 ms, and the round ends
+with 66 hits, a winner, a trophy and a payout.
+
+Setup: the debug build with `REVC_WII_MEMSET_GUARD=ON`, Dolphin hidden and
+muted (`Dolphin.exe -b -e build-wii/src/reVC.elf -u
+dolphin-profile-revc27`, profile `Config/Dolphin.ini` with `SIDevice0..3 = 6`,
+`Backend = No Audio Output`, `Muted = True`, `Volume = 0`, `ConfirmStop =
+False`, `WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`), `autotest.txt` on
+the SD image `4 140`, and `input-script.txt` =
+`input-script-dance-off-hits.txt` (SHA256
+`B1CC33D024AC99A74E3F1FAF22E75BDFE54E03EE62BD95A376E58FD2202FE829`).
+The two final runs were made with the debug build from commit
+`a22d0d5b9a5eded0db36ed0e97f692ef87f3333a` (`dol
+a22d0d5b9a5eded0db36ed0e97f692ef87f3333a   built Dec 24 2026 10:23:16 UTC`,
+`WII memguard: live (memset, _sbrk_r, _malloc_r wrapped)`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc50-run.ps1 -Name final1 -MaxSeconds 400
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc50-run.ps1 -Name final2 -MaxSeconds 400
+```
+
+**The defect: the prompt picker never offered the last free chip.**  In
+`DancePickPrompt` (`src/core/CoopModes.cpp`), after counting the free prompts
+it did:
+
+```cpp
+int pick = CGeneral::GetRandomNumberInRange(0, count - 1);
+```
+
+`CGeneral::GetRandomNumberInRange(low, high)` (`src/core/General.h`) returns
+`low + (high - low)*(GetRandomNumber()/float(MYRAND_MAX + 1))` truncated.
+`GetRandomNumber()` is in `0..MYRAND_MAX` (32767), so the factor is in
+`[0, 1)` and the high bound is never returned -- the same exclusive-high
+convention every other caller relies on (`GetRandomNumberInRange(0,
+ARRAY_SIZE(kCaseCars))` in the cop shift, for example).  With `count - 1`
+as the high bound:
+
+- with all three prompts free (`count = 3`), `pick` could only be 0 or 1:
+  **the nod (`DANCE_TWO`) was never asked for on a clean pad**;
+- with two free (`count = 2`), `pick` was always 0: only the first free
+  prompt was ever asked for;
+- with one free it was still 0, which hid the bug.
+
+The fix moves the choice into `src/core/DancePrompt.h`
+(`DancePickPromptFromRandom(free, randomValue, randomMax)`): the roll is
+count-wide, `(randomValue/(randomMax + 1))*count`, so a uniform value over
+`0..32767` covers all `count` prompts evenly.  `DancePickPrompt` now calls it
+with `CGeneral::GetRandomNumber()` and `MYRAND_MAX`, and `FinishDance` logs
+the round's prompts by kind:
+
+```
+WII coop: dance-off prompts jump=%d duck=%d nod=%d
+```
+
+The new host test `tests/wii_dance_prompt_test.cpp` checks every free mask and
+the boundaries of the roll over the whole `0..32767` range, including that
+the top roll chooses the nod and that all three prompts come up about a third
+of the time.
+
+**Scripted input support.**  `src/wii-port/WiiPad.cpp` gained the
+`taps <start_ms> <end_ms> <player> <period_ms> <on_ms> <buttons>` step (a
+repeating press) and the `dancehit <start_ms> <end_ms> <player> <period_ms>
+<on_ms>` step.  `dancehit` reads the chip currently shown to the player through
+the new `CCoopModes::GetDancePrompt(player)` and presses only that button
+(`Square` for jump, `LeftShock` for duck, `Triangle` for the nod), so the run
+plays the prompt the game actually asks for.  `input-script-dance-off-hits.txt`
+is the REVC-46 menu route plus `dancehit 29000 96000 1 120 30`.
+
+**Final runs.**  `dolphin-revc50-final1.log` and `dolphin-revc50-final2.log`
+were consecutive hidden muted runs of the same build and script; both exited 0
+and are identical in content (timestamps `24:07-24:43` and `25:04-25:42`).
+Complete mode lines from `final1` (`final2` the same, with its own timestamps):
+
+```
+24:07:169 dol a22d0d5b9a5eded0db36ed0e97f692ef87f3333a   built Dec 24 2026 10:23:16 UTC
+24:07:340 WII memguard: live (memset, _sbrk_r, _malloc_r wrapped)
+24:07:442 WII autotest: 4 player(s), 140 s of free roam, then quit
+24:08:380 WII input: script loaded, 24 steps
+24:08:397 WII coop: session on
+24:09:162 WII coop: player 2 in
+24:09:163 WII coop: player 3 in
+24:09:164 WII coop: player 4 in
+24:14:056 WII coop: menu minigame 4 armed
+24:14:098 WII coop: OCEAN BEACH venue at 540 -1400
+24:14:099 WII coop: lobby armed for mode 4
+24:15:318 WII coop: dance-off on
+24:15:334 WII input: step 23 (player 1) at t=29260
+24:16:632 WII coop: camera players=4 sep=11.3 spread=11.3 framing=0 dist=17.3 fov=74 clear=1.00 yaw=0 turn=0 lead=0.0 target=540,-1400,13 reticle=-0.00,0.00 frame=16ms
+24:31:533 WII coop: dance-off, 66 hits
+24:31:533 WII coop: dance-off prompts jump=94 duck=94 nod=108
+24:31:533 WII coop: player 1 has won 1 mode(s)
+24:31:533 WII coop: dance-off to player 1, +$1132
+24:32:627 WII coop: dance-off off (over)
+24:43:206 WII autotest: 140 s played, quitting
+24:43:206 WII game boot: exiting
+24:43:217 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+24:43:504 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Counts in each final log: `WII coop: dance-off on` 1, `WII coop: dance-off, 66
+hits` 1, `WII coop: dance-off prompts jump=94 duck=94 nod=108` 1, `WII coop:
+player 1 has won 1 mode(s)` 1, `WII coop: dance-off to player 1, +$1132` 1,
+`WII coop: dance-off off (over)` 1, `Invalid read` 0, `Invalid write` 0,
+`PANIC`/`CoreTiming.*assert` 0, exit code 0.  The 296 offered chips are 74
+beats times 4 players, and `nod=108` (over a third) is the direct evidence
+that the fixed picker offers the nod.  66 hits at $2 each is $132, plus the
+4-player pot $500 + 2*$250 = $1000, which is the `+$1132` logged.  The prompt
+sequence is random and the hit count depends on frame timing, but the two
+consecutive final runs produced identical counts (66 hits, jump=94 duck=94
+nod=108).
+
+**Host tests.**  Built with `g++ -std=c++17 -Wall -Wextra`; all seven tests
+exit 0: `wii_rc_result_test`, `wii_pitch_spot_test`, `wii_memguard_test`,
+`wii_venue_search_test`, `wii_run_target_test`, `wii_shift_chase_test` and
+the new `wii_dance_prompt_test` (prints `dance prompt tests: all passed`).
+
+**Release identity at REVC-50.**  Built from commit
+`a22d0d5b9a5eded0db36ed0e97f692ef87f3333a` with `REVC_WII_MEMSET_GUARD` OFF
+(`REVC_WII_MEMSET_GUARD:BOOL=OFF` in the release cache), 0 `__wrap_` symbols,
+no "WII memguard" string.  ELF 37,364,204 bytes; loadable segments: offset
+16128 size 4667664 and offset 4683808 size 760144 (5,427,808 bytes).  The
+converted DOL is 5,428,112 bytes (MD5 `5D9DB564AA7027D4C52D2B52A77320AF`,
+SHA256 `AA09D55D1E0126111F649017A03D5B50135E1FD04F00BF1FAD8DE755CBBF2389`).
+
+- raw ELF SHA256: `1c34b69653e34092bae1a006adc215ba6a9bc89a395f09466b0e6030e5e11a07`
+- raw loadable image SHA256: `874166c2f4672897e6cac50236e0be9351ff52ca9e9b5c27e7622b72b3459b3f`
+- **normalized loadable image SHA256: `c2593a99b0fd06c6509c4f5012dd1d0769feaf2269fbe08b8a76b2f64a28dc93`**
+
+The normalization replaces the exact 24-byte build stamp string (`Dec 24 2026
+10:22:02 UTC`) and the exact 40-byte `g_GIT_SHA1` string
+(`a22d0d5b9a5eded0db36ed0e97f692ef87f3333a`) with NUL bytes of the same length.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end
   to end in REVC-46 (dance-off with 0 hits; cops & robbers to the 300 s cap
   and one scripted delivery; toy race to its cap at STADIUM CAR PARK).  The
   smuggling run completed all three drops under fire in REVC-48.  The cop
-  shift took down a suspect and paid out in REVC-49.  Still without a completed
-  run: a dance-off with chip hits, and a cops & robbers match to three.
+  shift took down a suspect and paid out in REVC-49.  The dance-off completed
+  a full round with 66 chip hits, a winner and a payout in REVC-50.  Still
+  without a completed run: a cops & robbers match to three.
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
   would mean profiling inside the frame (streaming update vs model parsing),
   not changing the watchdog.

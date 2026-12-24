@@ -808,7 +808,7 @@ The final runs use the debug build from commit `9976f113` (`dol
   `input-script-dance-off.txt` (5 downs) and `autotest.txt` `4 140`:
   `dance-off on`, camera target `540,-1400,13` (the beach), `dance-off, 0 hits`,
   `dance-off, nobody hit a chip`, `dance-off off (over)`; no trophy or pot was
-  paid.  A round with chip hits and a winner was not scripted.
+  paid.  A round with chip hits and a winner was not scripted then; it was completed in REVC-50 (66 hits, winner and payout).
 - **Cops & robbers: validated end to end, including one case delivered.**
   `dolphin-revc46-cnr-final1.log` (`input-script-cnr.txt`, 6 downs, autotest
   `4 360`): `cops & robbers on` at OCEAN BEACH (540,-1400), `cops & robbers,
@@ -979,6 +979,67 @@ loadable image
 `7fd17e9742ca2e8b2f1347673599e192f3b57f17f64e24701587cda7e3ee61d1`,
 **normalized loadable image
 `6408761386aa582ccc6899ce154516ea65c228e0045dc601cb7e0897cc6eeaac`**.
+
+## REVC-50: the dance-off plays with chip hits, and the chip picker offers every prompt
+
+The last documented dance-off gap was a round with chip hits and a winner.
+It now completes end to end under hidden muted Dolphin: 66 hits, player 1
+wins, a trophy and a payout.  Full logs, commands and release hashes are in
+`DOLPHIN-DEBUGGING.md`, "The dance-off with chip hits, and the chip that was
+never asked for (REVC-50)".
+
+- **The chip picker could never ask for the nod.**  `DancePickPrompt` in
+  `src/core/CoopModes.cpp` called `CGeneral::GetRandomNumberInRange(0, count -
+  1)`.  That helper (`src/core/General.h`) returns `low + (high -
+  low)*(GetRandomNumber()/float(MYRAND_MAX + 1))` truncated, so its high
+  bound is never returned -- the convention every other caller relies on (the
+  cop shift asks for `(0, ARRAY_SIZE(kCaseCars))`).  With all three prompts
+  free (`count = 3`) the roll could only be 0 or 1, so the nod (`DANCE_TWO`)
+  was never offered on a clean pad; with two free (`count = 2`) only the first
+  free prompt was ever offered.  The choice now lives in
+  `src/core/DancePrompt.h` (`DancePickPromptFromRandom`), which maps the raw
+  random value over `0..MYRAND_MAX` across all `count` free prompts.  A
+  host test, `tests/wii_dance_prompt_test.cpp`, checks every free mask, the
+  roll boundaries and the full random range (including that the top roll
+  picks the nod).  `FinishDance` now also logs
+  `WII coop: dance-off prompts jump=%d duck=%d nod=%d`; the final runs show
+  `jump=94 duck=94 nod=108` (74 beats times 4 players).
+- **Scripted input support for a rhythm round.**  `src/wii-port/WiiPad.cpp`
+  gained the `taps <start_ms> <end_ms> <player> <period_ms> <on_ms>
+  <buttons>` step and the `dancehit <start_ms> <end_ms> <player> <period_ms>
+  <on_ms>` step; `CCoopModes::GetDancePrompt(player)` returns the chip a player
+  is being shown so `dancehit` presses only that button (jump = `Square`,
+  duck = `LeftShock`, the nod = `Triangle`).  `input-script-dance-off-hits.txt`
+  (SHA256
+  `B1CC33D024AC99A74E3F1FAF22E75BDFE54E03EE62BD95A376E58FD2202FE829`) is
+  the REVC-46 menu route plus `dancehit 29000 96000 1 120 30`.
+
+Final evidence (`dolphin-revc50-final1.log` and
+`dolphin-revc50-final2.log`, two consecutive hidden muted Dolphin runs of the
+debug build from `a22d0d5b`, `autotest.txt` `4 140`, both exit 0):
+`menu minigame 4 armed`, `OCEAN BEACH venue at 540 -1400`, `lobby armed for
+mode 4`, `dance-off on`,
+`WII input: step 23 (player 1) at t=29260`,
+`camera players=4 sep=11.3 ... target=540,-1400,13`,
+`WII coop: dance-off, 66 hits`,
+`WII coop: dance-off prompts jump=94 duck=94 nod=108`,
+`WII coop: player 1 has won 1 mode(s)`,
+`WII coop: dance-off to player 1, +$1132`,
+`WII coop: dance-off off (over)`, `WII autotest: 140 s played, quitting`,
+`WII game boot: exiting`, `ES: Close`, `Shutdown complete`; 0 `Invalid read`,
+0 `Invalid write`, 0 `PANIC`/`CoreTiming.*assert`.  The 66 hits at $2 each are
+$132 plus the 4-player pot of $1000, which is the logged `+$1132`.  Both
+final runs gave identical counts; the prompt sequence is random and the hit
+count depends on frame timing in general.  All seven host tests
+(`wii_rc_result_test`, `wii_pitch_spot_test`, `wii_memguard_test`,
+`wii_venue_search_test`, `wii_run_target_test`, `wii_shift_chase_test`,
+`wii_dance_prompt_test`) exit 0.  Release build from `a22d0d5b` with
+`REVC_WII_MEMSET_GUARD=OFF` and 0 `__wrap_` symbols: raw ELF SHA256
+`1c34b69653e34092bae1a006adc215ba6a9bc89a395f09466b0e6030e5e11a07`, raw
+loadable image
+`874166c2f4672897e6cac50236e0be9351ff52ca9e9b5c27e7622b72b3459b3f`,
+**normalized loadable image
+`c2593a99b0fd06c6509c4f5012dd1d0769feaf2269fbe08b8a76b2f64a28dc93`**.
 
 ## Not covered
 
