@@ -2032,6 +2032,227 @@ The normalization replaces the exact 24-byte build stamp string (`Dec 24 2026
 10:22:02 UTC`) and the exact 40-byte `g_GIT_SHA1` string
 (`a22d0d5b9a5eded0db36ed0e97f692ef87f3333a`) with NUL bytes of the same length.
 
+### Clearing the minigame arena (REVC-51)
+
+A minigame played in the middle of the city had the city in it: ordinary
+traffic and pedestrians stood inside the ring.  When one of the six arena
+modes starts, the ordinary vehicles and pedestrians inside its ring are now
+removed; the game's population manager keeps running and puts new ones back
+outside the ring and after the mode ends.
+
+**The rule.**  `src/core/ArenaClear.h` holds the shared rule, tested by the
+new host test `tests/wii_arena_clear_test.cpp`:
+
+- `ArenaClearRadius(mode)` (matching `CCoopModes::eMenuMode`, tied by
+  `static_assert`s in `CoopModes.cpp` lines 79-90): derby 14 m, RC race 16 m,
+  dance-off 8 m, cops & robbers 34 m, Caddy football 19.5 m, King of the Hill
+  12 m; cop shift and smuggling run 0 m (whole-city jobs, nothing cleared).
+- `ArenaInRing(x, y, cx, cy, r)`: 2D, centre and the edge itself inside.
+- `ArenaShouldRemoveVehicle(inRing, isModeVehicle, hasPlayer,
+  hasMissionOccupant, canBeDeleted)`: never a mode vehicle
+  (`MISSION_VEHICLE`, `PERMANENT_VEHICLE`, `CCoopModes::IsModeVehicle`), never
+  a player's vehicle, never a vehicle with a `MISSION_CHAR` / `UNK_CHAR`
+  occupant, and the engine's `CVehicle::CanBeDeleted()` must agree.
+- `ArenaShouldRemovePed(inRing, isPlayer, isMissionPed, inKeptVehicle,
+  canBeDeleted)`: never a player, never a mission ped, never anyone riding in a
+  kept vehicle, and `CPed::CanBeDeleted()` must agree.
+
+**The runtime seam** in `src/core/CoopModes.cpp`:
+
+- `ClearArena(centre, radius)` (line 1225) logs the before counts, walks
+  `CPools::GetVehiclePool()` and removes an allowed vehicle by taking out its
+  ordinary driver/passengers with `CPopulation::RemovePed`, then
+  `CCarCtrl::RemoveFromInterestingVehicleList`,
+  `CWorld::Remove`, `CWorld::RemoveReferencesToDeletedObject`, `delete`
+  (`~CVehicle` calls `CCarCtrl::UpdateCarCount`); then it walks
+  `CPools::GetPedPool()` and removes allowed peds with
+  `CPopulation::RemovePed` (`~CPed` calls `CPopulation::UpdatePedCount`).  It
+  logs `WII coop: arena cleared cars=%d peds=%d` and the after counts.
+- `ClearArenaForMode(mode, centre)` (line 1314) is called at the end of
+  `StartDerby` (3743), `StartPitch` (4593), `StartKothAt` (5223), `StartRc`
+  (5874), `StartDance` (6349) and `StartCnR` (6684) -- so it uses the final
+  ring centre for both the world-gesture path (through the lobby) and the menu
+  path (after the venue teleport), and a cancelled lobby leaves the world
+  untouched.
+- `ArenaModeEnded(now)` (line 1327), called from `EndDerby` (3922),
+  `EndPitch` (4769), `EndKoth` (5444), `EndRc` (5723), `EndDance` (6253) and
+  `EndCnR` (6605) logs the counters at mode end; `UpdateArenaRefill(now)`
+  (line 1336), called from `CCoopModes::Update` (line 8913), logs them again
+  5 s later (`kArenaRefillLogMs = 5000`, line 1185).  `CCoopModes::Init`
+  resets the arena state (line 8894).
+
+**Host tests.**  Built with `g++ -std=c++17 -Wall -Wextra`; all eight exit 0.
+The new test:
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_arena_clear_test.cpp -o arena_clear_test.exe
+./arena_clear_test.exe
+arena clear tests: all passed
+```
+
+The other seven (`wii_rc_result_test`, `wii_pitch_spot_test`,
+`wii_memguard_test`, `wii_venue_search_test`, `wii_run_target_test`,
+`wii_shift_chase_test`, `wii_dance_prompt_test`) also built and exited 0.
+
+**Dolphin setup and commands.**  Same 4-player setup as REVC-45..50: debug
+build with `REVC_WII_MEMSET_GUARD=ON`, hidden and muted Dolphin
+(`Dolphin.exe -b -e build-wii/src/reVC.elf -u dolphin-profile-revc27`, profile
+`Config/Dolphin.ini` with `SIDevice0..3 = 6`, `Backend = No Audio Output`,
+`Muted = True`, `Volume = 0`, `ConfirmStop = False`,
+`WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`), SD files patched in place
+with pyfatfs and restored afterwards.  The originals were restored and
+verified: `input-script.txt` 1088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt` 5 bytes `4 400` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+Runs were launched with
+`powershell -NoProfile -ExecutionPolicy Bypass -File
+C:/Users/sherv/AppData/Local/Temp/opencode/revc51-run.ps1 -Name <name>
+-MaxSeconds 400` (Start-Process `-WindowStyle Hidden`, 500 ms poll, stops only
+that child PID on a fault).  All four final logs were made with the build from
+code commit `044a91cea2474be389ee7d7650f6bd866c164a00`:
+
+```
+dol 044a91cea2474be389ee7d7650f6bd866c164a00   built Dec 24 2026 15:34:27 UTC
+WII memguard: live (memset, _sbrk_r, _malloc_r wrapped)
+```
+
+**Final runs of the existing dance-off route** (`input-script.txt` =
+`input-script-dance-off-hits.txt` SHA256
+`B1CC33D024AC99A74E3F1FAF22E75BDFE54E03EE62BD95A376E58FD2202FE829`,
+`autotest.txt` = `4 140`; `dolphin-revc51-final1.log` and
+`dolphin-revc51-final2.log`, both exit 0).  The OCEAN BEACH venue had nothing
+inside its 8 m ring at the start, so the clear logs 0/0; the mode plays the
+whole round, wins, ends, and logs the counters:
+
+```
+35:06:906 WII coop: dance-off on
+35:06:906 WII coop: arena before clear cars=9 peds=18 (traffic random=4 parked=1 mission=1 law=0, total peds=11)
+35:06:906 WII coop: arena cleared cars=0 peds=0
+35:06:907 WII coop: arena after clear cars=9 peds=18 (traffic random=4 parked=1 mission=1 law=0, total peds=11)
+35:06:974 WII input: step 23 (player 1) at t=29242
+35:30:986 WII coop: dance-off, 61 hits
+35:30:986 WII coop: dance-off prompts jump=110 duck=98 nod=88
+35:30:986 WII coop: player 1 has won 1 mode(s)
+35:30:986 WII coop: dance-off to player 1, +$1122
+35:32:545 WII coop: dance-off off (over)
+35:32:545 WII coop: arena at mode end cars=4 peds=4 (traffic random=0 parked=0 mission=1 law=0, total peds=0)
+35:34:649 WII coop: arena refilled cars=4 peds=4 (traffic random=0 parked=0 mission=1 law=0, total peds=0)
+35:49:878 WII autotest: 140 s played, quitting
+35:49:878 WII game boot: exiting
+35:49:894 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+35:50:328 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+`final2` has the same lines and counts with its own timestamps
+(`dance-off, 61 hits`, `jump=110 duck=98 nod=88`, `+$1122`, clear 0/0, end
+4/4, refill 4/4, exit 0).  Counts in each: `arena before clear` 1,
+`arena cleared cars=0 peds=0` 1, `arena after clear` 1, `arena at mode end`
+1, `arena refilled` 1, `Invalid read` 0, `Invalid write` 0,
+`PANIC`/`CoreTiming.*assert` 0, 1 `WII memguard` boot line, exit 0.  At the
+beach the pool drops to the party and the mode's mission car when the menu
+teleports them there (the distant city population is culled) and the beach has
+no ped path nodes in range, so the counters are stable (mission=1) rather than
+climbing.
+
+**The city run: the arena is actually cleared.**  `input-script-dance-off-city.txt`
+(SHA256
+`0e532dac6159f5b10830448b14a7a388d5d0fb78e466f5814853a69436a4645e`) lets
+the street populate for 40 s, has all four players duck together to nominate
+the dance-off, all four press A, and player 1 play the chips;
+`autotest.txt` = `4 160`; `dolphin-revc51-finalcity1.log`, exit 0:
+
+```
+38:48:719 WII coop: lobby armed for mode 4
+38:52:920 WII coop: dance-off on
+38:52:920 WII coop: arena before clear cars=9 peds=14 (traffic random=4 parked=1 mission=1 law=1, total peds=10)
+38:52:923 WII coop: arena cleared cars=1 peds=1
+38:52:924 WII coop: arena after clear cars=8 peds=13 (traffic random=4 parked=0 mission=1 law=1, total peds=10)
+39:45:579 WII coop: dance-off, 2 hits
+39:45:579 WII coop: dance-off prompts jump=133 duck=104 nod=0
+39:45:579 WII coop: player 1 has won 1 mode(s)
+39:45:580 WII coop: dance-off to player 1, +$1004
+39:49:793 WII coop: dance-off off (over)
+39:49:793 WII coop: arena at mode end cars=8 peds=14 (traffic random=4 parked=0 mission=1 law=0, total peds=10)
+39:53:922 WII coop: arena refilled cars=8 peds=13 (traffic random=4 parked=0 mission=1 law=0, total peds=9)
+40:27:204 WII autotest: 160 s played, quitting
+40:27:205 WII game boot: exiting
+40:27:312 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+40:28:036 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+The one car was the parked car (`parked` 1 -> 0, pool cars 9 -> 8) and the
+one ped was an ordinary pedestrian in the ring (pool peds 14 -> 13).  The
+mission car, the four players and the party's vehicles stayed.  `random` stayed
+4, the ped pool rose from 13 just after the clear to 14 at mode end (the
+population manager kept spawning during the round), and no counter went
+negative; exit 0, 0 `Invalid read`/`Invalid write`.
+
+**Another mode and the mode-vehicle protection.**  King of the Hill from the
+menu (`input-script-koth.txt`, `autotest.txt` `4 140`,
+`dolphin-revc51-finalkoth1.log`, exit 0):
+
+```
+41:19:384 WII coop: king of the hill on at -1524 -1135
+41:19:385 WII coop: arena before clear cars=9 peds=18 (traffic random=4 parked=1 mission=1 law=0, total peds=11)
+41:19:385 WII coop: arena cleared cars=0 peds=0
+41:19:385 WII coop: arena after clear cars=9 peds=18 (traffic random=4 parked=1 mission=1 law=0, total peds=11)
+41:19:387 WII coop: the party wall stands aside for the mode
+41:59:405 WII coop: player 1 has won 1 mode(s)
+41:59:405 WII coop: king of the hill to player 1, +$1000 (89990 ms held)
+42:01:927 WII coop: king of the hill off (over)
+42:01:927 WII coop: arena at mode end cars=5 peds=5 (traffic random=1 parked=0 mission=1 law=0, total peds=1)
+42:01:928 WII coop: the party wall is back
+42:04:827 WII coop: arena refilled cars=5 peds=5 (traffic random=1 parked=0 mission=1 law=0, total peds=1)
+42:05:139 WII autotest: 140 s played, quitting
+42:06:181 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Bloodring derby from the menu (`dolphin-revc51-derbymenu1.log`, exit 0) has
+four Bloodring Bangers and the party inside the 14 m ring at start and clears
+none of them:
+
+```
+45:14:325 WII coop: derby on
+45:14:326 WII coop: arena before clear cars=13 peds=17 (traffic random=4 parked=1 mission=5 law=0, total peds=11)
+45:14:327 WII coop: arena cleared cars=0 peds=0
+45:14:327 WII coop: arena after clear cars=13 peds=17 (traffic random=4 parked=1 mission=5 law=0, total peds=11)
+45:17:143 WII coop: derby round 1
+45:26:290 WII coop: derby off (forfeit)
+45:26:290 WII coop: arena at mode end cars=8 peds=4 (traffic random=4 parked=0 mission=5 law=0, total peds=0)
+45:29:731 WII coop: arena refilled cars=8 peds=4 (traffic random=4 parked=0 mission=5 law=0, total peds=0)
+46:25:384 WII autotest: 140 s played, quitting
+46:26:617 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+**Release identity at REVC-51.**  Built from code commit
+`044a91cea2474be389ee7d7650f6bd866c164a00` with `REVC_WII_MEMSET_GUARD`
+OFF (`REVC_WII_MEMSET_GUARD:BOOL=OFF` in the release cache), 0 `__wrap_`
+symbols, no "WII memguard" string.  Gate output
+(`revc44-release-gate.py build-wii-release/src/reVC.elf build-wii-release`):
+
+```
+file build-wii-release/src/reVC.elf bytes 37376428
+raw sha256 d3ca4e20b4e3189674541658a6f12347aa141494093c0fdc46a5f1f809af6ecf
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4669692 memsz=4669692 flags=5
+PT_LOAD[2] off=4685824 vaddr=0x80478000 filesz=760336 memsz=760336 flags=6
+PT_LOAD[3] off=6672 vaddr=0x80531a10 filesz=0 memsz=3947680 flags=6
+loadable bytes 5430028
+raw loadable sha256 58292e94b12d473664796e18a524ef3f31813f922b862aeb594067bf6aa78292
+stamp 'Dec 24 2026 15:34:27 UTC' git sha '044a91cea2474be389ee7d7650f6bd866c164a00'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 15:34:27 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '044a91cea2474be389ee7d7650f6bd866c164a00' -> NUL bytes
+normalized loadable sha256 e166d9e3636f69b1d79d55f4a07c75ce71c6f5116a00c48ca26019884a0dc677
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,430,288 bytes, MD5
+`3525F98B34C3A04BAB8C040BC230F72F`, SHA256
+`6F37C459AE93AD59387C83980BCF027CA013942536A3E4A591EB8CE8FAD7B195`.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end

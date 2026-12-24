@@ -468,6 +468,9 @@ design. What they found, and what was done about it.
   card on the screen is an interruption.
 - Nothing clears the arena of traffic or pedestrians, so a mode played in the
   middle of the city has the city in it. The police no longer come for it.
+  Settled since (REVC-51, below): when an arena mode starts, ordinary vehicles
+  and pedestrians inside its ring are removed, and the game's population
+  manager refills outside it and after it ends.
 - The pay'n'Spray and the bomb shop are player 1's, and the design says so.
   What it does not say is that the party is more than one person.
 - The arrest path still ends the hill, where the death path does not: the
@@ -1040,6 +1043,97 @@ loadable image
 `874166c2f4672897e6cac50236e0be9351ff52ca9e9b5c27e7622b72b3459b3f`,
 **normalized loadable image
 `c2593a99b0fd06c6509c4f5012dd1d0769feaf2269fbe08b8a76b2f64a28dc93`**.
+
+## REVC-51: the minigame arena is cleared of traffic and pedestrians
+
+The sixth-pass "Still to look at" item: a mode played in the middle of the
+city had the city in it.  When one of the six arena modes starts, the ordinary
+vehicles and pedestrians inside its ring are removed; the game's population
+manager keeps running and puts new ones back outside the ring and after the
+mode ends.  Full logs, commands and release hashes are in
+`DOLPHIN-DEBUGGING.md`, "Clearing the minigame arena (REVC-51)".
+
+- **The rule lives in `src/core/ArenaClear.h`, host-tested in
+  `tests/wii_arena_clear_test.cpp`.**  `ArenaClearRadius(mode)` returns the
+  mode's own ring: Bloodring derby `kDerbyRadius` 14 m, toy race `kRcRadius`
+  16 m, dance-off `kDanceFloor` 8 m, cops & robbers `kCnRArena` 34 m, Caddy
+  football `kPitchRingRadius` 19.5 m, King of the Hill `kKothRadius` 12 m.
+  The cop shift and the smuggling run are whole-city jobs with no ring and
+  clear nothing (radius 0).  `ArenaInRing(x, y, ...)` is a 2D circle with the
+  centre and the edge itself inside.  `ArenaShouldRemoveVehicle` removes a
+  vehicle only when it is inside the ring, is not a mode vehicle
+  (`MISSION_VEHICLE`, `PERMANENT_VEHICLE`, `CCoopModes::IsModeVehicle`), is not
+  a player's vehicle (occupied or being entered), has no `MISSION_CHAR` /
+  `UNK_CHAR` occupant, and `CVehicle::CanBeDeleted()` agrees.
+  `ArenaShouldRemovePed` removes a ped only when it is inside the ring, is not
+  a player, is not a `MISSION_CHAR` / `UNK_CHAR` ped, is not riding in a kept
+  vehicle, and `CPed::CanBeDeleted()` agrees.
+- **Code seams in `src/core/CoopModes.cpp`.**  `ClearArena(centre, radius)`
+  (line 1225) logs the before counts, walks the vehicle pool and then the ped
+  pool, removes only what the rule allows through `CPopulation::RemovePed` and
+  `CWorld::Remove` + `CWorld::RemoveReferencesToDeletedObject` + `delete` (the
+  engine's destructors, so `CCarCtrl::UpdateCarCount` and
+  `CPopulation::UpdatePedCount` keep the counters exact), logs
+  `WII coop: arena cleared cars=%d peds=%d` and the after counts.
+  `ClearArenaForMode(mode, centre)` (line 1314) maps the mode to its ring;
+  `ArenaModeEnded(now)` (line 1327) logs the counters when the mode turns off
+  and `UpdateArenaRefill(now)` (line 1336, called from `CCoopModes::Update` at
+  line 8913) logs them again 5 s later.  `static_assert`s at lines 79-90 tie
+  the helper's mode numbers to `CCoopModes::eMenuMode`.  The clear is called at
+  the end of `StartDerby`, `StartPitch`, `StartKothAt`, `StartRc`, `StartDance`
+  and `StartCnR`, so it uses the final ring centre on both the world-gesture
+  path (through the lobby) and the menu path (after the venue teleport), and a
+  cancelled or timed-out lobby leaves the world untouched.  The end of each of
+  those six modes calls `ArenaModeEnded`; `CCoopModes::Init` resets the arena
+  state.
+- **What the final runs showed.**  The two consecutive final runs of the
+  existing dance-off route (`input-script-dance-off-hits.txt`, `autotest.txt`
+  `4 140`, debug build from `044a91ce`) start, clear (0 cars, 0 peds at the
+  empty Ocean Beach venue), play the whole round with 61 hits, player 1 wins
+  and gets +$1,132, then end and log the counters at mode end and 5 s later;
+  both exit 0 with 0 `Invalid read` / `Invalid write`.
+- **The city run cleared the parked car and one pedestrian, and the mode then
+  played normally.**  The gesture-started dance-off in the city
+  (`input-script-dance-off-city.txt`, `autotest.txt` `4 160`,
+  `dolphin-revc51-finalcity1.log`) logged
+  `WII coop: dance-off on`,
+  `WII coop: arena before clear cars=9 peds=14 (traffic random=4 parked=1 mission=1 law=1, total peds=10)`,
+  `WII coop: arena cleared cars=1 peds=1`,
+  `WII coop: arena after clear cars=8 peds=13 (traffic random=4 parked=0 mission=1 law=1, total peds=10)`,
+  `WII coop: dance-off, 2 hits`, `WII coop: dance-off to player 1, +$1004`,
+  `WII coop: dance-off off (over)`,
+  `WII coop: arena at mode end cars=8 peds=14 (traffic random=4 parked=0 mission=1 law=0, total peds=10)`,
+  `WII coop: arena refilled cars=8 peds=13 (traffic random=4 parked=0 mission=1 law=0, total peds=9)`.
+  The removed vehicle was the parked one (`parked` 1 -> 0); random traffic
+  stayed at 4 and the ped pool went from 13 to 14 during the round (the
+  population manager spawned a ped after the clear).  Exit 0.
+- **Another mode and the mode-vehicle protection.**  King of the Hill from the
+  menu (`input-script-koth.txt`, `dolphin-revc51-finalkoth1.log`) logged
+  `WII coop: arena before clear cars=9 peds=18 (traffic random=4 parked=1 mission=1 law=0, total peds=11)`,
+  `WII coop: arena cleared cars=0 peds=0` on the empty airport apron, completed
+  the 90 s round (`WII coop: king of the hill to player 1, +$1000 (89990 ms held)`),
+  and ended with `WII coop: king of the hill off (over)` and the end/refill
+  logs; exit 0.  The Bloodring derby from the menu
+  (`dolphin-revc51-derbymenu1.log`) has four Bloodring Bangers plus the party
+  inside the 14 m ring at start and logged
+  `WII coop: arena before clear cars=13 peds=17 (traffic random=4 parked=1 mission=5 law=0, total peds=11)`
+  and `WII coop: arena cleared cars=0 peds=0`: the mode's loaners and the
+  party's peds were left alone.  Exit 0.
+- **Host tests.**  All eight pass, including the new
+  `tests/wii_arena_clear_test.cpp` (`arena clear tests: all passed`).
+  Compiled with `g++ -std=c++17 -Wall -Wextra`.
+
+Release identity at REVC-51, built from code commit `044a91ce` with
+`REVC_WII_MEMSET_GUARD=OFF`, 0 `__wrap_` symbols and no "WII memguard" string:
+ELF 37,376,428 bytes, raw ELF SHA256
+`d3ca4e20b4e3189674541658a6f12347aa141494093c0fdc46a5f1f809af6ecf`;
+raw loadable image SHA256
+`58292e94b12d473664796e18a524ef3f31813f922b862aeb594067bf6aa78292`;
+**normalized loadable image SHA256
+`e166d9e3636f69b1d79d55f4a07c75ce71c6f5116a00c48ca26019884a0dc677`**
+(5,430,028 bytes); converted DOL 5,430,288 bytes, MD5
+`3525F98B34C3A04BAB8C040BC230F72F`, SHA256
+`6F37C459AE93AD59387C83980BCF027CA013942536A3E4A591EB8CE8FAD7B195`.
 
 ## Not covered
 
