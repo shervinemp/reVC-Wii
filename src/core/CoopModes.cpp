@@ -25,6 +25,7 @@
 #include "PathFind.h"
 #include "Ped.h"
 #include "PitchSpot.h"
+#include "RcResult.h"
 #include "PedPlacement.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
@@ -686,7 +687,13 @@ struct MenuVenue
 	float heading;
 	const char *name;
 };
-const MenuVenue kAirportMenu = { CVector(-1540.0f, -1110.0f, 14.0f), 0.0f, "AIRPORT APRON" };
+// REVC-45: this used to be (-1540,-1110).  A menu-started toy race that fell
+// back to the airport put player 3 at (-1544,-1104), on the ap_gatesA jet
+// bridge (model 868) 2 m above the apron: the log read "rc car 3 at -1544
+// -1104 16" while the other three toys were at z 14.  The shared square is now
+// the cleared apron square south of the terminal gates that REVC-44 verified
+// for Caddy football (ground 13.83, whole 19.5 m ring clear of map collision).
+const MenuVenue kAirportMenu = { CVector(-1524.0f, -1135.0f, 14.0f), 0.0f, "AIRPORT APRON" };
 // The airport apron is the one piece of ground guaranteed to be wide, flat and
 // clear of traffic; the old point was a roadway in Vice Point.  The world
 // gesture still uses the nearest clear patch to wherever the party stands.
@@ -710,13 +717,15 @@ const MenuVenue kDerbyMenu = kAirportMenu;
 // airport apron is the documented flat venue for vehicle modes.
 //
 // REVC-44: Caddy football gets its own square on the open apron south of the
-// terminal gates.  The shared kAirportMenu (-1540,-1110) is only 27 m from
+// terminal gates.  The shared kAirportMenu (-1540,-1110) was only 27 m from
 // the ap_gatesA jet bridge (model 868, world x -1545.32..-1494.48, y
 // -1107.62..-922.00), so ResolveMenuVenue's ring search settled on
 // (-1524.3,-1090.5) and the pitch centre (-1520.3,-1090.5) landed on the
 // bridge's south wall.  This square is flat apron (ground 13.83) and its
 // whole 19.5 m ring is clear of every map collision; the loaners spawn 4 m
 // to the right of their peds, so the pitch centre comes out at (-1520,-1135).
+// REVC-45: this is now kAirportMenu's square too, so the airport fallback
+// places every mode on the same cleared ground.
 const MenuVenue kCaddyMenu = { CVector(-1524.0f, -1135.0f, 14.0f), 0.0f, "AIRPORT APRON" };
 const MenuVenue kRcMenu = kStadiumMenu;
 const CVector kShiftMenuBase = kAirportMenu.pos;
@@ -5741,26 +5750,33 @@ UpdateRc(uint32 now)
 	// stranded on foot, kept it alive for ever.  Whoever is furthest round
 	// the gates takes it.
 	if(now - s_rc.startAt >= kRcMatchCapMs){
-		int best = -1;
-		int bestProgress = -1;
+		// A tie is not a win for player 1, and a race nobody moved in is not
+		// a race: it used to hand the full pot and the trophy to player 1
+		// with every racer still at gate 0 (REVC-45).  Same rule as the
+		// other matches: a unique best above zero wins, a shared best above
+		// zero draws the pot, and nobody past the first gate pays nothing.
+		int progress[NUMPLAYERS];
 		for(int i = 0; i < NUMPLAYERS; i++){
-			if(s_rc.nextGate[i] < 0)
-				continue;
-			const int progress = s_rc.lap[i]*kRcGates + s_rc.nextGate[i];
-			if(progress > bestProgress){
-				bestProgress = progress;
-				best = i;
-			}
+			progress[i] = s_rc.nextGate[i] < 0 ? -1 :
+				s_rc.lap[i]*kRcGates + s_rc.nextGate[i];
 		}
-		if(best >= 0){
-			s_rc.winner = best;
-			CCoopModes::AwardTrophy(best);
+		const RcTimeCapResult result = RcResultAtTimeCap(progress, NUMPLAYERS);
+		s_rc.winner = result.winner;
+		s_resultPot = 0;
+		if(result.pay){
 			s_resultPot = PotFor(kRcPot, PlayersPresent());
 			CWorld::Players[CWorld::PlayerInFocus].m_nMoney += s_resultPot;
 		}
+		if(result.winner >= 0){
+			CCoopModes::AwardTrophy(result.winner);
+			COOP_LOG("WII coop: rc race over on time, player %d wins, +$%d\n",
+			         result.winner + 1, s_resultPot);
+		}else if(result.pay)
+			COOP_LOG("WII coop: rc race over on time, draw, +$%d\n", s_resultPot);
+		else
+			COOP_LOG("WII coop: rc race over on time, nobody raced\n");
 		s_rc.finished = true;
 		s_rc.finishAt = now + kRcLingerMs;
-		COOP_LOG("WII coop: rc race over on time, +$%d\n", s_resultPot);
 		return;
 	}
 	for(int i = 0; i < NUMPLAYERS; i++){
