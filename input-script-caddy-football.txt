@@ -29,11 +29,10 @@
 25500 150 1 down
 26500 200 1 a
 #
-# REVC-38: repeated capped seeks at goal1.  The pitch setup re-places the car
-# behind the RESET ball after every goal (and every stuck reset), so each seek
-# is a fresh push - enough to score twice in one match if the aim holds.
-seek 35000 1 -1520.3 -1076.5 2 15000
-seek 52000 1 -1520.3 -1076.5 2 15000
-seek 69000 1 -1520.3 -1076.5 2 15000
-seek 86000 1 -1520.3 -1076.5 2 15000
-seek 103000 1 -1520.3 -1076.5 2 15000
+# REVC-43: chase the ball.  The pitch re-places the car behind the ball on
+# the ball-to-goal line after every goal and stuck reset, and the reset now
+# seats the ball properly; a seek that follows the ball keeps pushing it at
+# goal 1 instead of stopping at one fixed point.  It never arrives and runs
+# to the end of the run.
+seekball 35000 1 99999
+                                                                 

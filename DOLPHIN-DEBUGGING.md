@@ -632,6 +632,104 @@ one goal or none, the last one "off (session)" after 1-0.  The reset is
 playable (the ball sits free at spot 1), but the scripted car delivers no
 second push.
 
+### The reset ball, the steering sign, and a won match (REVC-40 trace, REVC-43 fixes)
+
+REVC-40 added a once-a-second pitch trace that runs through the whole match,
+the 2 s goal gate included: ball and car position/speed, ball height, struck
+and safe flags, car-ball distance, ball-to-goal distances, touch, score,
+spot shift, and the scripted seek's target/arrived/active state.  With it,
+and with the exact runs in
+`dolphin-profile-revc27/Logs/dolphin-revc43-run*.log`, the causes of "no
+second goal" are:
+
+- **The reset ball was always seated wrong.**  `ResetPitchBall` put the
+  Caddy's origin on the ground with no centre-of-mass offset and no
+  clearance, while `SpawnPitchBall` adds both.  The reset ball was buried,
+  reported `stuck 1 safe 0` and vibrated at 0.02 speed.  It now uses the same
+  seat as the spawn (base offset + 0.3 m) and `Teleport`, so it is
+  re-registered with the world.  After a reset the trace shows `stk 0 safe 1`,
+  z settling from 14.83 to 14.47.
+- **The stuck timer never expired for a vibrating ball.**  A REVC-40 edit
+  restarted the still timer whenever ball speed was over 0.01, so a ball
+  wedged against the world at 0.02-0.08 never timed out (run 4: 11 s and
+  more at `still 0 stk 1`).  It is back to the displacement rule alone (no
+  1 m of travel in 6 s).  A ball with no player car within 12 m is parked,
+  not wedged, and does not advance the spot cycle.
+- **Every goal threw players 2-4 out of their cars.**  The teleport that
+  places player 1's car behind the ball looked to `CCoop` like "player 1 was
+  moved": the log of run 3 shows `player 2 out (player 1 was moved)` ...
+  `player 2 in (riding along)`, and players 3 and 4 end up on foot (`veh=0`).
+  `PlacePitchCarBehindBall` now calls `CCoop::ClearTeleportWatch()` like the
+  menu placement does.  Runs 11 and 12 have no `out`/`in` lines after goals.
+- **The scripted seek steered with the wrong sign.**  The default was
+  `s_turnSign = 1`, but the game computes
+  `m_fSteerInput += (-GetSteeringLeftRight()/128.0f - ...)`, so a positive
+  stick value lowers the heading.  Only a `calibrate` step would have flipped
+  it, and no script has one.  Run 10's log shows the error growing from -118
+  to -155 degrees with steer -100.  The default is now -1; this is why every
+  earlier run made wide loops after an overshoot.
+- **The scripted seek now has a ball-following step.**
+  `seekball <start_ms> <player> [max_ms]` targets the football every frame:
+  line up 6 m behind the ball on the ball-to-goal line, then drive through
+  the ball at its own speed plus 0.05 (max 0.3) while lined up, and turn at
+  0.1-0.2 otherwise.  The turn direction is held at the +-180 degree boundary
+  (run 5 oscillated between +180 and -180 with steer flipping every frame).
+  `input-script-caddy-football.txt` uses one `seekball 35000 1 99999`.
+- The pitch trace also prints the position of each entity the ball is
+  colliding with.
+
+Measured results, final build, two consecutive hidden Dolphin runs (4-player
+autotest, 200 s, 4P Caddy football started from the menu route):
+
+```
+run 11 (ELF banner: dol 06c1dfc8...-dirty   built Dec 23 2026 19:15:22 UTC)
+16:12:036 N[OSREPORT]: WII coop: caddy football on (4 players)
+16:16:802 N[OSREPORT]: WII coop: pitch goal to team 1 (score 1-0)
+16:19:763 N[OSREPORT]: WII coop: pitch goal to team 1 (score 2-0)
+16:23:151 N[OSREPORT]: WII coop: pitch goal to team 1 (score 3-0)
+16:23:152 N[OSREPORT]: WII coop: player 1 has won 1 mode(s)
+16:23:152 N[OSREPORT]: WII coop: player 3 has won 1 mode(s)
+16:23:152 N[OSREPORT]: WII coop: caddy football to team 1, +$1000
+16:24:804 N[OSREPORT]: WII coop: caddy football off (over)
+run 12 (same ELF, same session after another boot)
+18:36:167 N[OSREPORT]: WII coop: caddy football on (4 players)
+18:41:664 N[OSREPORT]: WII coop: pitch goal to team 1 (score 1-0)
+18:44:924 N[OSREPORT]: WII coop: pitch goal to team 1 (score 2-0)
+18:50:452 N[OSREPORT]: WII coop: pitch goal to team 1 (score 3-0)
+18:50:452 N[OSREPORT]: WII coop: player 1 has won 1 mode(s)
+18:50:453 N[OSREPORT]: WII coop: player 3 has won 1 mode(s)
+18:50:453 N[OSREPORT]: WII coop: caddy football to team 1, +$1000
+18:52:070 N[OSREPORT]: WII coop: caddy football off (over)
+```
+
+Push speeds at the trace samples just before each goal: run 11 ball 0.176 /
+0.191 / 0.057 with car 0.163 / 0.188 / 0.072; run 12 ball 0.129 / 0.163 /
+0.146 with car 0.107 / 0.155 / 0.139.  The goal radius is 4.5 m; the pushes
+were aimed from the ball-to-goal line and entered it at ball-to-goal
+distances of 5.0 / 7.3 / 5.2 m (run 11) and 5.1 / 8.0 / 5.5 m (run 12) on
+the previous sample.
+
+Remaining: the exact pitch centre spot (-1520.3, -1090.5) at the airport is
+obstructed -- the ball sits at z 14.83 instead of 14.47, `stk 1 safe 0`,
+colliding with map model 868 (`ap_gatesA`) -- so every kickoff and every
+post-goal reset waits for the 6 s stuck reset, which moves the ball to spot 1
+(-1515.3, -1090.5) where it settles and rolls.  A vertical line-of-sight
+probe from 1.5 m to 0.1 m above the ground returned clear there, so the
+obstruction is something the LOS query does not see.
+
+Release identity: with `REVC_WII_MEMSET_GUARD` OFF (the default), the release
+ELF has no debug wrappers (0 `__wrap_` symbols, no "WII memguard" string).
+Its loadable image, normalized for the build stamp and git SHA strings, is
+SHA256 `228bf764c6e18c20159b02d75672b550e50d9996d0c86fa5b0206233aa5b350b`
+(the raw ELF hash also carries the commit's own SHA string, so it changes
+with the commit; the normalized image does not).  The rebuilt 06c1dfc8 baseline
+normalizes to `8c5c0126964d4af8307d7626a50b55880f1a515fde060a92e0a9dceae418d770`;
+it differs because REVC-43 changes game code, not the guard: the functions
+whose code sizes changed are ApplySeek, PlacePitchCarBehindBall,
+ResetPitchBall, UpdatePitch, loadInputScript, WiiPadScriptedInput,
+WiiPadSeekStatus, the two new getters, and a few link-order-dependent
+libstdc++ facet shims.
+
 ## What remains
 
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it

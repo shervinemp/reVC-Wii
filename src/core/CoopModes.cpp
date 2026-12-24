@@ -3966,7 +3966,17 @@ ResetPitchBall(void)
 	const float ground = CWorld::FindGroundZFor3DCoord(pos.x, pos.y, pos.z + 2.0f, &found);
 	if(found)
 		pos.z = ground;
-	s_pitch.ball->SetPosition(pos);
+	// REVC-43: the same seat as SpawnPitchBall.  A reset ball put with its
+	// origin ON the ground is buried by the model's centre-of-mass height:
+	// it comes back "stuck 1 safepos 0", vibrates in place and no push moves
+	// it -- which is why no second goal could follow the first.  Teleport
+	// also re-registers the car with the world, which a bare SetPosition
+	// does not.
+	pos.z += s_pitch.ball->GetDistanceFromCentreOfMassToBaseOfModel();
+#ifdef WII_PITCH_FIX_WHEELCONTACT
+	pos.z += 0.3f;
+#endif
+	s_pitch.ball->Teleport(pos);
 	// A ball that has just been put back is not stuck: the clock starts again
 	// where it is.
 	s_pitch.ballStillSince = 0;
@@ -4302,6 +4312,12 @@ PlacePitchCarBehindBall(void)
 	car->UpdateRwFrame();
 	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
 	car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
+	// REVC-43: this is a mode placement, not someone being moved across the
+	// map.  Without clearing the co-op teleport watch the party regroup takes
+	// every goal as "player 1 was moved" and pulls players 2-4 out of their
+	// cars (player 2 ends up riding along, players 3-4 on foot) -- so a
+	// four-player pitch had only one driver left after the first goal.
+	CCoop::ClearTeleportWatch();
 	COOP_LOG("WII coop dbg: pitch car behind the ball at %.1f %.1f facing %.0f (seat %d: %.1f/%.1f, ground %.2f)\n",
 	         spot.x, spot.y, toBall.Heading()*180.0f/PI, seat,
 	         kSeats[seat][0], kSeats[seat][1], ground);
@@ -4408,16 +4424,27 @@ PitchTrace(uint32 now, CVehicle *ball)
 	         now, gate, s_pitch.teamScore[0], s_pitch.teamScore[1],
 	         s_pitch.lastTouch, s_pitchBallShift, s_pitchCarPlaced ? 1 : 0,
 	         seekActive ? 1 : 0, seekArrived ? 1 : 0, seekDistance, seekX, seekY);
-	COOP_LOG("WII pitch trace: ball %.2f %.2f v %.3f still %u stk %d | car %.2f %.2f v %.3f db %.1f dg0 %.1f dg1 %.1f\n",
-	         ball->GetPosition().x, ball->GetPosition().y, ball->GetMoveSpeed().Magnitude(),
+	COOP_LOG("WII pitch trace: ball %.2f %.2f %.2f v %.3f still %u stk %d safe %d | car %.2f %.2f v %.3f db %.1f dg0 %.1f dg1 %.1f\n",
+	         ball->GetPosition().x, ball->GetPosition().y, ball->GetPosition().z,
+	         ball->GetMoveSpeed().Magnitude(),
 	         s_pitch.ballStillSince != 0 ? now - s_pitch.ballStillSince : 0,
-	         ball->bIsStuck ? 1 : 0,
+	         ball->bIsStuck ? 1 : 0, ball->bIsInSafePosition ? 1 : 0,
 	         car != nil ? car->GetPosition().x : 0.0f,
 	         car != nil ? car->GetPosition().y : 0.0f,
 	         car != nil ? car->GetMoveSpeed().Magnitude() : -1.0f,
 	         car != nil ? (car->GetPosition() - ball->GetPosition()).Magnitude2D() : -1.0f,
 	         (ball->GetPosition() - s_pitch.goal[0]).Magnitude2D(),
 	         (ball->GetPosition() - s_pitch.goal[1]).Magnitude2D());
+	// What the ball is touching, and where those things are: the model index
+	// alone could not be matched to the map in REVC-40/41.
+	for(int k = 0; k < ball->m_nCollisionRecords && k < 4; k++){
+		CEntity *hit = ball->m_aCollisionRecords[k];
+		if(hit == nil)
+			continue;
+		COOP_LOG("WII pitch trace: ball hits model %d at %.1f %.1f %.1f\n",
+		         (int)hit->GetModelIndex(), hit->GetPosition().x, hit->GetPosition().y,
+		         hit->GetPosition().z);
+	}
 }
 #endif
 
@@ -4525,10 +4552,7 @@ UpdatePitch(uint32 now)
 	if(s_pitch.ballStillSince == 0){
 		s_pitch.ballStillSince = now;
 		s_pitch.ballStillPos = ball->GetPosition();
-	}else if((ball->GetPosition() - s_pitch.ballStillPos).Magnitude2D() > 1.0f ||
-	         ball->GetMoveSpeed().Magnitude2D() > 0.01f){
-		// A ball that is still moving is not stuck, even if it has not made a
-		// whole metre yet: a slow push used to be reset as stuck mid-roll.
+	}else if((ball->GetPosition() - s_pitch.ballStillPos).Magnitude2D() > 1.0f){
 		s_pitch.ballStillPos = ball->GetPosition();
 		s_pitch.ballStillSince = now;
 	}else if(now - s_pitch.ballStillSince > kPitchStuckMs){
@@ -8249,6 +8273,26 @@ bool
 CCoopModes::IsPitchBall(const CVehicle *vehicle)
 {
 	return vehicle != nil && vehicle == s_pitch.ball;
+}
+
+bool
+CCoopModes::GetPitchBallPosition(CVector &out, float *speed)
+{
+	if(!s_pitch.active || s_pitch.ball == nil)
+		return false;
+	out = s_pitch.ball->GetPosition();
+	if(speed != nullptr)
+		*speed = s_pitch.ball->GetMoveSpeed().Magnitude();
+	return true;
+}
+
+bool
+CCoopModes::GetPitchGoalPosition(int index, CVector &out)
+{
+	if(!s_pitch.active || index < 0 || index >= 3)
+		return false;
+	out = s_pitch.goal[index];
+	return true;
 }
 
 bool

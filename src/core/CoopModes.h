@@ -214,6 +214,15 @@ public:
 	// anybody may enter or steal.
 	static bool IsPitchBall(const CVehicle *vehicle);
 
+	// Where the football is, when a Caddy football match is running.  Returns
+	// false when there is no ball.  Used by the scripted seek's ball-chasing
+	// step (WiiPad.cpp) so an unattended run can push the ball after a reset.
+	// `speed`, when given, receives the ball's move speed.
+	static bool GetPitchBallPosition(CVector &out, float *speed = nullptr);
+
+	// Where goal `index` (0 or 1 on a two-goal pitch) is, while a match runs.
+	static bool GetPitchGoalPosition(int index, CVector &out);
+
 	// The menu's shortcuts into the modes.  Each one teleports the party to a
 	// clear piece of the map and puts them in whatever the mode needs -- cars
 	// for the derby and Caddy football, a police car for the shift, boats for

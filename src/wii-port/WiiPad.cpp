@@ -10,6 +10,7 @@
 #include "common.h"
 #include "Camera.h"
 #include "Coop.h"
+#include "CoopModes.h"
 #include "ControllerConfig.h"
 #include "Frontend.h"
 #include "ModelIndices.h"
@@ -2362,12 +2363,15 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 //   <start_ms> <duration_ms> <player> <buttons> [stickX stickY]
 //   calibrate <start_ms> <player>
 //   seek <start_ms> <player> <targetX> <targetY> [tolerance] [max_ms]
+//   seekball <start_ms> <player> [max_ms]
 //
 // The first form sets buttons and an optional stick (percent) for a time.
 // calibrate measures, in a car, which raw stick direction drives forward and
 // which turns the heading up, and logs the table once.  seek drives a player
 // towards a world point every frame (gas plus steer towards it) and logs the
-// distance once a second.  Player 1..4 is the lead and the partners, times
+// distance once a second.  seekball is seek with the Caddy football as its
+// target every frame: it never arrives and keeps pushing the ball wherever
+// the mode has put it.  Player 1..4 is the lead and the partners, times
 // start at the first frame the game is playing, and '#' starts a comment.
 
 #define WII_SCRIPTED_INPUT 1
@@ -2376,7 +2380,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL };
 
 struct ScriptedStep
 {
@@ -2417,8 +2421,15 @@ SeekStatus s_seekStatus[4];
 
 // Measured by calibrate: +1 when a positive stick value drives the car forward
 // (drive) and when it raises the heading (turn).
+//
+// REVC-43: the turn default is -1, not +1.  The game takes the steering as
+// `m_fSteerInput += (-LeftStickX/128.0f - ...)` (CAutomobile::ProcessControl)
+// and turns the heading by +m_fSteerAngle, so a POSITIVE stick value lowers
+// the heading.  A script without a calibrate step (all of them) used +1 and
+// steered away from its target: run 10's log shows error -118 deg growing to
+// -155 deg with steer -100.  calibrate still overrides this when it runs.
 int s_driveSign = 1;
-int s_turnSign = 1;
+int s_turnSign = -1;
 
 int
 PadForPlayer(int player)
@@ -2524,15 +2535,65 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
 	CVehicle *veh = (ped != nullptr && ped->bInVehicle) ? ped->m_pMyVehicle : nullptr;
 	const float speed = veh != nullptr ? veh->GetMoveSpeed().Magnitude() : 0.0f;
-	const CVector delta(step.targetX - pos.x, step.targetY - pos.y, 0.0f);
+	// REVC-43: a ball-chasing seek targets the Caddy football wherever the
+	// mode has put it (after a goal or a stuck reset), so the car keeps
+	// pushing the ball instead of driving to one fixed point and stopping.
+	float targetX = step.targetX;
+	float targetY = step.targetY;
+	float ballSpeed = 0.0f;
+	bool seekBallLinedUp = false;
+	if(step.kind == SCRIPT_SEEKBALL){
+		CVector ball;
+		if(!CCoopModes::GetPitchBallPosition(ball, &ballSpeed))
+			return;
+		// Push the ball towards goal 1: line up on the ball-to-goal line
+		// behind the ball, then dribble it towards the goal centre.
+		//
+		// Targets and speeds came from the runs:
+		//  - Aiming 4 m beyond the ball slid the car round its side (run 5).
+		//  - Aiming at the ball with a fixed 0.22 cap let the car accelerate
+		//    past the ball to the east (run 9: car 0.164, ball 0.129) and the
+		//    ball rolled almost due north, stopping 4.6 m from the goal centre
+		//    -- 0.1 m outside the 4.5 m radius.
+		// So while lined up the target is the ball and the speed is matched to
+		// the ball's own speed plus a small margin: the car stays behind it
+		// and keeps pushing instead of overtaking it.  When the car has
+		// drifted off the line it goes back to the approach point first.
+		CVector push(0.0f, 1.0f, 0.0f);
+		CVector goal;
+		const bool haveGoal = CCoopModes::GetPitchGoalPosition(1, goal);
+		if(haveGoal){
+			push = goal - ball;
+			push.z = 0.0f;
+			if(push.Magnitude2D() > 0.1f)
+				push.Normalise();
+			else
+				push = CVector(0.0f, 1.0f, 0.0f);
+		}
+		const CVector approach = ball - push*6.0f;
+		const CVector toBall(ball.x - pos.x, ball.y - pos.y, 0.0f);
+		const float toBallLength = toBall.Magnitude2D();
+		const bool linedUp = (pos - approach).Magnitude2D() < 3.0f &&
+			toBallLength > 0.1f &&
+			DotProduct(toBall, push) > 0.6f*toBallLength;
+		seekBallLinedUp = linedUp;
+		if(linedUp){
+			targetX = ball.x;
+			targetY = ball.y;
+		}else{
+			targetX = approach.x;
+			targetY = approach.y;
+		}
+	}
+	const CVector delta(targetX - pos.x, targetY - pos.y, 0.0f);
 	const float distance = delta.Magnitude2D();
 	SeekStatus &seekStatus = s_seekStatus[step.player - 1];
-	seekStatus.targetX = step.targetX;
-	seekStatus.targetY = step.targetY;
+	seekStatus.targetX = targetX;
+	seekStatus.targetY = targetY;
 	seekStatus.distance = distance;
 	seekStatus.arrived = step.finished;
 	seekStatus.active = true;
-	if(distance <= step.tolerance){
+	if(step.kind != SCRIPT_SEEKBALL && distance <= step.tolerance){
 		if(!step.finished){
 			step.finished = true;
 			SYS_Report("WII seek: p%d arrived d=%.1f at t=%u\n",
@@ -2544,13 +2605,36 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 			state.Square = 255;
 		return;
 	}
-	const SeekSolution solution = SolveSeek(pos.x, pos.y, heading, step.targetX, step.targetY);
-	state.LeftStickX = (int16)(s_turnSign * solution.steer * 3.27f);
+	const SeekSolution solution = SolveSeek(pos.x, pos.y, heading, targetX, targetY);
+	float steer = solution.steer;
 	// Slow down near the target so a seek can line up and push a ball instead
 	// of flying past it: full gas far away, a short stick inside 15 m.
 	float speedCap = 1.0f;
-	if(distance < 15.0f)
+	if(step.kind == SCRIPT_SEEKBALL){
+		// Lined up: match the ball's speed plus a small margin (dribble).
+		// Not lined up: turn round at a moderate speed -- a fast car turns in
+		// a huge circle (run 4 looped 100 m away and never came back).
+		float error = Abs(solution.error);
+		if(error > PI/2)
+			error = PI/2;
+		if(seekBallLinedUp)
+			speedCap = Min(0.3f, Max(0.08f, ballSpeed + 0.05f));
+		else
+			speedCap = Max(0.1f, 0.2f*Cos(error));
+		// Facing straight away from the target, the signed error straddles
+		// +180 and -180, and the steer flips from lock to lock every frame
+		// (run 5: err 168 -> -178 -> -180 -> 180 -> 179 at speed 0.08, the
+		// car never turned round).  Hold the turn direction there.
+		static int s_lastTurn[4] = { 1, 1, 1, 1 };
+		int &lastTurn = s_lastTurn[step.player - 1];
+		const float errorDeg = Abs(solution.error)*180.0f/PI;
+		if(errorDeg > 160.0f)
+			steer = (float)lastTurn*100.0f;
+		else if(errorDeg > 1.0f)
+			lastTurn = solution.steer >= 0.0f ? 1 : -1;
+	}else if(distance < 15.0f)
 		speedCap = Max(0.06f, distance*0.01f);
+	state.LeftStickX = (int16)(s_turnSign * steer * 3.27f);
 	if(speed < speedCap)
 		state.Cross = 255;
 	else if(speed > speedCap*1.3f)
@@ -2566,8 +2650,8 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 		const float groundZ = veh != nullptr ?
 			CWorld::FindGroundZFor3DCoord(veh->GetPosition().x, veh->GetPosition().y, veh->GetPosition().z + 5.0f, &groundFound) : 0.0f;
 		CAutomobile *auto_ = (veh != nullptr && veh->IsCar()) ? (CAutomobile*)veh : nullptr;
-		SYS_Report("WII seek: p%d d=%.1f err=%.0f steer=%.0f cross=%d acc=%d gas=%.2f gear=%d eng=%d hb=%d speed=%.2f upz=%.2f z=%.2f ground=%.2f wheels=%d ratio0=%.2f status=%d pedstate=%d at t=%u\n",
-		           step.player, distance, solution.error*180.0f/PI, solution.steer,
+		SYS_Report("WII seek: p%d d=%.1f tx=%.1f ty=%.1f err=%.0f steer=%.0f cross=%d acc=%d gas=%.2f gear=%d eng=%d hb=%d speed=%.2f upz=%.2f z=%.2f ground=%.2f wheels=%d ratio0=%.2f status=%d pedstate=%d at t=%u\n",
+		           step.player, distance, targetX, targetY, solution.error*180.0f/PI, solution.steer,
 		           state.Cross, CPad::GetPad(0)->GetAccelerate(),
 		           veh != nullptr ? veh->m_fGasPedal : -1.0f,
 		           veh != nullptr ? (int)veh->m_nCurrentGear : -1,
@@ -2603,10 +2687,15 @@ loadInputScript(void)
 		char buttons[128] = {0};
 		const int calFields = std::sscanf(line, "calibrate %u %d", &start, &player);
 		int seekFields = 0;
-		if(calFields != 2)
+		int seekBallFields = 0;
+		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
 			                         &tolerance, &maxMs);
+			if(seekFields < 4)
+				seekBallFields = std::sscanf(line, "seekball %u %d %u",
+				                              &start, &player, &maxMs);
+		}
 		ScriptedStep &step = s_script[s_scriptSteps];
 		step = ScriptedStep();
 		step.state.Clear();
@@ -2626,6 +2715,15 @@ loadInputScript(void)
 			step.targetX = targetX;
 			step.targetY = targetY;
 			step.tolerance = tolerance;
+			step.maxMs = maxMs;
+			step.logAt = start;
+		}else if(seekBallFields >= 2){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_SEEKBALL;
+			step.start = start;
+			step.player = player;
+			step.tolerance = 0.0f;
 			step.maxMs = maxMs;
 			step.logAt = start;
 		}else{
@@ -2730,6 +2828,7 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				ApplyCalibration(step.player, state, t);
 			break;
 		case SCRIPT_SEEK:
+		case SCRIPT_SEEKBALL:
 			// Kept running after it has arrived, so it can brake to a stop.
 			if(t < step.start + step.maxMs)
 				ApplySeek(step, state, t);
@@ -2778,7 +2877,8 @@ WiiPadSeekStatus(int player, float &targetX, float &targetY,
 	bool running = false;
 	for(int i = 0; i < s_scriptSteps; i++){
 		const ScriptedStep &step = s_script[i];
-		if(step.kind == SCRIPT_SEEK && step.player == player &&
+		if((step.kind == SCRIPT_SEEK || step.kind == SCRIPT_SEEKBALL) &&
+		   step.player == player &&
 		   s_scriptNow >= step.start && s_scriptNow < step.start + step.maxMs)
 			running = true;
 	}

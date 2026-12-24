@@ -159,3 +159,46 @@ boot path once the log is open.
 * Release gate: a fresh release build with the option OFF has the same
   loadable image as the baseline once the build stamp and git SHA are
   normalized (normalized SHA256 `a9e6e8e559302d41dae8eb7576799f3df6d84806255e0b13e9e7e40cd7d31f36`).
+
+## REVC-43: a new shutdown fault, and the accumulated counts
+
+During the REVC-43 Caddy football work one more shutdown fault appeared, of a
+different kind:
+
+```
+dolphin-revc43-run11.log:21171: 17:09:194 Core\PowerPC\MMU.cpp:1228 W[MASTER]: Warning: Invalid read from 0x00000000, PC = 0x803bb824.
+```
+
+The PC maps, through the exact running ELF's symbol table, to
+`__call_resetfuncs` at libogc `system.c:304` -- libogc's reset-function list
+walk (`lwz r31,0(r31)`) during `SYS_ResetSystem`.  The run's last lines are
+again the shutdown sequence, right after `ES: Close`.  The armed probes
+(`memset`, `_sbrk_r`, `_malloc_r`) did not fire, correctly: this is a read of
+0x0 while walking a reset-function list, not a memset or an allocation.  The
+list node with a NULL next pointer is libogc state, and no game symbol is
+involved.
+
+Counting every warning in the accumulated `dolphin.log` (814,442 lines,
+covering the Dec 23 builds from 14:19 to 19:22 UTC), not only the per-run
+slices:
+
+* invalid writes: 4, all `0x000002e8`: one at PC `0x803c7fac` (build
+  14:19:19 UTC) and three at PC `0x803c820c` (build 15:43:35 UTC, the
+  `b5096508-dirty` build -- these are the "three times" the recurrence
+  report quoted);
+* invalid reads: 422 in three clusters:
+  * 53 x `0x318` @ `0x804578f0` + 53 x `0x318` @ `0x804621e0` + 1 x `0x318`
+    @ `0x8045feec` + 1 write `0x2e8` + `0x2c8`/`0x2cc` in `KMutexUnlock` /
+    `KThreadRemoveWaiter` (the REVC-41 cluster, one shutdown);
+  * 147 x `0x318` @ `0x80457b50` + 147 x `0x318` @ `0x80462440` + 8 x
+    `0x318` @ `0x8046014c` + 3 writes `0x2e8` + 3 x `0x2c8`/`0x2cc` (three
+    shutdowns of the 15:43:35 build);
+  * 1 x `0x0` @ `0x803bb824` (`__call_resetfuncs`, run 11 above).
+* per-run slices kept in the Logs directory: `dolphin-revc27-run1.log`
+  (write `0x4` @ `0x80454ea0`), `dolphin-revc37-run1.log` (write `0x10` @
+  `0x80456e1c`), `dolphin-revc43-run11.log` (read `0x0` @ `0x803bb824`).
+
+The near-NULL reent fault is still unfixed and its printf caller is still
+unnamed; the probes stay armed in the debug build.  The `__call_resetfuncs`
+read is a separate libogc reset-list fault, not seen before, and no game
+caller is implied.
