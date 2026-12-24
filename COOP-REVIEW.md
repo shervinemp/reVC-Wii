@@ -914,6 +914,72 @@ loadable image `311f8c15f159c2ea436d861b3861a48f68f1715ec94ec2d24b626c3347f97ace
 **normalized loadable image
 `562594d872dd2bc60eb39288e2c0af90ac2ae7b4171e16405c69065091cabc42`**.
 
+## REVC-49: the cop shift takes down a suspect and pays out
+
+The cop shift was the last job without a completed hidden-Dolphin run.  REVC-46
+got it to start and seat the party, but every case it opened waited for a
+suspect that never came.  Full logs, commands and release hashes are in
+`DOLPHIN-DEBUGGING.md`, "The cop shift takedown and payout, and the suspect
+that never spawned (REVC-49)".
+
+- **The suspect never spawned: the case models were requested with flags 0
+  and dropped the same frame.**  `StartCase` in `src/core/CoopModes.cpp`
+  called `CStreaming::RequestModel(model, 0)` for the random case car and
+  `MI_MALE01`, and `UpdateSpawnRequest` waited 4 s for both to load, then
+  retried.  `CStreaming::Update` (`src/core/Streaming.cpp`) removes every
+  request still queued at the end of the frame unless it has
+  `STREAMFLAGS_KEEP_IN_MEMORY` or `STREAMFLAGS_PRIORITY`, and only one
+  channel read starts per frame, so the ped dff, the car's TXD and its anim
+  were cancelled before they could load.  A case only spawned when the random
+  car model happened to be resident already from traffic, which is why the
+  REVC-46 logs occasionally show a `case lost` after a dozen `case open`
+  lines.  Re-running the REVC-46 route on the unmodified build
+  (`dolphin-revc49-base1.log`, `autotest.txt` `4 200`) logged **13** `case
+  open` lines in 27 s, **0** `case lost`, **0** `case closed` and no suspect.
+  Fixed by requesting both models with `STREAMFLAGS_PRIORITY`; the first case
+  then spawns on the first request (suspect at d=90.7 one frame after `case
+  open`).
+- **The takedown and payout were not in the log.**  `CloseCase` logged only
+  `case closed, streak N` / `case lost`; the pay and wallet were drawn on
+  screen.  It now logs `case closed (cornered), streak 1, pay +$100, money
+  $100` (with `wrecked`, `ped down` or `cornered on foot` as the reason) and
+  `case lost (timeout)` / `(leash)` / `(gone)`.
+- **Scripted chase support.**  `src/wii-port/WiiPad.cpp` gained the `seekcase
+  <start_ms> <player> [max_ms] [catches]` step and an `l2` button token;
+  `CCoopModes::GetShiftTarget` and `CCoopModes::GetShiftStreak` expose the open
+  case and streak to it.  The chase rules live in `src/core/ShiftChase.h`
+  (host-tested in `tests/wii_shift_chase_test.cpp`): follow the car path
+  network beyond 45 m at up to 0.6 game speed, aim 4 m to the suspect's right
+  while behind so the cruiser pulls alongside instead of tailgating, and
+  brake when level or ahead of the suspect inside the 12 m takedown range, or
+  when the suspect is already below the 5 m/s takedown speed.  With a
+  `catches` count it stops and brakes after the shift's streak reaches it.
+- `input-script-cop-shift-takedown.txt` (SHA256
+  `AC8E559BF0DD9496DDAF4228587143DE7860F30ECB395D57E41B4D7D5533D52F`) is the
+  REVC-46 menu route, `seekcase 31000 1 999999 1`, window fire from 32 s to
+  60 s, and a 40 ms horn tap at 120 s.  On the Wii a short horn tap toggles the
+  cruiser's siren; the siren going off stands the shift down.
+
+Final evidence (`dolphin-revc49-final1.log` and `dolphin-revc49-final2.log`,
+two consecutive hidden muted Dolphin runs of the debug build from `c2fd3528`,
+`autotest.txt` `4 200`, both exit 0): `cop shift on`, `case open`, `WII seek:
+case p1 d=7.5 ahead=4.1 suspect=0.02 speed=0.05 ... cap=0.00 at t=60040`,
+`WII coop: case closed (cornered), streak 1, pay +$100, money $100`, `WII
+seek: case p1 caught 1 at t=60857`, `case open` / `case lost (timeout)` /
+`case open`, `cop shift off (siren off)`, `the party wall is back`, `WII
+autotest: 200 s played, quitting`, `ES: Close`, `Shutdown complete`; 0
+`Invalid read`, 0 `Invalid write`, 1 `WII memguard` boot line per run, 0
+`player 1 down`, 0 `the party is wanted`.  The scripted chase is not
+deterministic (4 of 6 runs of this build took down the first suspect); the two
+final runs are the consecutive successes.  Host tests (`wii_shift_chase_test`
+and the five REVC-48 tests) all exit 0.  Release build from `c2fd3528` with
+`REVC_WII_MEMSET_GUARD=OFF` and 0 `__wrap_` symbols: raw ELF SHA256
+`737c1c9e00e48c8010d59fddcffff1455e4c8b315d6f6cd28996f3605d820787`, raw
+loadable image
+`7fd17e9742ca2e8b2f1347673599e192f3b57f17f64e24701587cda7e3ee61d1`,
+**normalized loadable image
+`6408761386aa582ccc6899ce154516ea65c228e0045dc601cb7e0897cc6eeaac`**.
+
 ## Not covered
 
 About 100 `IsPlayer()` sites in `Ped.cpp` / `PedAI.cpp` (grep only), seat-entry logic

@@ -1678,14 +1678,233 @@ The normalization replaces the exact 24-byte build stamp string (`Dec 24 2026
 05:07:36 UTC`) and the exact 40-byte `g_GIT_SHA1` string
 (`d2d9fae1a9e187a5481b2656751fe8d092d976c8`) with NUL bytes of the same length.
 
+### The cop shift takedown and payout, and the suspect that never spawned (REVC-49)
+
+The cop shift was the last job without a completed hidden-Dolphin run.  REVC-46
+got it to start, seat the party, open cases and end cleanly, but never
+attempted a takedown; re-running its route showed why.
+
+Setup: the debug build with `REVC_WII_MEMSET_GUARD=ON`, Dolphin hidden and
+muted (`Dolphin.exe -b -e build-wii/src/reVC.elf -u
+dolphin-profile-revc27`, profile `Config/Dolphin.ini` with `SIDevice0..3 = 6`,
+`Backend = No Audio Output`, `Muted = True`, `Volume = 0`, `ConfirmStop =
+False`, `WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`), `autotest.txt` on
+the SD image `4 200`, and `input-script.txt` =
+`input-script-cop-shift-takedown.txt` (SHA256
+`AC8E559BF0DD9496DDAF4228587143DE7860F30ECB395D57E41B4D7D5533D52F`).
+The two final runs were made with the debug build from commit
+`c2fd3528f9c9b9190dd3c00a556a614750304848` (`dol
+c2fd3528f9c9b9190dd3c00a556a614750304848   built Dec 24 2026 08:43:12 UTC`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc49-run.ps1 -Name final1 -MaxSeconds 400
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc49-run.ps1 -Name final2 -MaxSeconds 400
+```
+
+**The defect: the suspect never spawned.**  Running the REVC-46 route again
+with the debug build from `d2d9fae1` (`dolphin-revc49-base1.log`, `autotest.txt`
+`4 200`, `input-script.txt` = the old `input-script-cop-shift.txt`) logged
+**13** `WII coop: case open` lines in 27 s, **0** `case lost`, **0** `case
+closed` and no suspect at all:
+
+```
+46:18:896 WII coop: cop shift on
+46:18:896 WII coop: the party wall stands aside for the mode
+46:20:598 WII coop: case open
+46:23:167 WII coop: case open
+46:25:545 WII coop: case open
+46:27:680 WII coop: case open
+46:29:801 WII coop: case open
+...
+46:44:967 WII coop: case open
+46:47:637 WII coop: case open
+46:52:380 WII coop: cop shift off (no crew)
+```
+
+`StartCase` called `CStreaming::RequestModel(model, 0)` for the random case car
+and `MI_MALE01`, and `UpdateSpawnRequest` waited 4 s for both to be
+`STREAMSTATE_LOADED`, then gave up and retried after the cooldown.  But
+`CStreaming::Update` (`src/core/Streaming.cpp`, the loop just before the end of
+the function) drops every request still queued at the end of the frame unless
+it carries `STREAMFLAGS_KEEP_IN_MEMORY` or `STREAMFLAGS_PRIORITY`:
+
+```cpp
+for(si = ms_endRequestedList.m_prev; si != &ms_startRequestedList; si = prev){
+	prev = si->m_prev;
+	if((si->m_flags & (STREAMFLAGS_KEEP_IN_MEMORY|STREAMFLAGS_PRIORITY)) == 0)
+		RemoveModel(si - ms_aInfoForModel);
+}
+```
+
+`LoadRequestedModels` starts at most one channel read per frame, and
+`RequestModel` requests a model's TXD and anim file before queuing the model
+itself, so the ped dff, the car's TXD and the anim requests were cancelled
+before they could load.  A case therefore only ever spawned when the random
+case car model happened to be loaded already by traffic, which is why the
+REVC-46 logs showed a `case lost` after a dozen `case open` lines
+occasionally.  `StartCase` now requests both models with
+`STREAMFLAGS_PRIORITY`, which keeps them in the queue and reads them first.
+After the fix the first `case open` is followed one frame later by the
+scripted seek finding the suspect at d=90.7.  No host test covers this: it is
+the engine's streaming queue.
+
+**Other things added so the takedown and payout can be seen in a log.**
+
+- `CloseCase` now logs what ended a case and what a catch paid.  It used to log
+  only `case closed, streak N` / `case lost`; the pay and wallet were drawn on
+  screen and never printed:
+  - `WII coop: case closed (cornered), streak 1, pay +$100, money $100`
+    (or `wrecked`, `ped down`, `cornered on foot`),
+  - `WII coop: case lost (timeout)` / `(leash)` / `(gone)`.
+- A new scripted-input step `seekcase <start_ms> <player> [max_ms] [catches]`
+  in `src/wii-port/WiiPad.cpp` chases the open case: the suspect car, or the
+  runner on foot, read through the new `CCoopModes::GetShiftTarget` (with its
+  speed, heading, health and status) and `CCoopModes::GetShiftStreak`.  Beyond
+  45 m it follows the car path network to the suspect (`CPathFind::DoPathSearch`)
+  at up to 30 m/s; inside 45 m it aims straight, offset 4 m to the suspect's
+  right while still behind it so the cruiser pulls alongside instead of
+  tailgating its bumper; inside the 12 m takedown range it brakes when level
+  or ahead of the suspect, and when the suspect is already below the 5 m/s
+  takedown speed.  With `[catches]` it stops and brakes once the shift's streak
+  reaches that count.  The rules are in `src/core/ShiftChase.h` and checked by
+  the new host test `tests/wii_shift_chase_test.cpp`.  The script parser also
+  gained an `l2` button token (`LeftShoulder2`) next to the existing `zr`
+  (`RightShoulder2`).
+- `input-script-cop-shift-takedown.txt` is the REVC-46 menu route followed by
+  `seekcase 31000 1 999999 1`, four window-fire inputs from 32 s to 60 s
+  (player 1 firing out of the right window with `b,zr`, players 2-4 with
+  `b`), and a 40 ms horn tap at 120 s.  On the Wii the horn is `LeftShoulder1`
+  (`r`); a short tap toggles the siren (a held horn does not), and the siren
+  going off is what stands the shift down (`cop shift off (siren off)`).
+
+**Final runs.**  `dolphin-revc49-final1.log` and `dolphin-revc49-final2.log`
+were consecutive runs of the same build and script; both took down the first
+suspect and paid out.  Complete mode lines from `final1` (final2 is identical
+in content, timestamps 50:06-51:15):
+
+```
+48:48:758 Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii/src/reVC.elf
+48:49:013 dol c2fd3528f9c9b9190dd3c00a556a614750304848   built Dec 24 2026 08:43:12 UTC
+48:49:194 WII memguard: live (memset, _sbrk_r, _malloc_r wrapped)
+48:49:305 WII autotest: 4 player(s), 200 s of free roam, then quit
+48:50:347 WII coop: session on
+48:51:145 WII coop: player 2 in
+48:51:146 WII coop: player 3 in
+48:51:147 WII coop: player 4 in
+48:55:544 WII coop: menu minigame 0 armed
+48:55:619 WII coop: AIRPORT APRON venue at -1524 -1135
+48:55:619 WII coop: lobby armed for mode 0
+48:56:952 WII coop: cop shift on
+48:56:953 WII coop: the party wall stands aside for the mode
+48:57:217 WII coop: player 2 out (player 1 was moved)
+48:57:219 WII coop: player 3 out (player 1 was moved)
+48:57:219 WII coop: player 4 out (player 1 was moved)
+48:57:220 WII coop: player 2 in (riding along)
+48:57:221 WII coop: player 3 in (riding along)
+48:57:221 WII coop: player 4 in (riding along)
+48:57:840 WII coop: case open
+49:09:464 WII seek: case p1 d=7.5 ahead=4.1 suspect=0.02 speed=0.05 health=865 status=3 car=974 fire=0 path=0 tx=-1353.5 ty=-1075.1 cap=0.00 at t=60040
+49:09:788 WII coop: case closed (cornered), streak 1, pay +$100, money $100
+49:09:796 WII seek: case p1 caught 1 at t=60857
+49:10:771 WII coop: case open
+49:26:497 WII coop: case lost (timeout)
+49:26:836 WII coop: case open
+49:30:682 WII coop: cop shift off (siren off)
+49:30:682 WII coop: the party wall is back
+49:56:530 WII autotest: 200 s played, quitting
+49:56:543 ES: Close
+49:56:863 Stop		---- Shutdown complete ----
+```
+
+The takedown line in context: the seek line at `t=60040` is the frame before the
+close, with the suspect at 7.5 m (`ahead=4.1`) moving at 0.02 game speed
+(well under the 5 m/s = 0.1 threshold), the cruiser braking (`cap=0.00`,
+handbrake), and the suspect car at health 865 after the window fire.  The
+payout is `$100` (first streak step: `100 + 50 * (streak - 1)`), added to
+`$0` for `money $100`.
+
+Counts in both final logs (identical):
+
+| line | final1 | final2 |
+|---|---|---|
+| `WII coop: case open` | 3 | 3 |
+| `WII coop: case closed (cornered)` | 1 | 1 |
+| `pay +$100, money $100` | 1 | 1 |
+| `WII seek: case p1 caught 1 at t=60857` | 1 | 1 |
+| `WII coop: case lost (timeout)` | 1 | 1 |
+| `WII coop: cop shift off (siren off)` | 1 | 1 |
+| `WII coop: the party wall is back` | 1 | 1 |
+| `WII autotest: 200 s played, quitting` | 1 | 1 |
+| `Invalid read` / `Invalid write` | 0 / 0 | 0 / 0 |
+| `WII memguard` lines | 1 | 1 |
+| `ISI exception` (Dolphin JIT64, after `ES: Close`) | 0 | 2 |
+| `player 1 down` | 0 | 0 |
+| `the party is wanted` | 0 | 0 |
+| `Stop		---- Shutdown complete ----` | 1 | 1 |
+
+Both runs exited with code 0 and no kill.  The two `ISI exception at
+0x00000000` lines in final2 are Dolphin's `Jit64\Jit.cpp:839` warning printed
+after `ES: Close` during emulator shutdown; the same pair appears in most of
+the archived logs from REVC-40 on, and final1 had none of them.  There was no
+`Invalid read`, `Invalid write` or gameplay exception in either run, so
+`ADDRESS-ERRORS.md` has no new entry.  The two `Error reading MO file` lines in
+each log are DolphinQt's own translation files at startup, not the game.
+
+The scripted chase is not deterministic: the suspect spawns at a random road
+node 90 m out and flees directly away from the crew, so whether the scripted
+cruiser pins it within the 45 s case clock depends on the spawn direction and
+when it gets in front.  Of the six runs of this final build and script, four
+(`clean1`, `clean3`, `clean5`, `clean6`) took down the first suspect; the two
+failures (`clean2`, `clean4`) had no invalid memory access and shut down
+cleanly.  The two final runs are the consecutive successes `clean5` and
+`clean6`.  They also show the takedown does not need the suspect to be
+wrecked: it is the `cornered` hold (within 12 m, under 5 m/s, for 1.2 s) that
+closed both cases, with the cruiser braking in front of it.
+
+Host tests (standalone, all exit 0):
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_rc_result_test.cpp -o rc_result_test && ./rc_result_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_pitch_spot_test.cpp -o pitch_spot_test && ./pitch_spot_test
+g++ -std=c++17 -Wall -Wextra -I src/wii-port tests/wii_memguard_test.cpp -o memguard_test && ./memguard_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_venue_search_test.cpp -o venue_search_test && ./venue_search_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_run_target_test.cpp -o run_target_test && ./run_target_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_shift_chase_test.cpp -o shift_chase_test && ./shift_chase_test
+```
+
+`tests/wii_shift_chase_test.cpp` checks the cop shift chase rules in
+`src/core/ShiftChase.h`: the takedown numbers (12 m, 0.1 game speed); the speed
+cap outside 12 m (full throttle, or `kShiftPathSpeed` while following the path
+network) and inside it (brake when the suspect is below 0.1, brake when the
+cruiser is in front, full throttle otherwise); the path range (path only beyond
+45 m); and the aim offset in the suspect's frame (right offset while behind,
+straight once at or ahead of `kShiftInFront`, and the world-space conversion
+with `Right = (forward.y, -forward.x)` for north and east headings).
+
+Release identity at REVC-49: built from commit
+`c2fd3528f9c9b9190dd3c00a556a614750304848` with `REVC_WII_MEMSET_GUARD` OFF
+(`REVC_WII_MEMSET_GUARD:BOOL=OFF` in the release cache), 0 `__wrap_` symbols,
+no "WII memguard" string.  ELF 37,358,600 bytes; loadable segments: offset
+16128 size 4666312 and offset 4682464 size 760016 (5,426,328 bytes).  The
+converted DOL is 5,426,640 bytes (MD5 `DFE2F1BA7FF50BA12FB4C6CF56082C3F`,
+SHA256 `1FCC23F4CB40F6A313E599D66B4CB603C987F5BE82BEC9603680AC03F95F461D`).
+
+- raw ELF SHA256: `737c1c9e00e48c8010d59fddcffff1455e4c8b315d6f6cd28996f3605d820787`
+- raw loadable image SHA256: `7fd17e9742ca2e8b2f1347673599e192f3b57f17f64e24701587cda7e3ee61d1`
+- **normalized loadable image SHA256: `6408761386aa582ccc6899ce154516ea65c228e0045dc601cb7e0897cc6eeaac`**
+
+The normalization replaces the exact 24-byte build stamp string (`Dec 24 2026
+08:43:18 UTC`) and the exact 40-byte `g_GIT_SHA1` string
+(`c2fd3528f9c9b9190dd3c00a556a614750304848`) with NUL bytes of the same length.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end
   to end in REVC-46 (dance-off with 0 hits; cops & robbers to the 300 s cap
   and one scripted delivery; toy race to its cap at STADIUM CAR PARK).  The
-  smuggling run completed all three drops under fire in REVC-48.  Still
-  without a completed run: a cop shift takedown and payout, a dance-off with
-  chip hits, and a cops & robbers match to three.
+  smuggling run completed all three drops under fire in REVC-48.  The cop
+  shift took down a suspect and paid out in REVC-49.  Still without a completed
+  run: a dance-off with chip hits, and a cops & robbers match to three.
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
   would mean profiling inside the frame (streaming update vs model parsing),
   not changing the watchdog.
