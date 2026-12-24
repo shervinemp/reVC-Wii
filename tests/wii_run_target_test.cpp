@@ -1,0 +1,139 @@
+// Host-side test for the smuggling run's formation helpers (REVC-47).
+// No Wii toolchain needed:
+//
+//   g++ -std=c++17 -I src/core tests/wii_run_target_test.cpp -o run_target_test
+//   ./run_target_test
+//
+// The scripted smuggling run exposed two things the bots have to get right:
+//   * loaded boats must hold at their crate while the rest of the crew is
+//     still fetching theirs, or the run's 50 m party leash drags boats back
+//     across each other;
+//   * each boat needs its own unload point inside the 35 m ring, and the
+//     speed cap has to drop below the 3 m/s the unload allows before it
+//     reaches the ring.
+
+#include "RunFormation.h"
+
+#include <cmath>
+
+static bool
+Near(float a, float b, float eps = 1e-4f)
+{
+	return std::fabs(a - b) <= eps;
+}
+
+int
+main()
+{
+	int failures = 0;
+
+	// --- waiting for the crew ---------------------------------------------
+	{
+		const bool has[4] = { true, true, true, true };
+		const bool loaded[4] = { false, false, false, false };
+		const bool done[4] = { false, false, false, false };
+		if(!RunHoldForCrew(has, loaded, done, 4))
+			failures++;
+	}
+	{
+		const bool has[4] = { true, true, true, true };
+		const bool loaded[4] = { true, true, true, false };
+		const bool done[4] = { false, false, false, false };
+		if(!RunHoldForCrew(has, loaded, done, 4))
+			failures++;
+	}
+	{
+		const bool has[4] = { true, true, true, true };
+		const bool loaded[4] = { true, true, true, true };
+		const bool done[4] = { false, false, false, false };
+		if(RunHoldForCrew(has, loaded, done, 4))
+			failures++;
+	}
+	// A delivered player does not hold the crew: DeliverCrate clears loaded
+	// and sets delivered.
+	{
+		const bool has[4] = { true, true, true, true };
+		const bool loaded[4] = { false, true, true, true };
+		const bool done[4] = { true, false, false, false };
+		if(RunHoldForCrew(has, loaded, done, 4))
+			failures++;
+	}
+	// No crates at all.
+	{
+		const bool has[4] = { false, false, false, false };
+		const bool loaded[4] = { false, false, false, false };
+		const bool done[4] = { false, false, false, false };
+		if(RunHoldForCrew(has, loaded, done, 4))
+			failures++;
+	}
+
+	// --- unload points ------------------------------------------------------
+	// Four slots across the route at +-21 and +-7 (kCargoSpacing 14), drop
+	// at (0,0), route heading north.
+	{
+		const float lateral[4] = { -21.0f, -7.0f, 7.0f, 21.0f };
+		float xs[4], ys[4];
+		for(int i = 0; i < 4; i++)
+			RunUnloadPoint(0.0f, 0.0f, 0.0f, 1.0f, lateral[i], xs[i], ys[i]);
+		for(int i = 0; i < 4; i++){
+			// Inside the 35 m drop ring and on the near side of the drop.
+			const float d = std::sqrt(xs[i]*xs[i] + ys[i]*ys[i]);
+			if(d >= 35.0f)
+				failures++;
+			if(ys[i] >= 0.0f)
+				failures++;
+			if(!Near(ys[i], -6.0f))
+				failures++;
+			// Adjacent points stay apart (9.8 m here).
+			if(i > 0){
+				const float dx = xs[i] - xs[i - 1];
+				const float dy = ys[i] - ys[i - 1];
+				const float sep = std::sqrt(dx*dx + dy*dy);
+				if(sep < 9.0f)
+					failures++;
+			}
+		}
+		if(!Near(xs[0], -14.7f) || !Near(xs[3], 14.7f))
+			failures++;
+	}
+	// The same rule turned with the route: drop (100,200), dir (-1,0) (sail
+	// west), lateral +7 puts the point north of the drop by 4.9 m.
+	{
+		float x, y;
+		RunUnloadPoint(100.0f, 200.0f, -1.0f, 0.0f, 7.0f, x, y);
+		if(!Near(x, 106.0f) || !Near(y, 204.9f))
+			failures++;
+	}
+	// Two players: lateral +-7, still inside the ring.
+	{
+		float x, y;
+		RunUnloadPoint(0.0f, 0.0f, 0.0f, 1.0f, -7.0f, x, y);
+		if(!Near(x, -4.9f) || !Near(y, -6.0f))
+			failures++;
+	}
+
+	// --- speed cap ----------------------------------------------------------
+	// Fetching a crate: full throttle until 30 m, then 0.05 (2.5 m/s).
+	if(!Near(RunSeekSpeedCap(false, 100.0f), 1.0f))
+		failures++;
+	if(!Near(RunSeekSpeedCap(false, 30.0f), 1.0f))
+		failures++;
+	if(!Near(RunSeekSpeedCap(false, 29.9f), 0.05f))
+		failures++;
+	if(!Near(RunSeekSpeedCap(false, 5.0f), 0.05f))
+		failures++;
+	// Unloading: 0.12 (6 m/s) until 18 m from the unload point, then 0.03
+	// (1.5 m/s) -- half of the 3 m/s (0.06) kDropSpeed allows.
+	if(!Near(RunSeekSpeedCap(true, 100.0f), 0.12f))
+		failures++;
+	if(!Near(RunSeekSpeedCap(true, 20.0f), 0.12f))
+		failures++;
+	if(!Near(RunSeekSpeedCap(true, 18.0f), 0.03f))
+		failures++;
+	if(!Near(RunSeekSpeedCap(true, 5.0f), 0.03f))
+		failures++;
+	if(RunSeekSpeedCap(true, 5.0f) >= 0.06f)
+		failures++;
+
+	return failures == 0 ? 0 : 1;
+}

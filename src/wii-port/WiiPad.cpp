@@ -16,6 +16,7 @@
 #include "ModelIndices.h"
 #include "Pad.h"
 #include "PlayerPed.h"
+#include "RunFormation.h"
 #include "Timer.h"
 #include "Vehicle.h"
 #include "Automobile.h"
@@ -2364,6 +2365,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 //   calibrate <start_ms> <player>
 //   seek <start_ms> <player> <targetX> <targetY> [tolerance] [max_ms]
 //   seekball <start_ms> <player> [max_ms]
+//   seekrun <start_ms> <player> [max_ms]
 //
 // The first form sets buttons and an optional stick (percent) for a time.
 // calibrate measures, in a car, which raw stick direction drives forward and
@@ -2371,8 +2373,10 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // towards a world point every frame (gas plus steer towards it) and logs the
 // distance once a second.  seekball is seek with the Caddy football as its
 // target every frame: it never arrives and keeps pushing the ball wherever
-// the mode has put it.  Player 1..4 is the lead and the partners, times
-// start at the first frame the game is playing, and '#' starts a comment.
+// the mode has put it.  seekrun is seek with the smuggling run's target for
+// that player: their crate, then the drop ring, at unloading speed.
+// Player 1..4 is the lead and the partners, times start at the first frame
+// the game is playing, and '#' starts a comment.
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2380,7 +2384,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN };
 
 struct ScriptedStep
 {
@@ -2399,6 +2403,11 @@ struct ScriptedStep
 	u32 maxMs;
 	u32 logAt;
 	bool finished;
+	// REVC-47: the seekrun step's last target, so a new crate or the drop
+	// ring re-arms the arrival latch instead of holding the old brake.
+	bool runHasTarget;
+	float runTargetX;
+	float runTargetY;
 };
 
 constexpr int kMaxScriptSteps = 64;
@@ -2542,7 +2551,26 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	float targetY = step.targetY;
 	float ballSpeed = 0.0f;
 	bool seekBallLinedUp = false;
-	if(step.kind == SCRIPT_SEEKBALL){
+	// REVC-47: a run step follows the smuggling run's own target: the
+	// player's crate, then the drop ring.  It re-arms whenever the target
+	// moves (crate picked up, next leg laid out).
+	bool runUnloading = false;
+	if(step.kind == SCRIPT_SEEKRUN){
+		CVector target;
+		if(!CCoopModes::GetRunTarget(step.player - 1, target, runUnloading))
+			return;
+		const float dx = target.x - step.runTargetX;
+		const float dy = target.y - step.runTargetY;
+		if(!step.runHasTarget || dx*dx + dy*dy > 25.0f*25.0f){
+			step.runHasTarget = true;
+			step.runTargetX = target.x;
+			step.runTargetY = target.y;
+			step.finished = false;
+			step.logAt = t;
+		}
+		targetX = target.x;
+		targetY = target.y;
+	}else if(step.kind == SCRIPT_SEEKBALL){
 		CVector ball;
 		if(!CCoopModes::GetPitchBallPosition(ball, &ballSpeed))
 			return;
@@ -2600,9 +2628,14 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 			           step.player, distance, t);
 		}
 		// Brake to a stop after arriving, so the next seek starts from rest
-		// instead of from a 180 m coast.
-		if(speed > 0.02f)
-			state.Square = 255;
+		// instead of from a 180 m coast.  A boat's foot brake is the Wii's
+		// RightShoulder1 (CPad::GetBrake); Square is the handbrake.
+		if(speed > 0.02f){
+			if(step.kind == SCRIPT_SEEKRUN)
+				state.RightShoulder1 = 255;
+			else
+				state.Square = 255;
+		}
 		return;
 	}
 	const SeekSolution solution = SolveSeek(pos.x, pos.y, heading, targetX, targetY);
@@ -2610,7 +2643,12 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	// Slow down near the target so a seek can line up and push a ball instead
 	// of flying past it: full gas far away, a short stick inside 15 m.
 	float speedCap = 1.0f;
-	if(step.kind == SCRIPT_SEEKBALL){
+	if(step.kind == SCRIPT_SEEKRUN){
+		// See RunFormation.h: fetch the crate at speed, then sail to the
+		// unload point at 6 m/s and brake to 1.5 m/s so the boat enters the
+		// 35 m ring below the 3 m/s unloading speed.
+		speedCap = RunSeekSpeedCap(runUnloading, distance);
+	}else if(step.kind == SCRIPT_SEEKBALL){
 		// Lined up: match the ball's speed plus a small margin (dribble).
 		// Not lined up: turn round at a moderate speed -- a fast car turns in
 		// a huge circle (run 4 looped 100 m away and never came back).
@@ -2637,8 +2675,12 @@ ApplySeek(ScriptedStep &step, CControllerState &state, u32 t)
 	state.LeftStickX = (int16)(s_turnSign * steer * 3.27f);
 	if(speed < speedCap)
 		state.Cross = 255;
-	else if(speed > speedCap*1.3f)
-		state.Square = 255;
+	else if(speed > speedCap*1.3f){
+		if(step.kind == SCRIPT_SEEKRUN)
+			state.RightShoulder1 = 255;
+		else
+			state.Square = 255;
+	}
 	if(t >= step.logAt){
 		step.logAt = t + 1000;
 		// One line that tells the three hypotheses apart in a single run:
@@ -2688,13 +2730,18 @@ loadInputScript(void)
 		const int calFields = std::sscanf(line, "calibrate %u %d", &start, &player);
 		int seekFields = 0;
 		int seekBallFields = 0;
+		int seekRunFields = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
 			                         &tolerance, &maxMs);
-			if(seekFields < 4)
+			if(seekFields < 4){
 				seekBallFields = std::sscanf(line, "seekball %u %d %u",
 				                              &start, &player, &maxMs);
+				if(seekBallFields < 2)
+					seekRunFields = std::sscanf(line, "seekrun %u %d %u",
+					                             &start, &player, &maxMs);
+			}
 		}
 		ScriptedStep &step = s_script[s_scriptSteps];
 		step = ScriptedStep();
@@ -2724,6 +2771,15 @@ loadInputScript(void)
 			step.start = start;
 			step.player = player;
 			step.tolerance = 0.0f;
+			step.maxMs = maxMs;
+			step.logAt = start;
+		}else if(seekRunFields >= 2){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_SEEKRUN;
+			step.start = start;
+			step.player = player;
+			step.tolerance = 6.0f;
 			step.maxMs = maxMs;
 			step.logAt = start;
 		}else{
@@ -2829,6 +2885,7 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 			break;
 		case SCRIPT_SEEK:
 		case SCRIPT_SEEKBALL:
+		case SCRIPT_SEEKRUN:
 			// Kept running after it has arrived, so it can brake to a stop.
 			if(t < step.start + step.maxMs)
 				ApplySeek(step, state, t);

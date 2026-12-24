@@ -223,6 +223,16 @@ public:
 	// Where goal `index` (0 or 1 on a two-goal pitch) is, while a match runs.
 	static bool GetPitchGoalPosition(int index, CVector &out);
 
+	// Where the smuggling run wants player `player` (0..3) to sail: their own
+	// crate while it is still in the water, the crate again while the rest
+	// of the crew is still fetching theirs (so the party stays inside its
+	// leash), and the player's own point in the drop ring once the whole crew
+	// has its crate.  `unloading` is true only in that last phase.  False when
+	// no run is on, or that player has no crate this leg (not yet laid out,
+	// or already delivered).  Used by the scripted seek's smuggling step
+	// (WiiPad.cpp) so an unattended run can fetch a crate and unload it.
+	static bool GetRunTarget(int player, CVector &out, bool &unloading);
+
 	// The menu's shortcuts into the modes.  Each one teleports the party to a
 	// clear piece of the map and puts them in whatever the mode needs -- cars
 	// for the derby and Caddy football, a police car for the shift, boats for

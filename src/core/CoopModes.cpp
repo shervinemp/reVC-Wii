@@ -26,6 +26,7 @@
 #include "Ped.h"
 #include "PitchSpot.h"
 #include "RcResult.h"
+#include "RunFormation.h"
 #include "VenueSearch.h"
 #include "PedPlacement.h"
 #include "PlayerInfo.h"
@@ -265,6 +266,7 @@ struct RunState
 	bool loaded[NUMPLAYERS];	// the crate is aboard the player's boat
 	bool delivered[NUMPLAYERS];	// ...and has been unloaded in the ring
 	CVector cargoPos[NUMPLAYERS];	// where the crate is waiting, until it is aboard
+	CVector unloadPos[NUMPLAYERS];	// this player's point inside the drop ring
 	int32 cargoBlip[NUMPLAYERS];	// waiting: the yellow coordinate blip
 	int32 objectiveBlip[NUMPLAYERS];	// aboard: the boat that has it, in green
 	int32 objectiveHandle[NUMPLAYERS];
@@ -276,6 +278,7 @@ struct RunState
 	int resultKind;		// 0 none, 1 delivered, 2 lost
 	uint32 nextRetargetAt;
 	uint32 nextFireAt[2];
+	uint32 nextFireLogAt;
 	int32 pursuerBlip[2];
 	CVehicle *boat;		// a boat of the crew to measure from; see CrewReferenceBoat
 	CVehicle *escort[NUMPLAYERS];
@@ -2161,6 +2164,12 @@ FirePursuer(int index, uint32 now, CVehicle *target)
 	aim.z += 0.8f;
 	predator->FireFixedMachineGunsAt(aim, kPursuerFireDamage);
 	s_run.nextFireAt[index] = now + kPursuerFireMs;
+	if(now >= s_run.nextFireLogAt){
+		s_run.nextFireLogAt = now + 2000;
+		COOP_LOG("WII coop dbg: police boat %d fires at %.0f %.0f from %.0f m\n",
+		         index + 1, target->GetPosition().x, target->GetPosition().y,
+		         (target->GetPosition() - predator->GetPosition()).Magnitude2D());
+	}
 }
 
 // One police boat's worth of heat: the Predator is the game's own police
@@ -2384,7 +2393,8 @@ PlanCargoForLeg(void)
 
 	for(int slot = 0; slot < count; slot++){
 		const int player = haulers[order[slot]];
-		CVector at = centre + right*(((float)slot - 0.5f*(float)(count - 1))*kCargoSpacing);
+		const float lateral = ((float)slot - 0.5f*(float)(count - 1))*kCargoSpacing;
+		CVector at = centre + right*lateral;
 		float level;
 		// A crate beside the middle can be dry near a coast, or nearer the ring
 		// than the middle is: it shares the middle's spot instead.
@@ -2394,9 +2404,27 @@ PlanCargoForLeg(void)
 		else
 			at.z = level;
 		s_run.cargoPos[player] = at;
+		// The matching spot just inside the ring, on the same side of the
+		// route and nearer the middle: the scripted seek sails each boat
+		// straight from its crate to its own unloading point, so four boats do
+		// not cross or pile up.  All four are within 16 m of the ring centre.
+		float unloadX, unloadY;
+		RunUnloadPoint(drop.x, drop.y, dir.x, dir.y, lateral, unloadX, unloadY);
+		CVector unload(unloadX, unloadY, drop.z);
+		float unloadLevel;
+		if(CWaterLevel::GetWaterLevel(unload, &unloadLevel, true))
+			unload.z = unloadLevel;
+		s_run.unloadPos[player] = unload;
 		s_run.hasCrate[player] = true;
 	}
 	COOP_LOG("WII coop: drop %d, %d crates\n", s_run.leg + 1, count);
+	COOP_LOG("WII coop: drop %d at %.0f %.0f\n", s_run.leg + 1, drop.x, drop.y);
+	for(int player = 0; player < NUMPLAYERS; player++){
+		if(s_run.hasCrate[player])
+			COOP_LOG("WII coop: crate for player %d at %.0f %.0f, unload at %.0f %.0f\n",
+			         player + 1, s_run.cargoPos[player].x, s_run.cargoPos[player].y,
+			         s_run.unloadPos[player].x, s_run.unloadPos[player].y);
+	}
 }
 
 bool
@@ -2430,6 +2458,7 @@ StartRunAt(uint32 now, CVehicle *boat)
 	s_run.nextRetargetAt = now;
 	s_run.nextFireAt[0] = 0;
 	s_run.nextFireAt[1] = 0;
+	s_run.nextFireLogAt = 0;
 	PlaceDropMarker();
 	COOP_LOG("WII coop: smuggling run on\n");
 	CCoop::Notify("WII_CSR");
@@ -2529,6 +2558,8 @@ DeliverCrate(int player)
 	CWorld::Players[CWorld::PlayerInFocus].m_nMoney += kDropPay;
 	ModeSound(SOUND_PICKUP_MONEY);
 	COOP_LOG("WII coop: player %d unloaded\n", player + 1);
+	COOP_LOG("WII coop: drop pay +$%d, money $%d\n", kDropPay,
+	         CWorld::Players[CWorld::PlayerInFocus].m_nMoney);
 }
 
 // Every crate of the leg that is still owed has been unloaded: the leg is
@@ -2548,6 +2579,8 @@ CompleteDrop(uint32 now)
 	COOP_LOG("WII coop: drop %d of %d\n", s_run.leg, kDrops);
 	if(s_run.leg >= kDrops){
 		CWorld::Players[CWorld::PlayerInFocus].m_nMoney += 300;
+		COOP_LOG("WII coop: smuggling cache +$300, money $%d\n",
+		         CWorld::Players[CWorld::PlayerInFocus].m_nMoney);
 		if(lead != nil){
 			if(lead->DoesPlayerWantNewWeapon(WEAPONTYPE_UZI, true))
 				lead->GiveWeapon(WEAPONTYPE_UZI, 120, true);
@@ -8406,6 +8439,31 @@ CCoopModes::GetPitchGoalPosition(int index, CVector &out)
 	if(!s_pitch.active || index < 0 || index >= 3)
 		return false;
 	out = s_pitch.goal[index];
+	return true;
+}
+
+bool
+CCoopModes::GetRunTarget(int player, CVector &out, bool &unloading)
+{
+	if(!s_run.active || player < 0 || player >= NUMPLAYERS)
+		return false;
+	if(!s_run.hasCrate[player] || s_run.delivered[player])
+		return false;
+	unloading = false;
+	if(!s_run.loaded[player]){
+		out = s_run.cargoPos[player];
+		return true;
+	}
+	// Hold at the crate until the whole crew has its crate: the run keeps the
+	// usual 50 m party leash, and four boats spread over the crate line and
+	// pulling different ways would trip it.  This also leaves every boat in
+	// formation before they all sail for the ring.
+	if(RunHoldForCrew(s_run.hasCrate, s_run.loaded, s_run.delivered, NUMPLAYERS)){
+		out = s_run.cargoPos[player];
+		return true;
+	}
+	unloading = true;
+	out = s_run.unloadPos[player];
 	return true;
 }
 
