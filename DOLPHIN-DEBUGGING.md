@@ -883,8 +883,209 @@ The loadable image is the concatenation of the PT_LOAD segments with
 of the same length.  The raw hashes change with the build stamp and commit; the
 normalized image does not.
 
+### The toy race and King of the Hill, and two defects the toy race exposed (REVC-45)
+
+Only two minigames had real hidden-Dolphin 4-player evidence before this work:
+the Bloodring derby (menu route; a round rolled over after the 90 s cap) and
+Caddy football (REVC-27..44).  The other six had never been started under
+Dolphin in this project.  Two were run now, both from the menu route, in the
+same 4-player autotest setup (`autotest.txt` patched in place to `4 200` for
+King of the Hill and `4 240` for the toy race, then put back to `4 400`):
+`Dolphin.exe -b -e build-wii/src/reVC.elf -u dolphin-profile-revc27` (hidden,
+detached; profile `Config/Dolphin.ini` has `SIDevice0..3 = 6`,
+`WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`), debug build with
+`REVC_WII_MEMSET_GUARD=ON`.
+
+**King of the Hill (mode 7) passes end to end.**  Script
+`input-script-koth.txt`: the same menu route as Caddy football, 8 downs on
+the Minigames page (row 8), then A, with no input after the row.  Log
+`dolphin-profile-revc27/Logs/dolphin-revc45-koth-final1.log`, ELF banner
+`dol 57710894726eefc3574239aead1539c4b011f7c8   built Dec 23 2026 21:07:24 UTC`:
+
+```
+WII coop: menu minigame 7 armed
+WII coop: lobby armed for mode 7
+WII coop: king of the hill on at -1150 -400
+WII coop: the party wall stands aside for the mode
+WII coop: player 3 has won 1 mode(s)
+WII coop: king of the hill to player 3, +$1000 (89990 ms held)
+WII coop: king of the hill off (over)
+WII coop: the party wall is back
+WII autotest: 240 s played, quitting
+```
+
+The docks venue resolved at (-1150, -400) and all four players were placed on
+foot around it; player 3 was the player nearest the hill point, held it for
+89,990 ms of the 90 s round and was paid $1,000 (4 players = 2 x $500) with
+one trophy.  The mode ended cleanly after the 5 s result linger.
+
+**The toy race (mode 3) exposed two defects on its first run.**  Script:
+`input-script-rc-race.txt` (the menu route to row 4 and no input after it).
+Before the fix, log `dolphin-revc45-rc-explore1.log`, ELF banner
+`dol 5ab7248419324fd5540614c3dcba982aa4fd7b79   built Dec 23 2026 20:22:10 UTC`:
+
+```
+WII coop: menu minigame 3 armed
+WII coop: no open ground near STADIUM CAR PARK, using the airport
+WII coop: lobby armed for mode 3
+WII coop: rc race armed (toy model loaded)
+WII coop: rc car 1 at -1544 -1112 14
+WII coop: player 1 seated in rc car
+WII coop: rc car 2 at -1536 -1112 14
+WII coop: player 2 seated in rc car
+WII coop: rc car 3 at -1544 -1104 16
+WII coop: player 3 seated in rc car
+WII coop: rc car 4 at -1536 -1104 14
+WII coop: player 4 seated in rc car
+WII coop: the party wall stands aside for the mode
+WII coop: rc race on
+WII coop: player 1 has won 1 mode(s)
+WII coop: rc race over on time, +$1000
+WII coop: rc race off (over)
+WII coop: the party wall is back
+```
+
+1. **A race nobody raced gave player 1 the trophy and the whole pot.**
+   `UpdateRc`'s match-cap block (`kRcMatchCapMs` = 150,000 ms) kept
+   `progress = lap*kRcGates + nextGate` and took the first racer with
+   `progress > bestProgress`.  With all four still at gate 0 (progress 0), the
+   first racer was player 1: `player 1 has won 1 mode(s)` and
+   `rc race over on time, +$1000`.  This is the defect the seventh pass fixed
+   in the other matches (a tied match used to be won by player one, and a
+   match nobody scored in is nobody playing and pays nothing), but the toy race
+   still had it.  A genuine tie at the cap also went to the lower player index.
+2. **The airport fallback put a racer on the ap_gatesA jet bridge.**  Player
+   3's toy spawned at z 16 while the other three were at z 14; (-1544, -1104)
+   is on model 868, `ap_gatesA` (the same structure REVC-44 identified).  The
+   stadium car park never resolves a clear 16 m ring within the four-scene-load
+   budget (`no open ground near STADIUM CAR PARK, using the airport`), so the
+   toy race always used the airport fallback; `kAirportMenu` was still the
+   shared square (-1540, -1110), 27 m from the bridge.
+
+The fixes (`src/core/CoopModes.cpp`, new `src/core/RcResult.h`):
+
+- **`RcResultAtTimeCap(progress, count)`** (new header `src/core/RcResult.h`)
+  holds the match-cap rule: a unique best progress above 0 wins (trophy and
+  pot); a shared best above 0 is a draw (pot, no trophy, winner -1); nobody
+  past gate 0 is nobody racing (no pot, no trophy, winner -1).  `UpdateRc`
+  fills `progress[i]` from `lap*kRcGates + nextGate` (or -1 for a player not
+  racing), passes it to the helper, and logs one of
+  `rc race over on time, player %d wins, +$%d`,
+  `rc race over on time, draw, +$%d`, or
+  `rc race over on time, nobody raced`.
+- **`kAirportMenu` moved to (-1524, -1135, 14)**, the flat apron square
+  REVC-44 verified has its whole 19.5 m ring clear of map collision
+  (`kCaddyMenu` is the same square).  This fixes the airport fallback for the
+  toy race and the other airport menu venues (derby, cop shift, default
+  fallback) in one place.  The stadium car park search itself is unchanged: it
+  still logs `no open ground near STADIUM CAR PARK, using the airport`, so
+  the toy race's ready-up card names AIRPORT APRON.
+
+Host tests (standalone, no Wii toolchain), all exit 0:
+
+```
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_rc_result_test.cpp -o rc_result_test && ./rc_result_test
+g++ -std=c++17 -Wall -Wextra -I src/core tests/wii_pitch_spot_test.cpp -o pitch_spot_test && ./pitch_spot_test
+g++ -std=c++17 -Wall -Wextra -I src/wii-port tests/wii_memguard_test.cpp -o memguard_test && ./memguard_test
+```
+
+`tests/wii_rc_result_test.cpp` checks the match-cap rule at its boundaries:
+four racers at gate 0 and all -1 (no winner, no pay), a unique leader in seat
+1 and seat 3, shared best at 2 and at a lap boundary 4 (draw, pays, no
+winner), -1 non-racers ignored, and the two-player cases.
+
+Measured results after the fix.  Two consecutive hidden Dolphin runs of the
+toy race, both with the debug build from commit `57710894`
+(`dol 57710894726eefc3574239aead1539c4b011f7c8   built Dec 23 2026 21:07:24 UTC`),
+the same menu route and no input after the row
+(`dolphin-revc45-rc-final1.log`, `dolphin-revc45-rc-final2.log`):
+
+```
+rc-final1:
+  WII coop: menu minigame 3 armed
+  WII coop: no open ground near STADIUM CAR PARK, using the airport
+  WII coop: lobby armed for mode 3
+  WII coop: rc race armed (toy model loaded)
+  WII coop: rc car 1 at -1528 -1136 14
+  WII coop: player 1 seated in rc car
+  WII coop: rc car 2 at -1520 -1136 14
+  WII coop: player 2 seated in rc car
+  WII coop: rc car 3 at -1528 -1128 14
+  WII coop: player 3 seated in rc car
+  WII coop: rc car 4 at -1520 -1128 14
+  WII coop: player 4 seated in rc car
+  WII coop: the party wall stands aside for the mode
+  WII coop: rc race on
+  WII coop: rc race over on time, nobody raced
+  WII coop: rc race off (over)
+  WII coop: the party wall is back
+rc-final2:
+  WII coop: menu minigame 3 armed
+  WII coop: no open ground near STADIUM CAR PARK, using the airport
+  WII coop: lobby armed for mode 3
+  WII coop: rc race armed (toy model loaded)
+  WII coop: rc car 1 at -1528 -1136 14
+  WII coop: player 1 seated in rc car
+  WII coop: rc car 2 at -1520 -1136 14
+  WII coop: player 2 seated in rc car
+  WII coop: rc car 3 at -1528 -1128 14
+  WII coop: player 3 seated in rc car
+  WII coop: rc car 4 at -1520 -1128 14
+  WII coop: player 4 seated in rc car
+  WII coop: the party wall stands aside for the mode
+  WII coop: rc race on
+  WII coop: rc race over on time, nobody raced
+  WII coop: rc race off (over)
+  WII coop: the party wall is back
+```
+
+All four toys now spawn at z 14 on the cleared apron square (centre
+(-1524, -1135), toys at -1528/-1520 by -1136/-1128), and a race nobody moved
+in ends with `rc race over on time, nobody raced`: no trophy line, no money
+line, and the exit and wall restore are the same as before.
+
+And one run where player 1 drove toy 1 across gate 0 after the lights (the
+same menu route plus `38000 3000 1 a`; `dolphin-revc45-rc-drive3.log`,
+same committed debug build), to show the winner branch still pays when a racer
+is ahead:
+
+```
+  WII coop: rc race on
+  WII coop: player 1 has won 1 mode(s)
+  WII coop: rc race over on time, player 1 wins, +$1000
+  WII coop: rc race off (over)
+```
+
+No invalid memory access appeared in any REVC-45 run log (0 lines matching
+`Invalid read`/`Invalid write`), and the armed memguard probes logged only
+their boot line (0 further "WII memguard:" lines), so `ADDRESS-ERRORS.md` has
+no new record.  The pre-existing Dolphin `ISI exception at 0x00000000` at
+shutdown (after `ES: Close`) appears as in the REVC-43/44 logs.
+
+Release identity at REVC-45: with `REVC_WII_MEMSET_GUARD` OFF (the default),
+the release ELF has 0 `__wrap_` symbols and no "WII memguard" string.  Built
+from commit `57710894` with
+`cmake -S . -B build-wii-release -G Ninja -DCMAKE_TOOLCHAIN_FILE=${DEVKITPRO}/cmake/Wii.cmake -DREVC_VENDORED_LIBRW=ON -DWII_GAME_BOOT=ON`
+then `cmake --build build-wii-release -j4`:
+
+- raw ELF SHA256: `76a731dd99eb86f581db01fa594ce581b448634a93c6d0fe45c8bea19a222555`
+- raw loadable image SHA256: `ade88715ca08351607116f630c8cb1c9b1b67494bdc227d5dbc1b6b75837f0fd`
+- **normalized loadable image SHA256: `f2b681f87af706d271ba47911cc39db87de2a3766b31b22c0127020171d90c18`**
+
+The loadable image is the concatenation of the PT_LOAD segments with
+`p_filesz > 0` in program-header order: offset 16128 size 4661032 and offset
+4677184 size 759344 (5,420,376 bytes).  The normalization replaces the exact
+24-byte build stamp string (`Dec 23 2026 21:04:57 UTC`) and the exact 40-byte
+`g_GIT_SHA1` string (`57710894726eefc3574239aead1539c4b011f7c8`) with NUL bytes
+of the same length.  The raw hashes change with the build stamp and commit; the
+normalized image does not.
+
 ## What remains
 
+- Minigames still with no hidden-Dolphin 4-player run: cop shift, smuggling
+  run, dance-off, cops & robbers.  The toy race's STADIUM CAR PARK venue also
+  never resolves its 16 m ring within the four-scene-load budget and falls
+  back to the airport on every run (REVC-45).
 - The 4.9 s first frame itself: emulator speed at the initial load. Removing it
   would mean profiling inside the frame (streaming update vs model parsing),
   not changing the watchdog.

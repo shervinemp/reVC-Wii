@@ -730,6 +730,38 @@ Looked at and left alone:
 - `GiveDerbyLoaners` every ten seconds while a round waits for a car: `SpawnLoaner` returns when the
   player already has one, so it does not pile up.
 
+## REVC-45: the toy race and King of the Hill, run end to end
+
+Two of the minigames that had no hidden-Dolphin evidence were run in the
+4-player autotest setup (menu route, debug build with the memset guard on).
+The full logs, commands and release hashes are in `DOLPHIN-DEBUGGING.md`,
+"The toy race and King of the Hill, and two defects the toy race exposed
+(REVC-45)".
+
+- **King of the Hill** completed a 90 s round from the docks venue
+  (-1150, -400): all four players placed on foot, player 3 held the point for
+  89,990 ms, won $1,000 and a trophy, and the mode turned off cleanly.
+- **The toy race** started, seated all four players in RC Bandits, ran to its
+  150 s match cap and ended cleanly, and the run exposed two defects, both
+  fixed in `57710894`:
+  1. **A race nobody raced paid player 1.** With all four racers at gate 0
+     (progress 0), the match-cap loop took the first racer with the best
+     progress, so player 1 got the trophy and $1,000.  A genuine tie also went
+     to the lower index.  The rule now lives in `src/core/RcResult.h`
+     (`RcResultAtTimeCap`) and matches the other matches: a unique best above
+     zero wins, a shared best above zero draws the pot without a trophy, and
+     nobody past gate 0 pays nothing.  `tests/wii_rc_result_test.cpp` checks
+     the boundaries.
+  2. **The airport fallback put a racer on the ap_gatesA jet bridge.** The
+     stadium car park never resolved, and the shared `kAirportMenu` square at
+     (-1540, -1110) put player 3's toy at z 16 (model 868, `ap_gatesA`).
+     `kAirportMenu` now uses the cleared apron square at (-1524, -1135) that
+     REVC-44 verified; all four toys spawn at z 14.
+
+The remaining minigames without a hidden-Dolphin 4-player run are the cop
+shift, the smuggling run, the dance-off and cops & robbers.  The toy race's
+STADIUM CAR PARK venue still does not resolve and falls back to the airport.
+
 ## Not covered
 
 About 100 `IsPlayer()` sites in `Ped.cpp` / `PedAI.cpp` (grep only), seat-entry logic
