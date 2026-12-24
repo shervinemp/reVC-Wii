@@ -7716,7 +7716,10 @@ MenuSpawnPolice(const CVector &at, float heading)
 		return nil;
 
 	CVector pos = MenuGround(at, 0.0f);
-	pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel();
+	// REVC-46: drop the cruiser onto the ground instead of pressing it into it:
+	// seated exactly on the collision surface, its suspension launched it
+	// 500 m into the sky on the first physics frames.
+	pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel() + 0.75f;
 	car->SetPosition(pos);
 	car->SetOrientation(0.0f, 0.0f, heading);
 	CTheScripts::ClearSpaceForMissionEntity(pos, car);
