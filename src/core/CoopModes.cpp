@@ -26,6 +26,7 @@
 #include "Ped.h"
 #include "PitchSpot.h"
 #include "RcResult.h"
+#include "VenueSearch.h"
 #include "PedPlacement.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
@@ -698,9 +699,20 @@ const MenuVenue kAirportMenu = { CVector(-1524.0f, -1135.0f, 14.0f), 0.0f, "AIRP
 // clear of traffic; the old point was a roadway in Vice Point.  The world
 // gesture still uses the nearest clear patch to wherever the party stands.
 const MenuVenue kGolfMenu = { CVector(-700.0f, 1000.0f, 10.0f), 0.0f, "GOLF COURSE" };
-const MenuVenue kStadiumMenu = { CVector(1250.0f, -950.0f, 10.0f), 0.0f, "STADIUM CAR PARK" };
+// REVC-46: the base used to be (1250,-950), which is open sea in the opposite
+// quadrant from the stadium: the stadium is at about (-1200,1330) and its
+// plaza is on the south-east side, flat at ground 7.70.  Every toy race logged
+// "no open ground near STADIUM CAR PARK, using the airport".  This spot is on
+// dt_stadiumland_a's open plaza, south of the entrance canopy, 16 m ring clear
+// in the collision map.
+const MenuVenue kStadiumMenu = { CVector(-1120.0f, 1230.0f, 7.7f), 0.0f, "STADIUM CAR PARK" };
 const MenuVenue kDocksMenu = { CVector(-1150.0f, -400.0f, 5.0f), 0.0f, "THE DOCKS" };
-const MenuVenue kBeachMenu = { CVector(700.0f, -1450.0f, 10.0f), 0.0f, "OCEAN BEACH" };
+// REVC-46: the base used to be (700,-1450), which is about 25 m off the sand in
+// the sea east of Ocean Beach (the sand's collision ends near x 677 there, and
+// there is no collision at all at the old point).  Every dance-off and cops &
+// robbers logged "no open ground near OCEAN BEACH, using the airport".  This
+// spot is on the sand (miamiland_kb02), ground 11.52, 12 m ring clear.
+const MenuVenue kBeachMenu = { CVector(540.0f, -1400.0f, 11.5f), 0.0f, "OCEAN BEACH" };
 // The old CnR and shift venue was the boulevard in front of Ocean View
 // Hospital.  It is a landmark, but it is also a live road with traffic, and a
 // mode that starts there reads as an invisible patch of pavement rather than a
@@ -804,8 +816,8 @@ AreaOpen(const CVector &centre, float radius)
 		const float angle = 2.0f*PI*(float)i/12.0f;
 		CVector a = centre;
 		CVector b = centre + CVector(Cos(angle), Sin(angle), 0.0f)*radius;
-		a.z += 1.2f;
-		b.z += 1.2f;
+		a.z = VenueProbeZ(centre.z);
+		b.z = VenueProbeZ(centre.z);
 		if(!CWorld::GetIsLineOfSightClear(a, b, true, false, false, true, false, false))
 			return false;
 	}
@@ -3009,9 +3021,23 @@ ResolveMenuVenue(const MenuVenue &venue, float openness)
 {
 	MenuVenue actual = venue;
 	MenuLoadScene(actual.pos);
-	if(MenuVenueOnLand(actual, nil) && AreaOpen(actual.pos, openness))
+	// REVC-46: test the base at its real ground height, not at the guessed z
+	// in the table.  AreaOpen probes 1.2 m above the position it is given, so
+	// a base whose z is below the terrain failed its own clearance test even
+	// when the square was open.  MenuVenueOnLand already looked the ground up;
+	// keep it.
+	CVector ground = actual.pos;
+	const bool onLand = MenuVenueOnLand(actual, &ground);
+	if(onLand && AreaOpen(ground, openness)){
+		actual.pos = ground;
+		COOP_LOG("WII coop: %s venue at %.0f %.0f\n", venue.name, actual.pos.x, actual.pos.y);
 		return actual;
+	}
 
+	// Look for ground at the base's own height, not up to 60 m above it: the
+	// stadium's canopy roof is 25 m over the plaza, and probing from +60 put
+	// the party on the roof (REVC-46).
+	const float queryZ = VenueRingQueryZ(onLand, ground.z, venue.pos.z);
 	int loads = 0;
 	for(int ring = 0; ring <= 2 && loads < kVenueSceneLoads; ring++){
 		const float dist = ring*25.0f;
@@ -3020,10 +3046,10 @@ ResolveMenuVenue(const MenuVenue &venue, float openness)
 			const float angle = 2.0f*PI*(float)i/(float)spokes + ring*0.37f;
 			CVector at = venue.pos + CVector(Cos(angle), Sin(angle), 0.0f)*dist;
 			bool found = false;
-			const float ground = CWorld::FindGroundZFor3DCoord(at.x, at.y, venue.pos.z + 60.0f, &found);
+			const float groundZ = CWorld::FindGroundZFor3DCoord(at.x, at.y, queryZ, &found);
 			if(!found)
 				continue;
-			at.z = ground;
+			at.z = groundZ;
 			float water = 0.0f;
 			if(CWaterLevel::GetWaterLevel(at, &water, true) && at.z < water + 0.6f)
 				continue;
@@ -7874,11 +7900,18 @@ StartMenuFoot(int mode, const MenuVenue &venue, uint32 now)
 	// ground above the waterline; the airport apron is the safe fallback.
 	MenuVenue actual = venue;
 	MenuLoadScene(actual.pos);
-	if(!MenuVenueOnLand(actual, nil)){
+	CVector ground;
+	if(!MenuVenueOnLand(actual, &ground)){
 		COOP_LOG("WII coop: menu venue is water, using airport\n");
 		actual = kAirportMenu;
 		MenuLoadScene(actual.pos);
+		if(!MenuVenueOnLand(actual, &ground))
+			ground = actual.pos;
 	}
+	// REVC-46: put the party on the ground found, and test clearance 1.2 m
+	// above that.  The old check used the venue table's z, which for a base
+	// lower than the terrain put the probe underground.
+	actual.pos = ground;
 	const float venueRadius = mode == MENU_RC ? kRcRadius :
 		mode == MENU_DANCE ? kDanceFloor :
 		mode == MENU_CNR ? 12.0f : kKothRadius;
@@ -7886,6 +7919,9 @@ StartMenuFoot(int mode, const MenuVenue &venue, uint32 now)
 		COOP_LOG("WII coop: menu venue is blocked, using airport\n");
 		actual = kAirportMenu;
 		MenuLoadScene(actual.pos);
+		if(!MenuVenueOnLand(actual, &ground))
+			ground = actual.pos;
+		actual.pos = ground;
 	}
 	if(!MenuPrepareFoot(actual))
 		return false;

@@ -1,0 +1,36 @@
+# Scripted pad input for the REVC-46 cops & robbers (play) validation (debug only)
+# <start_ms> <duration_ms> <player> <buttons> [stickX stickY]
+#
+# Menu route to the cops & robbers (play) (Minigames page, mode 5; 6 down(s) from the top).
+8000 280 1 start
+10000 150 1 down
+10500 150 1 down
+11000 150 1 down
+11500 150 1 down
+12000 150 1 down
+12500 150 1 down
+13500 200 1 a
+15000 150 1 down
+16000 200 1 a
+17500 150 1 down
+18000 150 1 down
+18500 150 1 down
+19000 150 1 down
+19500 150 1 down
+20000 150 1 down
+21000 200 1 a
+22500 150 1 down
+23000 150 1 down
+23500 150 1 down
+24000 150 1 down
+24500 150 1 down
+25000 150 1 down
+27000 200 1 a
+# LeftStickY positive walks toward the camera (south); north is negative.
+# Cross (a) is sprint.  p1 runs north-east from the slot (536,-1404) to
+# the case at (540,-1400) and keeps running north at once, crossing the
+# 5 m bust circles of players 3/4 in under the 1.2 s hold, then through
+# the getaway at (540,-1382).
+30000 1200 1 a 70 -70
+31500 5000 1 a 0 -100
+                                                                                         
