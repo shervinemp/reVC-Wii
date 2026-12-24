@@ -715,9 +715,9 @@ colliding with map model 868 (`ap_gatesA`) -- so every kickoff and every
 post-goal reset waits for the 6 s stuck reset, which moves the ball to spot 1
 (-1515.3, -1090.5) where it settles and rolls.  A vertical line-of-sight
 probe from 1.5 m to 0.1 m above the ground returned clear there, so the
-obstruction is something the LOS query does not see.
+obstruction is something the LOS query does not see.  Fixed in REVC-44 below.
 
-Release identity: with `REVC_WII_MEMSET_GUARD` OFF (the default), the release
+Release identity at REVC-43: with `REVC_WII_MEMSET_GUARD` OFF (the default), the release
 ELF has no debug wrappers (0 `__wrap_` symbols, no "WII memguard" string).
 Its loadable image, normalized for the build stamp and git SHA strings, is
 SHA256 `228bf764c6e18c20159b02d75672b550e50d9996d0c86fa5b0206233aa5b350b`
@@ -729,6 +729,159 @@ whose code sizes changed are ApplySeek, PlacePitchCarBehindBall,
 ResetPitchBall, UpdatePitch, loadInputScript, WiiPadScriptedInput,
 WiiPadSeekStatus, the two new getters, and a few link-order-dependent
 libstdc++ facet shims.
+
+### The obstructed pitch centre: ap_gatesA, and a probe that could not see buildings (REVC-44)
+
+The REVC-43 remaining item is a real obstruction, and it is identified to the
+entity and the triangle:
+
+- **Model 868 is `ap_gatesA`**, the airport gate/jet-bridge structure.  In
+  `data/MAPS/AIRPORT/airport.ipl`:
+  `868, ap_gatesA, 0, -1519.899292, -1014.809753, 19.52980423, 1, 1, 1, 0, 0, 0.7071067691, 0.7071067691`.
+  Its collision entry in `data/MAPS/AIRPORT/airport.col` (entry at file offset
+  9132, size 12516) has a bounding sphere of radius 93.298 at local
+  (0.000, 0.101, -0.115), a local bounding box min (-92.806, -25.558, -6.953)
+  max (92.806, 25.761, 6.722), and 16 spheres, 19 boxes, 0 lines, 325
+  vertices, 480 triangles.
+- The game reads the IPL rotation as axis (0, 0, 0.7071) with angle
+  `-RADTODEG(2*Acos(0.7071)) = -90 degrees` (`CFileLoader::LoadObjectInstance`),
+  so the world bounding box is **x -1545.32..-1494.48, y -1107.62..-922.00,
+  z 13.40..26.25**.  The wall at the old pitch centre is the bridge's south end
+  (triangles 65/66): **x -1524.46..-1518.53, y -1090.83..-1090.52,
+  z 13.73..17.16**; the corridor's east wall (triangles 67/68) is x
+  -1519.26..-1517.97, y -1104.81..-1090.83, z 13.73..17.22.
+- The apron ground there is `ap_rland04` (model 959) at z 13.83.  Model 959 is
+  the terrain mesh, which is why it appears in the ball's ordinary ground
+  contact records too.  The Caddy's own collision in `models/coll/vehicles.col`
+  is a box x -0.888..0.914, y -1.304..1.306, z -0.398..1.360 plus 12 spheres.
+  Seated on flat ground its origin is at ground + 0.64 (z 14.47); at the
+  obstructed centre it sat at z 14.83, base 14.19, 0.36 m above the ground,
+  wedged against the south wall.
+- **Why the line-of-sight probe said clear.**  `PitchBallSpot` probed four
+  horizontal lines at ground + 1 m with
+  `GetIsLineOfSightClear(at, to, true, false, false, true, false, true)` --
+  the last argument is `ignoreSomeObjects = true`.
+  `CWorld::GetIsLineOfSightSectorListClear` then calls
+  `CWorld::CameraToIgnoreThisObject` (World.cpp:159-163), which casts the
+  entity to `CObject` and reads `m_bCameraToAvoidThisObject`.  A `CBuilding`
+  (every map model, ap_gatesA included) is much smaller than a `CObject`, so
+  that read is not 1 and the building is skipped: the probe reports clear.
+  `AreaOpen` does not pass `ignoreSomeObjects`, but it only tests the
+  horizontal ring at ground + 1.2, so `ResolveMenuVenue` accepted the ring-1
+  candidate (-1524.3, -1090.5) whose centre is inside the bridge footprint.
+
+The fix:
+
+- **Caddy football has its own venue on the open apron.**  `kCaddyMenu` is now
+  `(-1524, -1135, 14)` instead of the shared `kAirportMenu` (-1540, -1110),
+  whose 19.5 m ring search moved to (-1524.3, -1090.5).  The whole ring is
+  clear of map collision there (ap_gatesA's south edge is y -1107.62, 8 m
+  beyond the ring), the ground is flat at 13.83, and the loaners spawn 4 m to
+  the right of their peds so the pitch centre is **(-1520, -1135)**, goal 1
+  is (-1520, -1121) and the pushing car is placed at (-1520, -1141).
+- **The ball-spot probe uses solid collision.**  `PitchSolidClear` calls
+  `CWorld::GetIsLineOfSightClear(from, to, true, false, false, true, false,
+  false, false)` (buildings and objects, not see-through, ignoreSomeObjects =
+  false), and `PitchFootprintClear` probes a 3x3 grid over the footprint
+  vertically from ground + 0.25 to ground + 2.4.  `PitchBallSpot` uses it for
+  every candidate spot, records the chosen index back in `s_pitchBallShift`,
+  and logs `pitch ball spot <index> at <x> <y>`.
+- **`PitchClearCentre` rejects solid-blocked corridors too**, not only spots
+  whose overhead ground query differs: the 8 m behind the centre to 14 m ahead
+  is probed at car height for every candidate.  Its log line now ends with
+  `solid blocked <n>`.
+- The seven-candidate rules (`PitchSpotIndex`, `PitchSpotOffset`) are in
+  `src/core/PitchSpot.h`, shared by `CoopModes.cpp` and the new host test
+  `tests/wii_pitch_spot_test.cpp`.
+
+Host tests, both exit 0:
+
+```
+g++ -std=c++17 -I src/core tests/wii_pitch_spot_test.cpp -o pitch_spot_test && ./pitch_spot_test
+g++ -std=c++17 -I src/wii-port tests/wii_memguard_test.cpp -o memguard_test && ./memguard_test
+```
+
+Measured results, final build, two consecutive hidden Dolphin runs.  Each was
+a 4-player autotest (`autotest.txt` `4 100`, temporarily patched from `4 400`
+and restored to `4 400` afterwards), Caddy football started from the menu
+route, `Dolphin.exe -b -e build-wii/src/reVC.elf -u dolphin-profile-revc27`
+(hidden, detached; profile `Config/Dolphin.ini` has `SIDevice0..3 = 6`,
+`WiiSDCardPath = F:/opencode_tmp/reVC-sd-39.img`), debug build with
+`REVC_WII_MEMSET_GUARD=ON`, log slices
+`dolphin-profile-revc27/Logs/dolphin-revc44-final1.log` and
+`dolphin-revc44-final2.log`:
+
+```
+final1:
+  dol 5ab7248419324fd5540614c3dcba982aa4fd7b79   built Dec 23 2026 20:22:10 UTC
+  WII autotest: 4 player(s), 100 s of free roam, then quit
+  WII coop dbg: pitch centre moved -1520.0 -1135.0 -> -1520.0 -1135.0 (worst overhead 0.00, solid blocked 0)
+  WII coop: caddy football on (4 players)
+  WII coop dbg: pitch ball spot 0 at -1520.0 -1135.0
+  WII coop dbg: pitch car behind the ball at -1520.0 -1141.0 facing -0 (seat 0: 6.0/0.0, ground 13.83)
+  WII pitch trace: ball -1520.00 -1135.00 14.47 v 0.000 still 0 stk 0 safe 1 | car -1520.00 -1141.00 v 0.000 db 6.0 dg0 14.0 dg1 14.0
+  WII coop: pitch goal to team 1 (score 1-0)
+  WII coop dbg: pitch ball spot 0 at -1520.0 -1135.0
+  WII coop: pitch goal to team 1 (score 2-0)
+  WII coop dbg: pitch ball spot 0 at -1520.0 -1135.0
+  WII coop: pitch goal to team 1 (score 3-0)
+  WII coop: caddy football to team 1, +$1000
+  WII coop: caddy football off (over)
+  WII autotest: 100 s played, quitting
+final2:
+  dol 5ab7248419324fd5540614c3dcba982aa4fd7b79   built Dec 23 2026 20:22:10 UTC
+  WII autotest: 4 player(s), 100 s of free roam, then quit
+  WII coop dbg: pitch centre moved -1520.0 -1135.0 -> -1520.0 -1135.0 (worst overhead 0.00, solid blocked 0)
+  WII coop: caddy football on (4 players)
+  WII coop dbg: pitch ball spot 0 at -1520.0 -1135.0
+  WII coop dbg: pitch car behind the ball at -1520.0 -1141.0 facing -0 (seat 0: 6.0/0.0, ground 13.83)
+  WII pitch trace: ball -1520.00 -1135.00 14.47 v 0.000 still 0 stk 0 safe 1 | car -1520.00 -1141.00 v 0.000 db 6.0 dg0 14.0 dg1 14.0
+  WII coop: pitch goal to team 1 (score 1-0)
+  WII coop dbg: pitch ball spot 0 at -1520.0 -1135.0
+  WII coop: pitch goal to team 1 (score 2-0)
+  WII coop dbg: pitch ball spot 0 at -1520.0 -1135.0
+  WII coop: pitch goal to team 1 (score 3-0)
+  WII coop: caddy football to team 1, +$1000
+  WII coop: caddy football off (over)
+  WII autotest: 100 s played, quitting
+```
+
+Kickoff and post-goal resets in those logs:
+
+- Kickoff: the first pitch trace shows the ball at (-1520.00, -1135.00, 14.47)
+  with `stk 0 safe 1`; the periodic ball line shows `recs 0 hits
+  -1,-1,-1,-1`.  It starts rolling on the first push (`final1` trace t 16723
+  ball -1519.85 -1132.04 14.48 v 0.133; `final2` trace t 16720 ball
+  -1519.83 -1131.81 14.48 v 0.137).  There is no stuck reset at all: zero
+  `the ball was stuck` lines in both logs, and zero collision records naming
+  model 868.
+- Post-goal resets: each `pitch goal` line is immediately followed by
+  `pitch ball spot 0 at -1520.0 -1135.0` and `pitch car behind the ball at
+  -1520.0 -1141.0`; the next trace has `stk 0 safe 1` and the ball is pushed
+  into goal 1 again within the next trace (`final1` goal 1 at 23:37:696,
+  trace t 18725 ball -1519.83 -1131.93 v 0.135; goal 2 at 23:39:520, goal 3
+  at 23:41:226).  The only models in the ball's post-kickoff collision records
+  are 234 (player 1's car) and 959 (`ap_rland04`, the terrain).
+- No invalid memory access appeared in any REVC-44 run log (0 lines matching
+  `Invalid read`/`Invalid write`), so `ADDRESS-ERRORS.md` has no new record.
+
+Release identity at REVC-44: with `REVC_WII_MEMSET_GUARD` OFF (the default),
+the release ELF has 0 `__wrap_` symbols and no "WII memguard" string.  Built
+from commit `5ab72484` with
+`cmake -S . -B build-wii-release -G Ninja -DCMAKE_TOOLCHAIN_FILE=${DEVKITPRO}/cmake/Wii.cmake -DREVC_VENDORED_LIBRW=ON -DWII_GAME_BOOT=ON`
+then `cmake --build build-wii-release -j4`:
+
+- raw ELF SHA256: `90509ca12ff89c281a1f9ddf43dcfe61529e5de9388f1618a5b6522b1767eb43`
+- raw loadable image SHA256: `eb36518e325f0b5fa363541e1b58d698b47a3ea46099032a806179dd77023651`
+- **normalized loadable image SHA256: `339b9d1e059e51fbdb5d5770e0106af16d909862e8f3b7f25d114c2ec876f306`**
+
+The loadable image is the concatenation of the PT_LOAD segments with
+`p_filesz > 0` in program-header order: offset 16128 size 4660832 and offset
+4676960 size 759248 (5,420,080 bytes).  The normalization replaces the exact
+24-byte build stamp string (`Dec 23 2026 20:22:20 UTC`) and the exact 40-byte
+`g_GIT_SHA1` string (`5ab7248419324fd5540614c3dcba982aa4fd7b79`) with NUL bytes
+of the same length.  The raw hashes change with the build stamp and commit; the
+normalized image does not.
 
 ## What remains
 
