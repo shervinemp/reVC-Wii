@@ -4,6 +4,7 @@
 #include "CoopModes.h"
 #include "AimAssist.h"
 #include "Camera.h"
+#include "DeathFlow.h"
 #include "CutsceneMgr.h"
 #include "Darkel.h"
 #include "Draw.h"
@@ -1114,7 +1115,7 @@ RemovePartner(int player, const char *why, bool carry)
 	// a gun.  The engine abandons the car when it removes a player from one
 	// (CPed::FlagToDestroyWhenNextProcessed); so does this.
 	CVehicle *vehicle = partner->m_pMyVehicle;
-	if(partner->InVehicle() && vehicle->pDriver == partner && vehicle->GetStatus() != STATUS_WRECKED){
+	if(partner->InVehicle() && vehicle != nil && vehicle->pDriver == partner && vehicle->GetStatus() != STATUS_WRECKED){
 		// A car frozen by the handbrake -- by an arrest, or by a driver who
 		// died at the wheel -- is let go of as well, or it stands where it
 		// was with the dead driver in it for the rest of the game.
@@ -1126,9 +1127,14 @@ RemovePartner(int player, const char *why, bool carry)
 	// SetArrestPlayer: handbrake on, STATUS_PLAYER_DISABLED), and with them gone
 	// nothing lets it go.  If a player is at the wheel and is not being arrested
 	// themselves, the car is theirs again.
-	else if(partner->InVehicle() && vehicle->GetStatus() == STATUS_PLAYER_DISABLED &&
-	        vehicle->pDriver != nil && vehicle->pDriver != partner && vehicle->pDriver->IsPlayer() &&
-	        !vehicle->pDriver->DyingOrDead() && ((CPlayerPed*)vehicle->pDriver)->m_pArrestingCop == nil){
+	else if(partner->InVehicle() && vehicle != nil &&
+	        DeathFlowReleaseArrestedPassengerCar(true,
+	            vehicle->GetStatus() == STATUS_PLAYER_DISABLED,
+	            vehicle->pDriver == partner,
+	            vehicle->pDriver != nil && vehicle->pDriver->IsPlayer(),
+	            vehicle->pDriver != nil && (vehicle->pDriver->DyingOrDead() ||
+	                                        vehicle->pDriver->m_nPedState == PED_ARRESTED),
+	            vehicle->pDriver != nil && ((CPlayerPed*)vehicle->pDriver)->m_pArrestingCop != nil)){
 		vehicle->bIsHandbrakeOn = false;
 		vehicle->SetStatus(STATUS_PLAYER);
 	}
@@ -1153,7 +1159,9 @@ SomeoneCanRevive(CPlayerPed *partner)
 		partner->m_pMyVehicle->GetPosition() : partner->GetPosition();
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *other = CWorld::Players[i].m_pPed;
-		if(other == nil || other == partner || other->DyingOrDead())
+		if(other == nil || other == partner)
+			continue;
+		if(!DeathFlowCanReviveOther(other->DyingOrDead(), other->m_nPedState == PED_ARRESTED))
 			continue;
 		const CVector pos = other->bInVehicle && other->m_pMyVehicle != nil ?
 			other->m_pMyVehicle->GetPosition() : other->GetPosition();
@@ -2522,6 +2530,24 @@ CCoop::Update(void)
 				// True for as long as it takes them to bleed out, and no longer.
 				if(!busted)
 					Tell(kDownKeys[player - 1], kNoticeStaleShortMs);
+				// A busted passenger must not freeze the driver's car for the
+				// whole bleed-out: CCopPed::SetArrestPlayer puts the handbrake
+				// on and the car in STATUS_PLAYER_DISABLED for whoever was
+				// arrested.  Hand it back to another player at the wheel at
+				// once; RemovePartner applies the same rule on removal.
+				else if(partner->InVehicle() && partner->m_pMyVehicle != nil){
+					CVehicle *vehicle = partner->m_pMyVehicle;
+					CPed *driver = vehicle->pDriver;
+					if(driver != nil &&
+					   DeathFlowReleaseArrestedPassengerCar(true,
+					       vehicle->GetStatus() == STATUS_PLAYER_DISABLED,
+					       driver == partner, driver->IsPlayer(),
+					       driver->DyingOrDead() || driver->m_nPedState == PED_ARRESTED,
+					       ((CPlayerPed*)driver)->m_pArrestingCop != nil)){
+						vehicle->bIsHandbrakeOn = false;
+						vehicle->SetStatus(STATUS_PLAYER);
+					}
+				}
 			}else if(!busted && SomeoneCanRevive(partner)){
 				if(s_reviveTime[player] == 0)
 					s_reviveTime[player] = now;
@@ -2547,8 +2573,16 @@ CCoop::Update(void)
 				// The same clock the HUD's down bar counts.  A mode that
 				// brings a partner back sooner -- the hill does -- has to
 				// take them away sooner too, or the bar empties and they are
-				// still lying there with nothing to say about it.
-				if(now - s_downTime[player] > (uint32)CCoopModes::DownedBleedMs((int)kDownedBleedMs)){
+				// still lying there with nothing to say about it.  While the
+				// mode owns the revive, the generic bleed-out leaves the body
+				// for the mode (DeathFlowDownedPartnerTick): it runs earlier
+				// in the frame than CCoopModes::Update, and the two clocks
+				// are both four seconds in the hill, so the generic branch
+				// used to remove the partner first and respawn them beside
+				// player 1 instead of where they fell.
+				const uint32 bleedMs = (uint32)CCoopModes::DownedBleedMs((int)kDownedBleedMs);
+				if(DeathFlowDownedPartnerTick(now, s_downTime[player], bleedMs,
+				                               CCoopModes::ModeOwnsDownedRevive()) == DEATHFLOW_BLEED_OUT){
 					RemovePartner(player, busted ? "busted" : "wasted", false);
 					s_spawnTime[player] = now;
 					// Back beside player 1 in a moment, with nothing on screen to say

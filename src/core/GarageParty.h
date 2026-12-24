@@ -69,4 +69,30 @@ GaragePartyInside(const GaragePlayerPlace *places, int count)
 	return true;
 }
 
+// CenterCarInGarage asks whether another car/ped is touching the garage
+// before it centres the car.  The entity to except is the car being worked on
+// and that car's driver -- not player 1's car/ped, which was the REVC-52
+// bug.  The working entity wins whenever there is one; the player-1 entity is
+// only a fallback.
+template<class T>
+inline T
+GarageCentreException(T working, T fallback)
+{
+	return working != 0 ? working : fallback;
+}
+
+// The pad whose controls the respray/bomb shop freezes: the working car's
+// driver's own pad.  Player slots 0..3 map to pad 0 and PAD_COOP..PAD_COOP3
+// (2..4), the same table as GetPadIndexFromPlayer in PlayerPed.cpp; anything
+// else falls back to player 1's pad 0.  The old code always froze pad 0.
+inline int
+GarageFrozenPadSlot(int driverSlot)
+{
+	if(driverSlot == 0)
+		return 0;
+	if(driverSlot >= 1 && driverSlot <= 3)
+		return 2 + (driverSlot - 1);
+	return 0;
+}
+
 #endif

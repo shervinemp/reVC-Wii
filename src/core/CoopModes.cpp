@@ -3,6 +3,7 @@
 #include "CoopModes.h"
 
 #include "ArenaClear.h"
+#include "ArmGesture.h"
 #include "Automobile.h"
 #include "AutoPilot.h"
 #include "Boat.h"
@@ -14,6 +15,7 @@
 #include "Coronas.h"
 #include "DMAudio.h"
 #include "DancePrompt.h"
+#include "DeathFlow.h"
 #include "Font.h"
 #include "Frontend.h"
 #include "GameLogic.h"
@@ -351,6 +353,7 @@ struct DerbyState
 	uint32 footSince[NUMPLAYERS];
 	int matchWinner;
 	uint32 hornSince[NUMPLAYERS];	// the horn has been held this long
+	bool hornSpent[NUMPLAYERS];	// this press cannot arm; release first
 	CVehicle *loaner[NUMPLAYERS];
 	unsigned int bells;	// bells refused since the last round started
 	uint32 waitStart;	// when the current run of refused bells began
@@ -362,6 +365,7 @@ DerbyState s_derby;
 
 const float kPitchGatherRange = 19.5f;	// all cars this close to the middle: on the pitch
 const float kPitchParkedSpeed = 1.5f * METERS_PER_SECOND_TO_GAME_SPEED;
+const float kGestureRestSpeed = 1.5f * METERS_PER_SECOND_TO_GAME_SPEED;	// on foot, not running
 const float kPitchRadius = 14.0f;	// two-goal pitch: each goal this far out
 const float kPitchTriangleRadius = 13.0f;	// three-goal pitch: vertex radius
 const float kPitchGoalRadius = 4.5f;
@@ -3741,6 +3745,7 @@ StartDerby(uint32 now, const CVector &centre)
 		s_derby.outSince[i] = 0;
 		s_derby.footSince[i] = 0;
 		s_derby.hornSince[i] = 0;
+		s_derby.hornSpent[i] = false;
 	}
 	CStreaming::RequestModel(MI_BLOODRA, 0);
 	COOP_LOG("WII coop: derby on\n");
@@ -3929,58 +3934,62 @@ EndDerby(uint32 now, const char *why)
 void
 TryStartDerby(uint32 now)
 {
-	if(!CoopMinigames || !CCoop::PairActive())
-		return;
-	if(ModeActive())
-		return;
-	if(now < s_derby.rearmAt)
-		return;
 	// The same rule the toy race, the dance-off, cops & robbers, the football
 	// and the hill keep: nobody starts a game with a record.  A derby with
 	// the police after it is a chase, not a race.
-	if(PartyWanted())
-		return;
+	const bool base = CoopMinigames && CCoop::PairActive() && !ModeActive() &&
+	                   now >= s_derby.rearmAt && !PartyWanted();
 
 	// The party, parked in a knot: two or more of their own cars, all stopped,
 	// all within arm's length of the middle.
 	CVehicle *car[NUMPLAYERS];
 	CVector sum(0.0f, 0.0f, 0.0f);
 	int count = 0;
+	bool parked = true;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		car[i] = nil;
 		if(!PlayerInDerbyCar(i, &car[i]))
 			continue;
 		sum += car[i]->GetPosition();
 		count++;
+		if(car[i]->GetMoveSpeed().Magnitude() > kDerbyParkedSpeed)
+			parked = false;
 	}
-	if(count < 2)
-		return;
-	const CVector centre = sum / (float)count;
-	for(int i = 0; i < NUMPLAYERS; i++){
-		if(car[i] == nil)
-			continue;
-		if(car[i]->GetMoveSpeed().Magnitude() > kDerbyParkedSpeed ||
-		   (car[i]->GetPosition() - centre).Magnitude2D() > kDerbyGatherRange)
-			return;
+	bool gathered = base && count >= 2 && parked;
+	if(gathered){
+		const CVector centre = sum / (float)count;
+		for(int i = 0; i < NUMPLAYERS; i++){
+			if(car[i] == nil)
+				continue;
+			if((car[i]->GetPosition() - centre).Magnitude2D() > kDerbyGatherRange)
+				gathered = false;
+		}
 	}
 
-	// A honk from any of them is the go-ahead -- held, not tapped.  The horn
+	// A honk from any of them is the go-ahead -- held, not tapped, and the
+	// press has to begin once the party is already parked together.  The horn
 	// is an ordinary driving button: a tap on it at a traffic light used to
 	// put a ready-up card on the screen, and the card is a piece of the
-	// world stopping to ask two people whether they want to play.  The nod
-	// that arms cops & robbers is held for the same reason.
+	// world stopping to ask two people whether they want to play.  A press
+	// begun while driving stays spent at the light until it is released.
 	for(int i = 0; i < NUMPLAYERS; i++){
-		if(car[i] == nil)
-			continue;
-		CPad *pad = GetPadFromVehicleDriver(car[i]);
-		if(pad == nil || !pad->GetHorn()){
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(car[i] == nil){
+			// Not a derby car: a horn held here is not a derby ask, and
+			// getting in while holding it does not turn it into one.
 			s_derby.hornSince[i] = 0;
+			s_derby.hornSpent[i] = ped != nil && GetPadFromPlayer(ped)->GetHorn();
 			continue;
 		}
-		if(s_derby.hornSince[i] == 0)
-			s_derby.hornSince[i] = now;
-		else if(now - s_derby.hornSince[i] >= kDerbyHornHoldMs){
-			ArmStart(MENU_DERBY, now, centre, CVector(0.0f, 0.0f, 0.0f), count);
+		CPad *pad = GetPadFromVehicleDriver(car[i]);
+		const bool held = pad != nil && pad->GetHorn();
+		const eArmHold step = ArmGestureHoldStep(held,
+			ArmHoldEligible(CoopMinigames, CCoop::PairActive(), ModeActive(),
+			                 PartyWanted(), now >= s_derby.rearmAt,
+			                 true, parked, gathered),
+			now, s_derby.hornSince[i], s_derby.hornSpent[i], kDerbyHornHoldMs);
+		if(step == ARM_HOLD_ARMED){
+			ArmStart(MENU_DERBY, now, sum / (float)count, CVector(0.0f, 0.0f, 0.0f), count);
 			return;
 		}
 	}
@@ -4055,6 +4064,10 @@ UpdateDerby(uint32 now)
 			continue;
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
 		if(ped == nil){
+			s_derby.running[i] = false;
+			continue;
+		}
+		if(!DeathFlowPlayerCompetes(true, ped->DyingOrDead(), ped->m_nPedState == PED_ARRESTED)){
 			s_derby.running[i] = false;
 			continue;
 		}
@@ -4830,8 +4843,42 @@ UpdatePitch(uint32 now)
 	// the horn is the derby's start, so neither can be the football's; the
 	// brake is the car's own "we are parked" signal, and the match only starts
 	// when every car is stopped anyway.  It is tracked press by press, and a
-	// press that began on foot or during another mode counts for nothing
-	// until it is let go.
+	// press that began on foot, during another mode, or while the car was
+	// still moving counts for nothing until it is let go: otherwise braking
+	// to a stop at a traffic light and keeping the brake down arms a card
+	// nobody asked for.
+	CVehicle *pitchCar[NUMPLAYERS];
+	CVector pitchSum(0.0f, 0.0f, 0.0f);
+	int pitchPresent = 0;
+	bool pitchParked = true;
+	for(int i = 0; i < NUMPLAYERS; i++){
+		pitchCar[i] = nil;
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(ped == nil)
+			continue;
+		pitchPresent++;
+		if(ped->DyingOrDead() || ped->m_nPedState == PED_ARRESTED){
+			pitchParked = false;
+			continue;
+		}
+		if(!PlayerInPitchCar(i, &pitchCar[i])){
+			pitchParked = false;
+			continue;
+		}
+		pitchSum += pitchCar[i]->GetPosition();
+		if(pitchCar[i]->GetMoveSpeed().Magnitude() > kPitchParkedSpeed)
+			pitchParked = false;
+	}
+	if(pitchPresent < 2)
+		pitchParked = false;
+	if(pitchParked){
+		const CVector pitchCentre = pitchSum / (float)pitchPresent;
+		for(int i = 0; i < NUMPLAYERS; i++){
+			if(pitchCar[i] != nil &&
+			   (pitchCar[i]->GetPosition() - pitchCentre).Magnitude2D() > kPitchGatherRange)
+				pitchParked = false;
+		}
+	}
 	bool held = false;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
@@ -4841,21 +4888,15 @@ UpdatePitch(uint32 now)
 			continue;
 		}
 		CPad *pad = GetPadFromPlayer(ped);
-		if(pad->NewState.RightShoulder1 == 0){
-			s_pitch.brakeSince[i] = 0;
-			s_pitch.brakeSpent[i] = false;
-			continue;
-		}
-		if(s_pitch.brakeSpent[i])
-			continue;
-		if(s_pitch.brakeSince[i] == 0){
-			if(s_pitch.active || ModeActive() || now < s_pitch.rearmAt || !ped->bInVehicle)
-				s_pitch.brakeSpent[i] = true;
-			else
-				s_pitch.brakeSince[i] = now;
-		}else if(now - s_pitch.brakeSince[i] >= kPitchHoldMs){
+		const bool inCar = ped->bInVehicle && ped->m_pMyVehicle != nil;
+		const bool stopped = inCar && ped->m_pMyVehicle->GetMoveSpeed().Magnitude() <= kPitchParkedSpeed;
+		const eArmHold step = ArmGestureHoldStep(pad->NewState.RightShoulder1 != 0,
+			ArmHoldEligible(CoopMinigames, CCoop::PairActive(), ModeActive(),
+			                 PartyWanted(), now >= s_pitch.rearmAt,
+			                 inCar, stopped, pitchParked),
+			now, s_pitch.brakeSince[i], s_pitch.brakeSpent[i], kPitchHoldMs);
+		if(step == ARM_HOLD_ARMED){
 			held = true;
-			s_pitch.brakeSince[i] = 0;
 			s_pitch.brakeSpent[i] = true;
 		}
 	}
@@ -5415,6 +5456,8 @@ ReviveKothLead(void)
 				at.z = ground;
 		}
 		if(vehicle->pDriver == lead){
+			if(vehicle->GetStatus() == STATUS_PLAYER_DISABLED)
+				vehicle->bIsHandbrakeOn = false;
 			vehicle->pDriver = nil;
 			if(vehicle->GetStatus() != STATUS_WRECKED)
 				vehicle->SetStatus(STATUS_ABANDONED);
@@ -5528,8 +5571,8 @@ UpdateKoth(uint32 now)
 			if(s_koth.downSince[i] == 0)
 				s_koth.downSince[i] = now;
 			else if(now - s_koth.downSince[i] >= kKothReviveMs){
-				CCoop::ReviveDownedPlayer(i);
-				s_koth.downSince[i] = 0;
+				if(CCoop::ReviveDownedPlayer(i))
+					s_koth.downSince[i] = 0;
 			}
 		}else
 			s_koth.downSince[i] = 0;
@@ -5883,48 +5926,60 @@ StartRc(uint32 now, const CVector &centre, const CVector &forward)
 void
 TryStartRc(uint32 now)
 {
-	if(!CoopMinigames || !CCoop::PairActive())
-		return;
-	if(ModeActive())
-		return;
-	if(now < s_rc.rearmAt)
-		return;
-	if(PartyWanted())
-		return;
-
-	// The party on foot, in a knot, and two or more of them jump together:
-	// one person hopping about is not a race.
+	// The party on foot, at rest, in a knot, and two or more of them jump
+	// together: one person hopping about is not a race.  Jump is also an
+	// ordinary button (and cannot be held), so a jump while running or in a
+	// car is dropped rather than remembered for the 1.5 s window.
 	CVector sum(0.0f, 0.0f, 0.0f);
 	CVector forward(0.0f, 0.0f, 0.0f);
 	int count = 0;
+	bool onFoot = true;
+	bool atRest = true;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
 		if(ped == nil)
 			continue;
-		if(ped->bInVehicle)
+		if(!DeathFlowPlayerCompetes(true, ped->DyingOrDead(), ped->m_nPedState == PED_ARRESTED))
 			return;
+		if(ped->bInVehicle){
+			onFoot = false;
+			continue;
+		}
+		if(ped->GetMoveSpeed().Magnitude2D() > kGestureRestSpeed)
+			atRest = false;
 		sum += ped->GetPosition();
 		forward += ped->GetForward();
 		count++;
-		if(GetPadFromPlayer(ped)->JumpJustDown())
-			s_rc.lastJump[i] = now;
 	}
 	if(count < 2)
 		return;
+	const CVector centre = sum / (float)count;
+	bool gathered = true;
+	for(int i = 0; i < NUMPLAYERS; i++){
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(ped != nil && (ped->GetPosition() - centre).Magnitude2D() > kRcGatherRange)
+			gathered = false;
+	}
+	if(!ArmTapEligible(CoopMinigames, CCoop::PairActive(), ModeActive(),
+	                    PartyWanted(), now >= s_rc.rearmAt,
+	                    onFoot, atRest, gathered)){
+		for(int i = 0; i < NUMPLAYERS; i++)
+			s_rc.lastJump[i] = 0;
+		return;
+	}
+	for(int i = 0; i < NUMPLAYERS; i++){
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(ped != nil && GetPadFromPlayer(ped)->JumpJustDown())
+			s_rc.lastJump[i] = now;
+	}
 	int jumped = 0;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
-		if(ped != nil && now - s_rc.lastJump[i] <= kRcJumpWindowMs)
+		if(ped != nil && s_rc.lastJump[i] != 0 && now - s_rc.lastJump[i] <= kRcJumpWindowMs)
 			jumped++;
 	}
 	if(jumped < 2)
 		return;
-	const CVector centre = sum / (float)count;
-	for(int i = 0; i < NUMPLAYERS; i++){
-		CPlayerPed *ped = CCoop::GetPlayerPed(i);
-		if(ped != nil && (ped->GetPosition() - centre).Magnitude2D() > kRcGatherRange)
-			return;
-	}
 	CVector dir = forward;
 	dir.z = 0.0f;
 	if(dir.Magnitude() < 0.1f)
@@ -6096,6 +6151,8 @@ UpdateRc(uint32 now)
 			s_rc.nextGate[i] = -1;
 			continue;
 		}
+		if(!DeathFlowPlayerCompetes(true, ped->DyingOrDead(), ped->m_nPedState == PED_ARRESTED))
+			continue;
 		CVehicle *car = nil;
 		const bool inOwnCar = PlayerInRcCar(i, &car);
 		if(!inOwnCar){
@@ -6358,41 +6415,57 @@ StartDance(uint32 now, const CVector &centre)
 void
 TryStartDance(uint32 now)
 {
-	if(!CoopMinigames || !CCoop::PairActive())
-		return;
-	if(ModeActive())
-		return;
-	if(now < s_dance.rearmAt)
-		return;
-	if(PartyWanted())
-		return;
-
-	// The party on foot, in a knot, and every one of them ducking together:
-	// the whole floor gets down, so the whole floor starts it.
+	// The party on foot, at rest, in a knot, and every one of them ducking
+	// together: the whole floor gets down, so the whole floor starts it.  Duck
+	// is also an ordinary button (and cannot be held), so a duck while running
+	// or in a car is dropped rather than remembered for the window.
 	CVector sum(0.0f, 0.0f, 0.0f);
 	int count = 0;
+	bool onFoot = true;
+	bool atRest = true;
+	for(int i = 0; i < NUMPLAYERS; i++){
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(ped == nil)
+			continue;
+		if(!DeathFlowPlayerCompetes(true, ped->DyingOrDead(), ped->m_nPedState == PED_ARRESTED))
+			return;
+		if(ped->bInVehicle){
+			onFoot = false;
+			continue;
+		}
+		if(ped->GetMoveSpeed().Magnitude2D() > kGestureRestSpeed)
+			atRest = false;
+		sum += ped->GetPosition();
+		count++;
+	}
+	if(count < 2)
+		return;
+	const CVector centre = sum / (float)count;
+	bool gathered = true;
+	for(int i = 0; i < NUMPLAYERS; i++){
+		CPlayerPed *ped = CCoop::GetPlayerPed(i);
+		if(ped != nil && (ped->GetPosition() - centre).Magnitude2D() > kDanceGatherRange)
+			gathered = false;
+	}
+	if(!ArmTapEligible(CoopMinigames, CCoop::PairActive(), ModeActive(),
+	                    PartyWanted(), now >= s_dance.rearmAt,
+	                    onFoot, atRest, gathered)){
+		for(int i = 0; i < NUMPLAYERS; i++)
+			s_dance.lastDuck[i] = 0;
+		return;
+	}
 	int ducked = 0;
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
 		if(ped == nil)
 			continue;
-		if(ped->bInVehicle)
-			return;
-		sum += ped->GetPosition();
-		count++;
 		if(GetPadFromPlayer(ped)->DuckJustDown())
 			s_dance.lastDuck[i] = now;
-		if(now - s_dance.lastDuck[i] <= kDanceGestureWindowMs)
+		if(s_dance.lastDuck[i] != 0 && now - s_dance.lastDuck[i] <= kDanceGestureWindowMs)
 			ducked++;
 	}
-	if(count < 2 || ducked < count)
+	if(ducked < count)
 		return;
-	const CVector centre = sum / (float)count;
-	for(int i = 0; i < NUMPLAYERS; i++){
-		CPlayerPed *ped = CCoop::GetPlayerPed(i);
-		if(ped != nil && (ped->GetPosition() - centre).Magnitude2D() > kDanceGatherRange)
-			return;
-	}
 	ArmStart(MENU_DANCE, now, centre, CVector(0.0f, 0.0f, 0.0f), count);
 }
 
@@ -6421,7 +6494,9 @@ UpdateDance(uint32 now)
 	bool onFloor[NUMPLAYERS];
 	for(int i = 0; i < NUMPLAYERS; i++){
 		CPlayerPed *ped = CCoop::GetPlayerPed(i);
-		onFloor[i] = ped != nil && !ped->bInVehicle &&
+		onFloor[i] = ped != nil &&
+			DeathFlowPlayerCompetes(true, ped->DyingOrDead(), ped->m_nPedState == PED_ARRESTED) &&
+			!ped->bInVehicle &&
 			(ped->GetPosition() - s_dance.centre).Magnitude2D() <= kDanceLeaveRange;
 	}
 
@@ -9232,8 +9307,6 @@ CCoopModes::ArenaFocus(CVector &centre, float &radius)
 bool
 CCoopModes::KothLeadDown(void)
 {
-	if(!s_koth.active || s_koth.finished)
-		return false;
 	CPlayerPed *lead = CWorld::Players[0].m_pPed;
 	// An arrest counts as being down, the same as being dead.  The hill
 	// brings player 1 back at the body either way, and until it does the
@@ -9241,7 +9314,18 @@ CCoopModes::KothLeadDown(void)
 	// cover only the dead: an arrest in the middle of a fight over a ring
 	// -- which the hill invites, because the fight is forced on -- ended
 	// the round and the match with it.
-	return lead != nil && (lead->DyingOrDead() || lead->m_nPedState == PED_ARRESTED);
+	return DeathFlowKothLeadDown(s_koth.active, s_koth.finished, lead != nil,
+	                              lead != nil && lead->DyingOrDead(),
+	                              lead != nil && lead->m_nPedState == PED_ARRESTED);
+}
+
+bool
+CCoopModes::ModeOwnsDownedRevive(void)
+{
+	// The hill's own floor: a downed or arrested partner is brought back at
+	// the body after kKothReviveMs.  The generic bleed-out in CCoop::Update
+	// must not remove them first (it runs earlier in the frame).
+	return s_koth.active && !s_koth.finished;
 }
 
 bool
@@ -9261,7 +9345,8 @@ CCoopModes::DownedBleedMs(int normal)
 	// to count the same clock, or it would still be showing seconds when they
 	// are already on their feet.  After the bell the hill's revive is over,
 	// so the ordinary bar is the honest one again.
-	return s_koth.active && !s_koth.finished ? (int)kKothReviveMs : normal;
+	return (int)DeathFlowDownedPartnerBleedMs((unsigned int)normal, kKothReviveMs,
+	                                          s_koth.active, s_koth.finished);
 }
 
 int

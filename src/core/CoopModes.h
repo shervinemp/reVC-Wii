@@ -308,11 +308,16 @@ public:
 	// False in every other mode.
 	static bool ArenaFocus(CVector &centre, float &radius);
 
-	// True while King of the Hill is running and player 1 is dead but the
-	// mode's four-second revive is still owed.  CGameLogic and the co-op
-	// session read this so the ordinary wasted/hospital flow does not take the
-	// party down with him.  False for the arrest path and after the bell.
+	// True while King of the Hill is running and player 1 is dead or arrested
+	// but the mode's four-second revive is still owed.  CGameLogic and the
+	// co-op session read this so the ordinary wasted/busted flow does not take
+	// the party down with him.  False once the round is finished.
 	static bool KothLeadDown(void);
+
+	// Whether the running mode brings a downed partner back itself (King of
+	// the Hill).  While true the ordinary bleed-out must leave the body for
+	// the mode's revive; see src/core/DeathFlow.h.
+	static bool ModeOwnsDownedRevive(void);
 
 	// Whether a mode is running that forces player-on-player damage on,
 	// whatever the friendly-fire toggle says: King of the Hill.  Asked by

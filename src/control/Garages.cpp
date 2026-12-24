@@ -487,7 +487,8 @@ void CGarage::Update()
 							CPlayerPed *garageDriver = (CPlayerPed*)PedInCarToWorkOn();
 							if (garageDriver == nil)
 								garageDriver = FindPlayerPed();
-							GetPadFromPlayer(garageDriver)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+							const int driverSlot = PlayerNumberOfPed(garageDriver) - 1;
+							CPad::GetPad(GarageFrozenPadSlot(driverSlot))->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
 							GARAGE_LOG("WII coop: respray froze player %d's controls\n", PlayerNumberOfPed(garageDriver));
 							FindPlayerPed()->m_pWanted->m_bIgnoredByCops = true;
 						}
@@ -675,7 +676,8 @@ void CGarage::Update()
 					CPlayerPed *garageDriver = (CPlayerPed*)PedInCarToWorkOn();
 					if (garageDriver == nil)
 						garageDriver = FindPlayerPed();
-					GetPadFromPlayer(garageDriver)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+					const int driverSlot = PlayerNumberOfPed(garageDriver) - 1;
+					CPad::GetPad(GarageFrozenPadSlot(driverSlot))->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
 					GARAGE_LOG("WII coop: bomb shop froze player %d's controls\n", PlayerNumberOfPed(garageDriver));
 					FindPlayerPed()->m_pWanted->m_bIgnoredByCops = true;
 				}
@@ -2360,9 +2362,9 @@ void CGarage::PlayerArrestedOrDied()
 
 void CGarage::CenterCarInGarage(CVehicle* pVehicle)
 {
-	if (IsAnyOtherCarTouchingGarage(pVehicle))
+	if (IsAnyOtherCarTouchingGarage(GarageCentreException(pVehicle, FindPlayerVehicle())))
 		return;
-	if (IsAnyOtherPedTouchingGarage(PedInCarToWorkOn()))
+	if (IsAnyOtherPedTouchingGarage(GarageCentreException(PedInCarToWorkOn(), (CPed*)FindPlayerPed())))
 		return;
 	CVector pos = pVehicle->GetPosition();
 	float garageX = GetGarageCenterX();

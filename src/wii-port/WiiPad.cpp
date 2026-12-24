@@ -2398,7 +2398,10 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // moves a player, or the vehicle they are in, to a ground point once -- used
 // to put a partner's car inside a Pay'n'Spray without a cross-city drive.
 // The money form adds to the party's wallet (player 1's), so an unattended
-// run can pay for a respray.
+// run can pay for a respray.  The down form (REVC-54) kills a player once
+// through the engine's own SetDie, and the arrest form puts them in
+// PED_ARRESTED once, so the co-op death/arrest flow can be exercised without
+// waiting for the police or a crash.
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2406,7 +2409,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST };
 
 struct ScriptedStep
 {
@@ -2905,6 +2908,8 @@ loadInputScript(void)
 		float warpZ = 0.0f;
 		int moneyFields = 0;
 		unsigned int moneyAmount = 0;
+		int downFields = 0;
+		int arrestFields = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2935,8 +2940,14 @@ loadInputScript(void)
 		   && seekCaseFields < 2 && tapFields < 6 && danceHitFields < 5){
 			warpFields = std::sscanf(line, "warp %u %d %f %f %f",
 			                          &start, &player, &targetX, &targetY, &warpZ);
-			if(warpFields < 4)
+			if(warpFields < 4){
 				moneyFields = std::sscanf(line, "money %u %u", &start, &moneyAmount);
+				if(moneyFields < 2){
+					downFields = std::sscanf(line, "down %u %d", &start, &player);
+					if(downFields < 2)
+						arrestFields = std::sscanf(line, "arrest %u %d", &start, &player);
+				}
+			}
 		}
 		ScriptedStep &step = s_script[s_scriptSteps];
 		step = ScriptedStep();
@@ -3020,6 +3031,18 @@ loadInputScript(void)
 			step.kind = SCRIPT_MONEY;
 			step.start = start;
 			step.duration = moneyAmount;
+		}else if(downFields == 2){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_DOWN;
+			step.start = start;
+			step.player = player;
+		}else if(arrestFields == 2){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_ARREST;
+			step.start = start;
+			step.player = player;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3189,6 +3212,26 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				CWorld::Players[CWorld::PlayerInFocus].m_nMoney += (int)step.duration;
 				SYS_Report("WII input: step %d money +%u = %d at t=%u\n",
 				           i, step.duration, CWorld::Players[CWorld::PlayerInFocus].m_nMoney, t);
+			}
+			break;
+		case SCRIPT_DOWN:
+			if(!step.applied){
+				step.applied = true;
+				CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+				if(ped != nullptr)
+					ped->SetDie();
+				SYS_Report("WII input: step %d (player %d) down at t=%u\n",
+				           i, step.player, t);
+			}
+			break;
+		case SCRIPT_ARREST:
+			if(!step.applied){
+				step.applied = true;
+				CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+				if(ped != nullptr)
+					ped->SetPedState(PED_ARRESTED);
+				SYS_Report("WII input: step %d (player %d) arrested at t=%u\n",
+				           i, step.player, t);
 			}
 			break;
 		}

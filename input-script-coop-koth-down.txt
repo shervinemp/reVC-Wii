@@ -1,0 +1,33 @@
+# King of the Hill menu route (REVC-51 input-script-koth) then down/arrest
+# events (REVC-54): partner 2 down at 45 s, player 1 down at 55 s, partner 2
+# arrested at 63 s, player 1 arrested at 73 s.  run with autotest.txt "4 100".
+8000 280 1 start
+10000 150 1 down
+10500 150 1 down
+11000 150 1 down
+11500 150 1 down
+12000 150 1 down
+12500 150 1 down
+13500 200 1 a
+15000 150 1 down
+16000 200 1 a
+17500 150 1 down
+18000 150 1 down
+18500 150 1 down
+19000 150 1 down
+19500 150 1 down
+20000 150 1 down
+21000 200 1 a
+22500 150 1 down
+23000 150 1 down
+23500 150 1 down
+24000 150 1 down
+24500 150 1 down
+25000 150 1 down
+25500 150 1 down
+26000 150 1 down
+27000 200 1 a
+down 45000 2
+down 55000 1
+arrest 63000 2
+arrest 73000 1

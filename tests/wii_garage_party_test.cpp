@@ -143,6 +143,40 @@ main()
 			failures++;
 	}
 
+	// --- centring excepts the working car/driver, not player 1's --------
+	{
+		int workingCar = 1, playerCar = 2;
+		if(GarageCentreException(workingCar, playerCar) != workingCar)
+			failures++;
+		int workingPed = 3, playerPed = 4;
+		if(GarageCentreException(workingPed, playerPed) != workingPed)
+			failures++;
+		// No working entity: fall back to player 1's.
+		if(GarageCentreException(0, playerCar) != playerCar)
+			failures++;
+		if(GarageCentreException(0, playerPed) != playerPed)
+			failures++;
+		// Working and player-1 entity are the same: still that one.
+		if(GarageCentreException(playerCar, playerCar) != playerCar)
+			failures++;
+	}
+
+	// --- the garage freezes the working driver's pad --------------------
+	{
+		if(GarageFrozenPadSlot(0) != 0)
+			failures++;
+		if(GarageFrozenPadSlot(1) != 2)
+			failures++;
+		if(GarageFrozenPadSlot(2) != 3)
+			failures++;
+		if(GarageFrozenPadSlot(3) != 4)
+			failures++;
+		if(GarageFrozenPadSlot(-1) != 0)
+			failures++;
+		if(GarageFrozenPadSlot(4) != 0)
+			failures++;
+	}
+
 	if(failures != 0){
 		std::printf("garage party tests: %d failure(s)\n", failures);
 		return 1;
