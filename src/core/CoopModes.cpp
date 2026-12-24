@@ -24,6 +24,7 @@
 #include "Pad.h"
 #include "PathFind.h"
 #include "Ped.h"
+#include "PitchSpot.h"
 #include "PedPlacement.h"
 #include "PlayerInfo.h"
 #include "PlayerPed.h"
@@ -707,7 +708,16 @@ const MenuVenue kDerbyMenu = kAirportMenu;
 // course is a hillside: the seat search put cars on a flat shelf and they
 // rolled 20 m down a terrace edge before the seek could even start.  The
 // airport apron is the documented flat venue for vehicle modes.
-const MenuVenue kCaddyMenu = kAirportMenu;
+//
+// REVC-44: Caddy football gets its own square on the open apron south of the
+// terminal gates.  The shared kAirportMenu (-1540,-1110) is only 27 m from
+// the ap_gatesA jet bridge (model 868, world x -1545.32..-1494.48, y
+// -1107.62..-922.00), so ResolveMenuVenue's ring search settled on
+// (-1524.3,-1090.5) and the pitch centre (-1520.3,-1090.5) landed on the
+// bridge's south wall.  This square is flat apron (ground 13.83) and its
+// whole 19.5 m ring is clear of every map collision; the loaners spawn 4 m
+// to the right of their peds, so the pitch centre comes out at (-1520,-1135).
+const MenuVenue kCaddyMenu = { CVector(-1524.0f, -1135.0f, 14.0f), 0.0f, "AIRPORT APRON" };
 const MenuVenue kRcMenu = kStadiumMenu;
 const CVector kShiftMenuBase = kAirportMenu.pos;
 const CVector kRunMenuBase(-850.0f, -1250.0f, 0.0f);
@@ -3835,14 +3845,54 @@ PlayerInPitchCar(int player, CVehicle **out)
 	}
 }
 
-// A spot near the middle that is not inside a player's car.  The party arms
-// from a loose group, so the middle is usually clear; this only matters when
-// they stop almost on top of each other.
+// REVC-44: a solid-world probe for the space a pitch car or the Caddy ball
+// occupies.  The old probe used GetIsLineOfSightClear(..., ignoreSomeObjects
+// = true) at one height; on that path CWorld::GetIsLineOfSightSectorListClear
+// calls CWorld::CameraToIgnoreThisObject, which casts every entity to CObject
+// and reads CObject's m_bCameraToAvoidThisObject.  A CBuilding (every map
+// model, ap_gatesA included) is far smaller than a CObject, so the read is not
+// 1 and the building is skipped: the probe reported the airport pitch centre
+// clear while it sat on the ap_gatesA jet bridge.  Solid collision is the same
+// query a car's collision sees: buildings and objects, not see-through, and
+// no entity ignored.
+bool
+PitchSolidClear(const CVector &from, const CVector &to)
+{
+	return CWorld::GetIsLineOfSightClear(from, to, true, false, false, true, false, false, false);
+}
+
+// A footprint around a pitch point.  The Caddy's own collision box is
+// 1.82 m wide and 2.61 m long (vehicles.col: -0.888..0.914 by -1.304..1.306),
+// and when it is seated its origin is ground+0.94, so its box reaches from
+// about ground+0.54 to ground+2.30.  A 3x3 grid over the footprint, probed
+// vertically from ground+0.25 to ground+2.4, catches a wall standing on or
+// beside the spot, which a single horizontal line at ground+1 does not.
+bool
+PitchFootprintClear(const CVector &spot, const CVector &forward, float ground,
+                     float halfWidth, float halfLength)
+{
+	const CVector right(forward.y, -forward.x, 0.0f);
+	const float low = ground + 0.25f;
+	const float high = ground + 2.4f;
+	for(int ix = -1; ix <= 1; ix++){
+		for(int iy = -1; iy <= 1; iy++){
+			const CVector at = spot + right*(ix*halfWidth) + forward*(iy*halfLength);
+			if(!PitchSolidClear(CVector(at.x, at.y, low), CVector(at.x, at.y, high)))
+				return false;
+		}
+	}
+	return true;
+}
+
+// A spot near the middle that is not inside a player's car or the world.  The
+// party arms from a loose group, so the middle is usually clear; this matters
+// when they stop almost on top of each other or on a map structure.
 CVector
 PitchBallSpot(void)
 {
 	const CVector right(s_pitch.forward.y, -s_pitch.forward.x, 0.0f);
 	CVector spot = s_pitch.centre;
+	int chosen = 0;
 	// Seven tries: the middle, then five, ten and fifteen metres either side.
 	// The last is still inside the ring; a twentieth metre would spawn the
 	// ball outside the out-of-play line and reset it forever.
@@ -3851,14 +3901,11 @@ PitchBallSpot(void)
 	// wraps around the seven candidates: REVC-40 found the shift running past
 	// the last one, which put the ball 20 m out -- beyond the ring -- where the
 	// leash check reset it to the same out-of-play spot every frame forever.
-	for(int attempt = 0; attempt < 7; attempt++){
-		const int index = (attempt + s_pitchBallShift) % 7;
-		if(index != 0){
-			const int step = (index + 1)/2;
-			const float offset = (index & 1 ? 1.0f : -1.0f)*(float)step*(kPitchClearance + 1.0f);
-			spot = s_pitch.centre + right*offset;
-		}else
-			spot = s_pitch.centre;
+	for(int attempt = 0; attempt < kPitchSpotCount; attempt++){
+		const int index = PitchSpotIndex(attempt, s_pitchBallShift);
+		const float offset = PitchSpotOffset(index, kPitchClearance);
+		spot = offset == 0.0f ? s_pitch.centre : s_pitch.centre + right*offset;
+		chosen = index;
 		bool clear = true;
 		for(int i = 0; i < NUMPLAYERS; i++){
 			if(CCoop::GetPlayerPed(i) == nil)
@@ -3869,24 +3916,22 @@ PitchBallSpot(void)
 			}
 		}
 		if(clear){
-			// The world has to be clear too.  At the airport apron the pitch
-			// middle sits against map objects 959 and 868: the Caddy spawns
-			// wedged between them, never moves, and is reset to the same spot
-			// forever (REVC-32).  The objects are beside the ball, not above
-			// it, so probe out in four directions at the ball's height.
+			// REVC-44: the world has to be clear too, and the old probe could
+			// not see map buildings (see PitchSolidClear).  The airport pitch
+			// centre -1520.3 -1090.5 sat on the ap_gatesA (model 868) south
+			// wall -- world x -1545.32..-1494.48, y -1107.62..-922.00, z
+			// 13.40..26.25; the wall is x -1524.46..-1518.53, y
+			// -1090.83..-1090.52, z 13.73..17.16 -- so the Caddy spawned at
+			// z 14.83 instead of 14.47, colliding with 868, and waited for the
+			// 6 s stuck reset.
 			bool found = false;
-			const float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 5.0f, &found);
-			const CVector at(spot.x, spot.y, (found ? ground : spot.z) + 1.0f);
-			for(int side = 0; side < 4 && clear; side++){
-				const CVector to = at + CVector(side == 0 ? 2.5f : side == 1 ? -2.5f : 0.0f,
-				                                side == 2 ? 2.5f : side == 3 ? -2.5f : 0.0f, 0.0f);
-				if(!CWorld::GetIsLineOfSightClear(at, to, true, false, false, true, false, true))
-					clear = false;
-			}
+			const float ground = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, spot.z + 2.0f, &found);
+			if(PitchFootprintClear(spot, s_pitch.forward, found ? ground : spot.z, 1.0f, 1.2f))
+				break;
 		}
-		if(clear)
-			break;
 	}
+	s_pitchBallShift = chosen;
+	COOP_LOG("WII coop dbg: pitch ball spot %d at %.1f %.1f\n", chosen, spot.x, spot.y);
 	return spot;
 }
 
@@ -4069,6 +4114,7 @@ PitchClearCentre(const CVector &from, const CVector &forward)
 	CVector seat = from;
 	float bestWorst = 1.0e9f;
 	bool accepted = false;
+	int solidBlocked = 0;
 	bool f0 = false;
 	const float g0 = CWorld::FindGroundZFor3DCoord(from.x, from.y, 200.0f, &f0);
 	for(int ring = 0; ring <= 12 && !accepted; ring++){
@@ -4078,7 +4124,8 @@ PitchClearCentre(const CVector &from, const CVector &forward)
 			const float angle = step*(2.0f*PI/steps);
 			const CVector spot = from + CVector(Cos(angle)*radius, Sin(angle)*radius, 0.0f);
 			float worst = 0.0f;
-			for(int k = -2; k <= 4 && worst < 100.0f; k++){
+			bool solid = true;
+			for(int k = -2; k <= 4 && worst < 100.0f && solid; k++){
 				const CVector at = spot + forward*(k*4.0f);
 				bool fh = false, fl = false;
 				const float h = CWorld::FindGroundZFor3DCoord(at.x, at.y, 200.0f, &fh);
@@ -4088,9 +4135,21 @@ PitchClearCentre(const CVector &from, const CVector &forward)
 					break;
 				}
 				worst = Max(worst, Abs(h - l));
+				// REVC-44: the overhead height test is blind to a wall that
+				// stands at the spot (the high and low queries both hit the
+				// same roof, or both find the apron under it).  The corridor
+				// the ball and the pushing car travel from 8 m behind the
+				// centre to 14 m ahead of it must also be empty at car height.
+				bool fg = false;
+				const float g = CWorld::FindGroundZFor3DCoord(at.x, at.y, from.z + 2.0f, &fg);
+				if(!PitchFootprintClear(at, forward, fg ? g : from.z, 1.3f, 2.0f))
+					solid = false;
 			}
-			if(worst >= 100.0f)
+			if(worst >= 100.0f || !solid){
+				if(!solid)
+					solidBlocked++;
 				continue;
+			}
 			bool f1 = false;
 			const float g1 = CWorld::FindGroundZFor3DCoord(spot.x, spot.y, 200.0f, &f1);
 			if(f0 && f1 && Abs(g1 - g0) > 3.0f)
@@ -4107,8 +4166,8 @@ PitchClearCentre(const CVector &from, const CVector &forward)
 	}
 	if(!accepted)
 		seat = best;
-	COOP_LOG("WII coop dbg: pitch centre %s %.1f %.1f -> %.1f %.1f (worst overhead %.2f)\n",
-	         accepted ? "moved" : "best", from.x, from.y, seat.x, seat.y, bestWorst);
+	COOP_LOG("WII coop dbg: pitch centre %s %.1f %.1f -> %.1f %.1f (worst overhead %.2f, solid blocked %d)\n",
+	         accepted ? "moved" : "best", from.x, from.y, seat.x, seat.y, bestWorst, solidBlocked);
 	return seat;
 }
 #endif
