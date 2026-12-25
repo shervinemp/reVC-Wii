@@ -773,13 +773,17 @@ from anybody's feet -- one screen, one room, one sound. The front end ignores
 the volume it is given, so the loudness of a sound here is the loudness the
 game gives it and there is no dial to turn.
 
-**The arming gestures are held, where they can be.** The nod that arms cops &
-robbers is held for 0.6 s, and the horn that arms the derby is now held for
-the same length. The horn is an ordinary driving button: a tap on it at a
-traffic light used to put a ready-up card on the screen, and the card is the
-world stopping to ask two people whether they want to play. The jump and the
-duck are taps and cannot be held -- a jump is a hop -- so they are still a
-tap, and the card still waits for both players to say yes.
+**The arming gestures are held, and must begin from a settled party.** The nod
+that arms cops & robbers is held for 0.6 s, the horn that arms the derby for
+0.6 s, and the brake that arms Caddy football for 1.0 s. The horn and brake
+are ordinary driving buttons: a press that began while driving used to become
+valid when the car stopped at a traffic light, and the card is the world
+stopping to ask two people whether they want to play. Since REVC-54 a held
+press only counts if it began while the party was already parked and gathered,
+and is spent until released. The jump and the duck are taps and cannot be
+held, so they are read only from a party standing on foot, at rest and
+gathered, and the card still waits for both players to say yes
+(`src/core/ArmGesture.h`).
 
 The smuggling run is everyone's job. It is armed by player 1, because the world
 is streamed round player 1 and the whole party is held to them, but after that
@@ -909,15 +913,17 @@ Recorded because each was stated as a verified fact.
 
 ## Not done
 
-- **The minigames' arming gestures are ordinary driving buttons.** The football
-  is armed by a one-second hold of the brake with the party parked within
-  19.5 m — the ring — and the derby by one press of the horn with the cars
-  within 12 m. In traffic that is a ready-up card nobody asked for. It is
-  never a mode that starts by itself: the card waits for both players to
-  press A, and it goes away again on B or after eight seconds.
-- **Nothing clears a mode's arena of traffic or pedestrians**, so a mode
-  played in the middle of the city has the city in it. The police no longer
-  come for it, but a car can still drive through the ring.
+- ~~**The minigames' arming gestures are ordinary driving buttons.**~~ Settled
+  in REVC-54: held gestures (the derby's horn for 0.6 s, the football's brake
+  for 1.0 s) must begin while the party is already parked and gathered, and a
+  press that began while moving is spent until released; the toy race's jump
+  and the dance-off's duck are read only from a settled, at-rest party
+  (`src/core/ArmGesture.h`). The card still waits for both players to press A,
+  and goes away again on B or after eight seconds.
+- ~~**Nothing clears a mode's arena of traffic or pedestrians**~~ Settled in
+  REVC-51: the six arena modes clear ordinary vehicles and pedestrians inside
+  their rings when they start, and the population manager refills outside and
+  afterwards (`src/core/ArenaClear.h`).
 - **No partner is ever a passenger in a boat.** The automatic seat never takes
   one, for the reasons under "Riding along, and driving"; a bike's pillion rides
   without a drive-by, and a boat has no seat to ride in.

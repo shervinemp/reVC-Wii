@@ -2044,7 +2044,7 @@ outside the ring and after the mode ends.
 new host test `tests/wii_arena_clear_test.cpp`:
 
 - `ArenaClearRadius(mode)` (matching `CCoopModes::eMenuMode`, tied by
-  `static_assert`s in `CoopModes.cpp` lines 79-90): derby 14 m, RC race 16 m,
+  `static_assert`s in `CoopModes.cpp` lines 84-91): derby 14 m, RC race 16 m,
   dance-off 8 m, cops & robbers 34 m, Caddy football 19.5 m, King of the Hill
   12 m; cop shift and smuggling run 0 m (whole-city jobs, nothing cleared).
 - `ArenaInRing(x, y, cx, cy, r)`: 2D, centre and the edge itself inside.
@@ -2059,7 +2059,7 @@ new host test `tests/wii_arena_clear_test.cpp`:
 
 **The runtime seam** in `src/core/CoopModes.cpp`:
 
-- `ClearArena(centre, radius)` (line 1225) logs the before counts, walks
+- `ClearArena(centre, radius)` (line 1229) logs the before counts, walks
   `CPools::GetVehiclePool()` and removes an allowed vehicle by taking out its
   ordinary driver/passengers with `CPopulation::RemovePed`, then
   `CCarCtrl::RemoveFromInterestingVehicleList`,
@@ -2068,18 +2068,18 @@ new host test `tests/wii_arena_clear_test.cpp`:
   `CPools::GetPedPool()` and removes allowed peds with
   `CPopulation::RemovePed` (`~CPed` calls `CPopulation::UpdatePedCount`).  It
   logs `WII coop: arena cleared cars=%d peds=%d` and the after counts.
-- `ClearArenaForMode(mode, centre)` (line 1314) is called at the end of
-  `StartDerby` (3743), `StartPitch` (4593), `StartKothAt` (5223), `StartRc`
-  (5874), `StartDance` (6349) and `StartCnR` (6684) -- so it uses the final
+- `ClearArenaForMode(mode, centre)` (line 1318) is called at the end of
+  `StartDerby` (3748), `StartPitch` (4606), `StartKothAt` (5264), `StartRc`
+  (5917), `StartDance` (6406) and `StartCnR` (6759) -- so it uses the final
   ring centre for both the world-gesture path (through the lobby) and the menu
   path (after the venue teleport), and a cancelled lobby leaves the world
   untouched.
-- `ArenaModeEnded(now)` (line 1327), called from `EndDerby` (3922),
-  `EndPitch` (4769), `EndKoth` (5444), `EndRc` (5723), `EndDance` (6253) and
-  `EndCnR` (6605) logs the counters at mode end; `UpdateArenaRefill(now)`
-  (line 1336), called from `CCoopModes::Update` (line 8913), logs them again
-  5 s later (`kArenaRefillLogMs = 5000`, line 1185).  `CCoopModes::Init`
-  resets the arena state (line 8894).
+- `ArenaModeEnded(now)` (line 1331), called from `EndDerby` (3927),
+  `EndPitch` (4782), `EndKoth` (5487), `EndRc` (5766), `EndDance` (6310) and
+  `EndCnR` (6680) logs the counters at mode end; `UpdateArenaRefill(now)`
+  (line 1340), called from `CCoopModes::Update` (line 8988), logs them again
+  5 s later (`kArenaRefillLogMs = 5000`, line 1189).  `CCoopModes::Init`
+  resets the arena state (line 8969).
 
 **Host tests.**  Built with `g++ -std=c++17 -Wall -Wextra`; all eight exit 0.
 The new test:
@@ -2271,11 +2271,14 @@ player 1's car and ped instead of the car being worked on.
 the party is outside only when every present player is outside, and inside
 only when at least one is present and every one is inside.
 `src/control/Garages.cpp` uses it in `PartyGaragePlaces` (line 71),
-`IsPlayerOutsideGarage` (line 1436) and `IsPlayerEntirelyInsideGarage` (line
-2733).  `CenterCarInGarage` (line 2361) now excepts `pVehicle` and
-`PedInCarToWorkOn()`.  Respray and the bomb shop freeze the driver's pad
-(`GetPadFromPlayer`, lines 491 and 679) and release `PLAYERCONTROL_GARAGE` on
-every player (lines 552 and 762).
+`IsPlayerOutsideGarage` (line 1438) and `IsPlayerEntirelyInsideGarage` (line
+2735).  `CenterCarInGarage` (line 2363) now excepts `pVehicle` and
+`PedInCarToWorkOn()` through `GarageCentreException` (GarageParty.h:77-82).
+Respray and the bomb shop freeze the driver's pad
+(`CPad::GetPad(GarageFrozenPadSlot(driverSlot))`, GarageParty.h:88-96, lines
+491 and 680) and release `PLAYERCONTROL_GARAGE` on every player (lines 552 and
+762).  The REVC-54 sweep added host-test coverage for the centre and pad rules
+(see below).
 
 The new test `tests/wii_garage_party_test.cpp` was first compiled against the
 stock single-player rule in the helper (it only asked `places[0]`):
@@ -2311,8 +2314,9 @@ press the enter button to take the car at the spawn point at 12 s, add $2,000
 to the party's wallet at 20 s, put player 1 on foot outside the Ocean Beach
 Pay'n'Spray (`idx=4`, box `-7.6..2.6, -1261.2..-1253.7, 9.3..14.4`) at 25 s and
 warp partner 2's car inside it at 28 s.  The `warp` and `money` steps are the
-REVC-52 additions to `src/wii-port/WiiPad.cpp` (parser lines 2936-2939, step
-kinds at 3009-3021, `ApplyWarp` at 3072, dispatch at 3178-3193).
+REVC-52 additions to `src/wii-port/WiiPad.cpp` (parser lines 2941-2948, step
+kinds at 3023-3045, `ApplyWarp` at 3095, dispatch at 3201-3238; the REVC-54
+`down`/`arrest` forms live in the same spots).
 `autotest.txt` was `2 55`.  The SD files were patched in place with
 `revc52-work/sdput.py`, and the originals were restored and verified afterwards:
 `input-script.txt` 1088 bytes SHA256
@@ -2675,6 +2679,196 @@ contains "WII memguard guard" etc: []
 Converted DOL `build-wii-release/src/reVC.dol`: 5,433,584 bytes, MD5
 `90B222F37056455B27702101DB072934`, SHA256
 `7F03E3F6C7A61247E663ACE210C3C376706698E1DBEBE43581BEE760F54BBFAC`.
+
+### The co-op death/arrest flow and the post-REVC-53 sweep (REVC-54)
+
+**The death/arrest audit.**  Every death and arrest path was read and recorded
+in `COOP-REVIEW.md`, "REVC-54: the co-op death/arrest flow, and the
+post-REVC-53 sweep": player 1 wasted/busted in free roam, in each minigame
+(especially King of the Hill), in a vehicle and in a mission; partner
+wasted/busted in the same cases; the engine's `CGameLogic`/`CPlayerInfo` flow;
+`CCoop::SessionBlocker`, `RemovePartner`, `SomeoneCanRevive`,
+`ReviveDownedPlayer`; `CCoopModes::KothLeadDown`, `ReviveKothLead`,
+`UpdateKoth`; `Camera.cpp` arrest camera; `CCopPed::SetArrestPlayer`.
+
+**Item 1 -- "the arrest path still ends the hill": stale.**  Commit
+`74a21ec2` already made `CCoopModes::KothLeadDown()` true for `PED_ARRESTED`
+as well as death (`CoopModes.cpp:9304-9317`, `DeathFlow.h:23-29`),
+`CGameLogic::Update` holds off `ArrestPlayer()` (`GameLogic.cpp:187-196`),
+`SessionBlocker` keeps the session on (`Coop.cpp:1555-1558`) and `Camera.cpp`
+skips the arrest camera (`1418-1419`).  The old "Still to look at" line is now
+marked settled in `COOP-REVIEW.md`, and the hidden run below exercised both
+player 1 death and player 1 arrest in the hill.
+
+**Item 3 -- arming gestures: a real issue remained, fixed.**  The 600 ms horn
+hold (`kDerbyHornHoldMs`, `CoopModes.cpp:327`) and 1000 ms brake hold
+(`kPitchHoldMs`, `382`) still let a press that began while driving become
+valid when the car stopped at a light.  `src/core/ArmGesture.h` now provides
+`ArmHoldEligible` (line 24), `ArmTapEligible` (line 37) and
+`ArmGestureHoldStep` (line 52): a held press must begin while the party is
+already parked and gathered and is spent until released; a tap (RC jump,
+dance duck) is read only from a settled, at-rest party (`kGestureRestSpeed`,
+`CoopModes.cpp:368`; `TryStartRc` 5923-5975; `TryStartDance` 6412-6468).
+The ready-up card still waits for both players to press A.
+
+**Real bugs fixed in REVC-54 (details and code seams in COOP-REVIEW.md):**
+
+1. King of the Hill's partner revive was preempted by the generic bleed-out
+   because both clocks were 4 s and `CCoop::Update` runs before
+   `CCoopModes::Update`.  `death/arrest tests` and the hidden logs below show
+   the difference.
+2. An arrested partner was counted as somebody who could revive a teammate
+   (`SomeoneCanRevive` / `DeathFlowCanReviveOther`).
+3. Downed/arrested players still competed in the derby, the toy race and the
+   dance-off (`DeathFlowPlayerCompetes`).
+4. A partner arrested as a passenger froze the driver's car for the whole
+   bleed-out (`DeathFlowReleaseArrestedPassengerCar`, released on first
+   observation in `CCoop::Update` as well as in `RemovePartner`).
+5. The REVC-52 host test had no coverage for the centring exception or the
+   driver's pad; `GarageCentreException` / `GarageFrozenPadSlot` and new test
+   assertions close that gap.
+
+**Host tests at REVC-54.**  All twelve exit 0 with `g++ -std=c++17 -Wall
+-Wextra` (`-I src/core`, plus `-I src/wii-port` for the memguard test):
+
+```
+wii_rc_result_test : exit=0 :
+wii_pitch_spot_test : exit=0 :
+wii_venue_search_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_memguard_test : exit=0
+```
+
+The new tests were written first against the old behaviour and failed:
+`death/arrest tests: 5 failure(s)` (exit 1) and `arm gesture tests: 5
+failure(s)` (exit 1).  The 40-row mutation audit of REVC-50..53 and REVC-54 is
+in `COOP-REVIEW.md`; every reverted fix produced exit 1, and the combined
+stock garage rule reproduced the documented `garage party tests: 4 failure(s)`.
+
+**Scripted input for the death/arrest evidence.**  `src/wii-port/WiiPad.cpp`
+gained two debug-only steps: `down <ms> <player>` (calls `CPed::SetDie()`
+once; parser line 2946, dispatch 3217-3226) and `arrest <ms> <player>` (sets
+`PED_ARRESTED` once; parser line 2948, dispatch 3227-3236).
+`input-script-coop-koth-down.txt` (SHA256
+`2C7720B1832840E925FE7C18BFD14B522AC7D9A34446F65891F44277E5227D4C`) is the
+King of the Hill menu route plus partner 2 down at 45 s, player 1 down at
+55 s, partner 2 arrested at 63 s, player 1 arrested at 73 s; `autotest.txt` was
+`4 100`.  The SD originals were restored and verified afterwards:
+`input-script.txt` 1088 bytes SHA256
+`37F041C29074EFD60587B289A39157720307101D1909A59156598F86A8864F49`,
+`autotest.txt` 5 bytes `4 400` SHA256
+`BA4D818237ECEEE8CBD43D241F7A97617E1C142961627296C42816885AEE2CE1`.
+
+**Hidden muted Dolphin commands.**  Private profile `dolphin-profile-revc27`
+with `[DSP] Backend = No Audio Output`, `Muted = True`, `Volume = 0`,
+`[Interface] ConfirmStop = False`, SD image
+`F:/opencode_tmp/reVC-sd-39.img`; `Start-Process -WindowStyle Hidden`:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc54-run.ps1 -Name before-koth-down -MaxSeconds 240 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc54-work/reVC-before.elf
+name=before-koth-down killed=False exitCode=0 elapsed=70.3s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc54-before-koth-down.log bytes=1647198
+
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc54-run.ps1 -Name after-koth-down -MaxSeconds 240 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+name=after-koth-down killed=False exitCode=0 elapsed=85.8s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc54-after-koth-down.log bytes=1645150
+```
+
+**Before** (`dolphin-revc54-before-koth-down.log`, REVC-53 code plus the
+debug steps; banner `dol 7df4f27e1ced468eb56b74e9bea32c5754f31c2c-dirty   built
+Dec 24 2026 18:41:37 UTC`):
+
+```
+42:41:619 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill on at -1524 -1135
+42:49:577 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 26 (player 2) down at t=45011
+42:51:732 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (wasted)
+42:51:734 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+42:54:969 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 27 (player 1) down at t=55004
+42:57:176 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+42:59:285 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 28 (player 2) arrested at t=63012
+43:01:486 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (busted)
+43:01:487 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+43:04:722 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 29 (player 1) arrested at t=73006
+43:07:006 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+43:16:474 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 100 s played, quitting
+```
+
+Counts: `session off` 0, `out (wasted)` 1, `out (busted)` 1,
+`out (king of the hill)` 0, `player 1 back` 2, `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, exit 0.
+
+**After** (`dolphin-revc54-after-koth-down.log`, commit `f834684d`; banner
+`dol f834684d6e55d444727d1f0bb36f9738a2472408   built Dec 24 2026 18:52:33
+UTC`):
+
+```
+53:45:863 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill on at -1524 -1135
+53:55:222 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 26 (player 2) down at t=45013
+53:58:246 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (king of the hill)
+53:58:258 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+54:01:849 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 27 (player 1) down at t=55007
+54:04:052 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+54:06:064 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 28 (player 2) arrested at t=63014
+54:08:108 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (king of the hill)
+54:08:116 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+54:11:258 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 29 (player 1) arrested at t=73007
+54:13:525 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+54:25:176 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 100 s played, quitting
+```
+
+Counts: `session off` 0, `out (wasted)` 0, `out (busted)` 0,
+`out (king of the hill)` 2, `player 1 back` 2, `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, `CoreTiming.*assert` 0, exit 0.
+
+**Gesture regression run.**  `dolphin-revc54-gesture-dance.log` (same release
+ELF, `input-script-dance-off-city.txt`, `autotest.txt` `4 70`) confirmed the
+settled-party tap rule still arms the dance-off:
+
+```
+57:38:522 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: dance-off on
+57:38:523 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: arena before clear cars=10 peds=15 (traffic random=5 parked=1 mission=1 law=0, total peds=10)
+57:38:525 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: arena cleared cars=1 peds=0
+57:38:526 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: arena after clear cars=9 peds=15 (traffic random=5 parked=0 mission=1 law=0, total peds=10)
+57:59:877 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 70 s played, quitting
+```
+
+`Invalid read` 0, `Invalid write` 0, `PANIC` 0, exit 0.
+
+**Release identity at REVC-54.**  Built from code commit
+`f834684d6e55d444727d1f0bb36f9738a2472408` with
+`REVC_WII_MEMSET_GUARD:BOOL=OFF` (0 `__wrap_` symbols, no "WII memguard"
+string), `cmake --build build-wii-release -j4`.  Gate output
+(`python revc44-release-gate.py build-wii-release/src/reVC.elf
+build-wii-release`):
+
+```
+file build-wii-release/src/reVC.elf bytes 37425624
+raw sha256 281b30a60ed12bd941e2ee8030364c37837ff57303ab11cf813b43b6e50097d4
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4675624 memsz=4675624 flags=5
+PT_LOAD[2] off=4691776 vaddr=0x80479740 filesz=760784 memsz=760784 flags=6
+PT_LOAD[3] off=13072 vaddr=0x80533310 filesz=0 memsz=3948224 flags=6
+loadable bytes 5436408
+raw loadable sha256 27fc5466c2228a6b70db81df305f388568c4cc7224bb62297aacdd695a9d6759
+stamp 'Dec 24 2026 18:52:33 UTC' git sha 'f834684d6e55d444727d1f0bb36f9738a2472408'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 18:52:33 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of 'f834684d6e55d444727d1f0bb36f9738a2472408' -> NUL bytes
+normalized loadable sha256 cb703e3293d8c6f0183c566ee9478c3b2ae1bdcfa3a78dc061559a234014ccd1
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,436,688 bytes, MD5
+`0B169966FCB6726D4984588D3DFDF3D7`, SHA256
+`CC9829F8E712B6229CB5B64114150F4BBFD1385BB85166D98CED0C247DCC9545`.
 
 ## What remains
 

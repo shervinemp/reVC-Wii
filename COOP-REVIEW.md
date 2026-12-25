@@ -466,6 +466,10 @@ design. What they found, and what was done about it.
   brake and the derby's horn will arm them in traffic. It is never a mode that
   starts by itself -- the card waits for both players to press A -- but the
   card on the screen is an interruption.
+  Settled since (REVC-54, below): held gestures must begin while the party is
+  parked, gathered, not wanted and out of cooldown; tap gestures (the toy
+  race's jump, the dance-off's duck) are read only from a settled, at-rest
+  party; a press begun while moving or ineligible is spent until released.
 - Nothing clears the arena of traffic or pedestrians, so a mode played in the
   middle of the city has the city in it. The police no longer come for it.
   Settled since (REVC-51, below): when an arena mode starts, ordinary vehicles
@@ -477,6 +481,11 @@ design. What they found, and what was done about it.
   controls rules ask the whole party, and the driver's pad is the one frozen.
 - The arrest path still ends the hill, where the death path does not: the
   busted sequence is the engine's and it takes player 1 away.
+  Settled (fixed earlier by commit `74a21ec2`, verified again in REVC-54,
+  below): `CCoopModes::KothLeadDown()` covers `PED_ARRESTED` too, so
+  `CGameLogic` holds off the busted sequence, `CCoop::SessionBlocker` keeps
+  the session on, `CCamera::CamControl` drops the arrest camera, and
+  `UpdateKoth` brings player 1 back at the hill after 4 s.
 
 ### The modes, played properly
 
@@ -1071,16 +1080,16 @@ mode ends.  Full logs, commands and release hashes are in
   a player, is not a `MISSION_CHAR` / `UNK_CHAR` ped, is not riding in a kept
   vehicle, and `CPed::CanBeDeleted()` agrees.
 - **Code seams in `src/core/CoopModes.cpp`.**  `ClearArena(centre, radius)`
-  (line 1225) logs the before counts, walks the vehicle pool and then the ped
+  (line 1229) logs the before counts, walks the vehicle pool and then the ped
   pool, removes only what the rule allows through `CPopulation::RemovePed` and
   `CWorld::Remove` + `CWorld::RemoveReferencesToDeletedObject` + `delete` (the
   engine's destructors, so `CCarCtrl::UpdateCarCount` and
   `CPopulation::UpdatePedCount` keep the counters exact), logs
   `WII coop: arena cleared cars=%d peds=%d` and the after counts.
-  `ClearArenaForMode(mode, centre)` (line 1314) maps the mode to its ring;
-  `ArenaModeEnded(now)` (line 1327) logs the counters when the mode turns off
-  and `UpdateArenaRefill(now)` (line 1336, called from `CCoopModes::Update` at
-  line 8913) logs them again 5 s later.  `static_assert`s at lines 79-90 tie
+  `ClearArenaForMode(mode, centre)` (line 1318) maps the mode to its ring;
+  `ArenaModeEnded(now)` (line 1331) logs the counters when the mode turns off
+  and `UpdateArenaRefill(now)` (line 1340, called from `CCoopModes::Update` at
+  line 8988) logs them again 5 s later.  `static_assert`s at lines 84-91 tie
   the helper's mode numbers to `CCoopModes::eMenuMode`.  The clear is called at
   the end of `StartDerby`, `StartPitch`, `StartKothAt`, `StartRc`, `StartDance`
   and `StartCnR`, so it uses the final ring centre on both the world-gesture
@@ -1162,16 +1171,17 @@ driver's.  Full logs, commands and release hashes are in
   player and every one entirely inside.
 - **Code seams in `src/control/Garages.cpp`.**  `PartyGaragePlaces` (line 71)
   collects one place per non-nil `CWorld::Players[]` slot.
-  `CGarage::IsPlayerOutsideGarage` (line 1436) and
-  `CGarage::IsPlayerEntirelyInsideGarage` (line 2733) ask the helper instead of
+  `CGarage::IsPlayerOutsideGarage` (line 1438) and
+  `CGarage::IsPlayerEntirelyInsideGarage` (line 2735) ask the helper instead of
   `FindPlayerVehicle()`/`FindPlayerPed()`.  `CGarage::CenterCarInGarage` (line
-  2361) now excepts the car being worked on (`pVehicle`) and its driver
+  2363) now excepts the car being worked on (`pVehicle`) and its driver
   (`PedInCarToWorkOn()`), not player 1's.  When a respray starts (line 491) or
-  a bomb is fitted (line 679) the pad that is disabled is the driver's
-  (`GetPadFromPlayer`), and when the work finishes (lines 552 and 762) every
-  present player's `PLAYERCONTROL_GARAGE` is cleared.  The wallet check and
-  `FindPlayerPed()->m_pWanted` stay player 1's: the wallet is the party's one
-  wallet and the police read player 1, as `COUCH-COOP-DESIGN.md` says.
+  a bomb is fitted (line 680) the pad that is disabled is the driver's
+  (`GarageFrozenPadSlot(driverSlot)` -> `CPad::GetPad`), and when the work
+  finishes (lines 552 and 762) every present player's `PLAYERCONTROL_GARAGE`
+  is cleared.  The wallet check and `FindPlayerPed()->m_pWanted` stay player
+  1's: the wallet is the party's one wallet and the police read player 1, as
+  `COUCH-COOP-DESIGN.md` says.
 - **What the final runs showed.**  The script `input-script-coop-garage.txt`
   has partner 2 take the car at the spawn point, adds $2,000 to the party's
   wallet, puts player 1 on foot outside the Ocean Beach Pay'n'Spray
@@ -1445,15 +1455,276 @@ raw loadable image SHA256
 `90B222F37056455B27702101DB072934`, SHA256
 `7F03E3F6C7A61247E663ACE210C3C376706698E1DBEBE43581BEE760F54BBFAC`.
 
+## REVC-54: the co-op death/arrest flow, and the post-REVC-53 sweep
+
+The last "Not covered" item was the co-op death/arrest flow.  This audit read
+every case (player 1 and partner, wasted and busted, free roam, each minigame,
+in a vehicle, in a mission), re-checked the two open "Still to look at" items
+(the arrest path in King of the Hill, and the minigames' arming gestures), and
+ran the standing post-unit sweep over REVC-50..REVC-53 (mutation audit of the
+four new host tests, cross-check of every numeric claim, and a look for more
+partner-hostile sites).
+
+### What happens on death and arrest
+
+| Case | What the code does |
+|---|---|
+| **Player 1 wasted, free roam** | `CGameLogic::Update` `WBSTATE_PLAYING` (GameLogic.cpp:179-186) calls `CPlayerInfo::KillPlayer()` (PlayerInfo.cpp:814-823) -> `WBSTATE_WASTED`, 4 s (`0x1000`), `- $100` and clear weapons unless hospital-free, eject from vehicle (`GameLogic.cpp:221-231`), hospital respawn via `RestorePlayerStuffDuringResurrection` (`GameLogic.cpp:425-479`).  The co-op session is switched off for the 4 s: `CCoop::SessionBlocker` returns "player 1 down" (`Coop.cpp:1526-1563`), `CCoop::Update` logs `WII coop: session off: player 1 down` (2299-2301) and removes every partner with `reset = true` (2371-2373) so their arsenal resets to player 1's now-empty one.  On respawn the session comes back on and partners respawn beside player 1 (2818-2825). |
+| **Player 1 busted, free roam** | Same session shutdown: `CGameLogic` calls `CPlayerInfo::ArrestPlayer()` (PlayerInfo.cpp:826-836) -> `WBSTATE_BUSTED`, 4 s, money taken by wanted level (GameLogic.cpp:301-327), clear weapons, eject from vehicle (329-340), police-station respawn.  Partners are removed and return beside player 1 with player 1's weapons. |
+| **Player 1 wasted/busted, any minigame except Koth** | `SessionBlocker` "player 1 down" -> `ms_bRunning = false` -> each mode's `if(!CCoop::PairActive()) End*("session")` (CoopModes.cpp:2861-2862 run, 4015-4016 derby, 4904-4905 pitch, 6016-6017 RC, 6475-6476 dance, 6845-6846 CnR, 9027-9028 shift).  The mode's own cleanup runs, the engine respawns player 1 and the session comes back without the mode. |
+| **Player 1 wasted/busted, King of the Hill** | Suppressed while the hill is active and unfinished: `CGameLogic` only calls `KillPlayer()`/`ArrestPlayer()` when `!CCoopModes::KothLeadDown()` (GameLogic.cpp:184-185, 194-195).  `KothLeadDown()` uses `DeathFlowKothLeadDown` (CoopModes.cpp:9304-9317, DeathFlow.h:23-29) and is true for dead **or** arrested.  `SessionBlocker` keeps the session on (Coop.cpp:1555-1557), the arrest camera is skipped (Camera.cpp:1418-1419), `UpdateKoth` counts 4 s (CoopModes.cpp:5554-5565) and calls `ReviveKothLead()` (5433-5470), which restores the body at a safe spot beside the car or the hill centre, clears the arrest state to `PED_IDLE`, and now also clears the handbrake on a `STATUS_PLAYER_DISABLED` driver car (5454-5456).  The round continues.  After the bell `KothLeadDown()` is false and the ordinary engine flow is back. |
+| **Player 1 wasted/busted, in a vehicle** | In free roam or a non-Koth mode the engine's `WBSTATE_WASTED`/`WBSTATE_BUSTED` block ejects player 1 from the vehicle (GameLogic.cpp:221-231, 329-340) and marks it abandoned.  In Koth `ReviveKothLead()` detaches player 1 from the car first (5439-5458). |
+| **Player 1 wasted/busted, in a mission or cutscene** | The co-op session is already off (`SessionBlocker` returns "mission"/"cutscene" before the down check); partners were removed with `carry = true`; the engine's ordinary single-player wasted/busted flow runs.  Nothing co-op is left to end. |
+| **Partner wasted, free roam** | `CCoop::Update` (Coop.cpp:2512-2592) sets `s_downTime`, tells the down notice, and offers the 2 m / 1 s proximity revive (`SomeoneCanRevive` 1156-1171, hold 2551-2570).  If nobody revives, after 10 s (`kDownedBleedMs`, Coop.cpp:97) `RemovePartner(player, "wasted", false)` deletes the body, and `SpawnPartner` brings them back beside player 1. |
+| **Partner busted, free roam** | Same down branch with `busted = true`: no down notice and no proximity revive; after 10 s `RemovePartner(player, "busted", false)` and respawn beside player 1.  A busted driver's vehicle is unfrozen/abandoned on removal (`RemovePartner` 1117-1125); a busted passenger's vehicle is now handed back to another player at the wheel immediately (2538-2552) instead of staying frozen for the whole bleed-out. |
+| **Partner wasted/busted, King of the Hill** | `UpdateKoth` calls `CCoop::ReviveDownedPlayer(i)` (CoopModes.cpp:5566-5574; Coop.cpp:3047-3068) at 4 s, bringing them back at the body via `FindReviveSpot`.  Fixed in REVC-54: the generic bleed-out in `CCoop::Update` no longer removes the body first (see below). |
+| **Partner wasted/busted, other minigames** | Generic 10 s bleed-out then respawn beside player 1.  Modes now treat downed/arrested players as out of competition: derby (CoopModes.cpp:4066-4069), toy race (6149-6150), dance-off (6493-6496); Cops & Robbers already drops the case from a downed carrier (6837-6841) and skips them in pickup/bust; King of the Hill already skips them in scoring (5611, 5640). |
+
+### The three requested questions
+
+1. **"The arrest path still ends the hill, where the death path does not"** (the old "Still to look at" line): **stale text**, not a live bug.  It was fixed by commit `74a21ec2` ("coop: an arrest is not the end of a round") and is still present at HEAD: `KothLeadDown()` covers `PED_ARRESTED` through `DeathFlowKothLeadDown` (CoopModes.cpp:9304-9317, DeathFlow.h:23-29), `CGameLogic` suppresses both `KillPlayer` and `ArrestPlayer` (GameLogic.cpp:184-185, 194-195), `SessionBlocker` exempts it (Coop.cpp:1555-1557), `Camera.cpp:1418-1419` suppresses the arrest camera, and `UpdateKoth`/`ReviveKothLead` bring player 1 back (CoopModes.cpp:5433-5470, 5554-5565).  Fresh hidden Dolphin evidence in `dolphin-revc54-before-koth-down.log` and `dolphin-revc54-after-koth-down.log`: player 1 down at t≈55 s and arrested at t≈73 s both logged `WII coop: king of the hill player 1 back`, with 0 `session off`, 0 `Invalid read/write`, 0 `PANIC`, exit 0.  The line is now marked settled in "Still to look at".
+2. **"Not covered: death/arrest flow"**: audited in the table above.  Real bugs found are below; all fixed with pure helpers and host tests.
+3. **Arming gestures in traffic**: **a real issue remained** even after the 0.6 s horn / 1.0 s brake holds.  The press clock started while the car was still moving, so braking to a stop at a light and keeping the brake down (or honking while coasting to a stop) armed the card; the derby also lacked a spent latch.  The toy race's jump and the dance-off's duck were plain taps, so two players hopping/running together near each other armed them.  Fixed: `src/core/ArmGesture.h` (`ArmHoldEligible`, `ArmGestureHoldStep`, `ArmTapEligible`), used by `UpdatePitch` (CoopModes.cpp:4836-4910), `TryStartDerby` (3931-4010), `TryStartRc` (5923-5975) and `TryStartDance` (6412-6468).  A held press now has to begin while the party is already parked and gathered and is spent until released; a tap is only read from a party standing on foot, at rest (`kGestureRestSpeed`, 1.5 m/s, line 368), gathered, not wanted and out of cooldown.  The ready-up card still waits for both players to press A.
+
+### Real bugs found and fixed in REVC-54
+
+1. **King of the Hill's partner revive was preempted by the generic bleed-out.**  `CCoopModes::DownedBleedMs` makes the generic partner clock 4 s in the hill, the same as `kKothReviveMs`, and `CCoop::Update` (Game.cpp:1101) runs before `CCoopModes::Update` (1105).  At 4 s the generic branch removed the partner with `RemovePartner(player, "wasted" or "busted")` and respawned them beside player 1 before `UpdateKoth` could call `ReviveDownedPlayer` at the body.  Evidence before: `WII coop: player 2 out (wasted)` and `WII coop: player 2 out (busted)` in `dolphin-revc54-before-koth-down.log`; after: both are `WII coop: player 2 out (king of the hill)` in `dolphin-revc54-after-koth-down.log`.  Fixed with `DeathFlowDownedPartnerTick` (DeathFlow.h:45-56), `CCoopModes::ModeOwnsDownedRevive()` (CoopModes.cpp:9319-9326), `CCoop::Update` down branch (Coop.cpp:2573-2591) and `UpdateKoth` only clearing `downSince` when `ReviveDownedPlayer` succeeds (CoopModes.cpp:5569-5571).
+2. **An arrested partner counted as somebody who could revive a downed teammate.**  `SomeoneCanRevive` (Coop.cpp:1156-1171) skipped `DyingOrDead()` but not `PED_ARRESTED`.  Fixed with `DeathFlowCanReviveOther` (DeathFlow.h:60-64) at Coop.cpp:1164.
+3. **Downed or arrested players still competed in three modes.**  The derby's `running[]` (`CoopModes.cpp:4066-4069`), the toy race's lap loop (6149-6150) and the dance-off's `onFloor[]` (6493-6496) did not ask whether the player was dying/dead/arrested.  A downed partner could hold a derby round open or win it, advance an RC lap, or be offered dance chips and have their presses scored while lying dead.  Fixed with `DeathFlowPlayerCompetes` (DeathFlow.h:68-72).
+4. **A partner arrested as a passenger froze the driver's car for the whole bleed-out.**  `CCopPed::SetArrestPlayer` (CopPed.cpp:109-159) freezes any vehicle an arrested ped is in (`bIsHandbrakeOn`, `STATUS_PLAYER_DISABLED` at 151-156).  The release existed only in `RemovePartner` at the end of the bleed-out (Coop.cpp:1126-1140); another player at the wheel was frozen for 4 s in the hill or 10 s in free roam.  Fixed with `DeathFlowReleaseArrestedPassengerCar` (DeathFlow.h:78-84), called on first observation of the busted partner (Coop.cpp:2538-2552) and in `RemovePartner` (1130-1140).
+5. **REVC-52 host-test gap: centre and driver-pad rules had no host test.**  The committed `tests/wii_garage_party_test.cpp` covered `GaragePartyOutside`/`GaragePartyInside` only; reverting `CenterCarInGarage`'s exception or the driver's-pad selection would not have failed any host test.  Strengthened: `GarageCentreException` and `GarageFrozenPadSlot` in `GarageParty.h` (lines 77-96), used in `Garages.cpp` (`CenterCarInGarage` 2365-2367, respray 490-491, bomb shop 679-680), and six new assertions in the test (centre exception car/ped/fallback, frozen pad slots 0..3 plus fallbacks).
+6. **Minor stale comments:** `CoopModes.h` KothLeadDown comment said "False for the arrest path" while the code returned true for arrest; corrected in this commit.  `Hud.cpp:457` still says "An arrested partner cannot be brought back" -- left as a comment-only note; in King of the Hill they are brought back by the mode.
+
+### Mutation audit of the REVC-50..53 host tests (and the new REVC-54 tests)
+
+Each mutation was applied one at a time to a temporary copy of `src/core` and `tests` under `C:/Users/sherv/AppData/Local/Temp/opencode/revc54-mut` (the committed tree was not modified) and the corresponding host test was compiled with `g++ -std=c++17 -Wall -Wextra -I src/core` and run.  Every mutation produced an exit code of 1 (FAIL), and every unmutated baseline exited 0.  The "GarageParty stock" row is the combined stock `GaragePartyOutside`+`GaragePartyInside` behaviour and matches the `garage party tests: 4 failure(s)` recorded in REVC-52.
+
+| Mutation (fix reverted) | Test | Result |
+|---|---|---|
+| baseline | wii_dance_prompt_test | exit=0 \| dance prompt tests: all passed |
+| baseline | wii_arena_clear_test | exit=0 \| arena clear tests: all passed |
+| baseline | wii_garage_party_test | exit=0 \| garage party tests: all passed |
+| baseline | wii_party_pad_test | exit=0 \| party pad tests: all passed |
+| baseline | wii_death_arrest_test | exit=0 \| death/arrest tests: all passed |
+| baseline | wii_arm_gesture_test | exit=0 \| arm gesture tests: all passed |
+| REVC-50 picker: roll over count-1 (stock) | wii_dance_prompt_test | exit=1 \| dance prompt tests: 9 failure(s) |
+| REVC-51 ring radius: derby 14 -> 13 | wii_arena_clear_test | exit=1 \| arena clear tests: 1 failure(s) |
+| REVC-51 ring boundary: <= -> < | wii_arena_clear_test | exit=1 \| arena clear tests: 8 failure(s) |
+| REVC-51 vehicle canBeDeleted guard removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 vehicle isModeVehicle protection removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 vehicle hasPlayer protection removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 vehicle hasMissionOccupant protection removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 ped canBeDeleted guard removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 ped isPlayer protection removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 ped isMissionPed protection removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-51 ped inKeptVehicle protection removed | wii_arena_clear_test | exit=1 \| arena clear tests: 3 failure(s) |
+| REVC-52 GaragePlayerOutside ignores vehicle | wii_garage_party_test | exit=1 \| garage party tests: 6 failure(s) |
+| REVC-52 GaragePlayerInside ignores vehicle | wii_garage_party_test | exit=1 \| garage party tests: 3 failure(s) |
+| REVC-52 GaragePartyOutside checks only places[0] (stock) | wii_garage_party_test | exit=1 \| garage party tests: 3 failure(s) |
+| REVC-52 GaragePartyInside checks only places[0] | wii_garage_party_test | exit=1 \| garage party tests: 1 failure(s) |
+| REVC-52 centre exception returns player-1 fallback | wii_garage_party_test | exit=1 \| garage party tests: 2 failure(s) |
+| REVC-52 frozen pad always pad 0 | wii_garage_party_test | exit=1 \| garage party tests: 3 failure(s) |
+| REVC-53 PartyPadSlot always 0 (stock) | wii_party_pad_test | exit=1 \| FAIL: pad slot of player 2 is PAD_COOP (2)<br>FAIL: pad slot of player 3 is PAD_COOP2 (3)<br>FAIL: pad slot of player 4 is PAD_COOP3 (4)<br>FAIL: no pad slot for non-player -1<br>FAIL: no pad slot for slot 4<br>FAIL: door open: partner 4 disabled in the seat aborts<br>FAIL: quick jump-in: partner 2 accelerate on own pad triggers<br>FAIL: quick jump-in: partner 3 brake on own pad triggers<br>FAIL: quick jump-in: player 1 accelerate does not trigger partner 2<br>FAIL: target controls-disabled: partner 4 disabled is seen<br>FAIL: target controls-disabled: player 1 disabled does not affect partner 2<br>FAIL: leave car: partner 2 holding accelerate waits<br>FAIL: enter car restore: partner 4 disabled waits<br>party pad tests: 13 failure(s) |
+| REVC-53 quick jump-in brake branch removed | wii_party_pad_test | exit=1 \| FAIL: quick jump-in: partner 3 brake on own pad triggers<br>party pad tests: 1 failure(s) |
+| REVC-53 quick jump-in driverSeatEmpty check removed | wii_party_pad_test | exit=1 \| FAIL: quick jump-in: occupied driver seat does not trigger<br>party pad tests: 1 failure(s) |
+| REVC-53 door-open ignores seated player controls | wii_party_pad_test | exit=1 \| FAIL: door open: partner 4 disabled in the seat aborts<br>party pad tests: 1 failure(s) |
+| REVC-53 target controls always false | wii_party_pad_test | exit=1 \| FAIL: target controls-disabled: partner 4 disabled is seen<br>FAIL: target controls-disabled: player 1 disabled is seen<br>party pad tests: 2 failure(s) |
+| REVC-53 leave-car ignores accelerate | wii_party_pad_test | exit=1 \| FAIL: leave car: partner 3 without accelerate exits<br>FAIL: leave car: player 1 disabled pad has no accelerate, exits<br>party pad tests: 2 failure(s) |
+| REVC-53 enter-car ignores controls disabled | wii_party_pad_test | exit=1 \| FAIL: enter car restore: partner 2 enabled restores<br>party pad tests: 1 failure(s) |
+| REVC-53 player info slot ignores vehicle occupant | wii_party_pad_test | exit=1 \| FAIL: player info slot: NPC uses player in vehicle<br>party pad tests: 1 failure(s) |
+| REVC-53 first player slot always -1 | wii_party_pad_test | exit=1 \| FAIL: first player slot: finds partner 2 in slot 2<br>party pad tests: 1 failure(s) |
+| REVC-54 downed partner mode ownership ignored | wii_death_arrest_test | exit=1 \| FAIL: downed partner: past 4 s the mode's revive still owns the body<br>FAIL: downed partner: the mode's revive owns the body however late the frame is<br>death/arrest tests: 2 failure(s) |
+| REVC-54 arrested player counted as reviver | wii_death_arrest_test | exit=1 \| FAIL: reviver: an arrested player cannot revive<br>death/arrest tests: 1 failure(s) |
+| REVC-54 downed player counted as competitor | wii_death_arrest_test | exit=1 \| FAIL: competitor: a dead player does not compete<br>FAIL: competitor: an arrested player does not compete<br>FAIL: competitor: a dead and arrested player does not compete<br>death/arrest tests: 3 failure(s) |
+| REVC-54 KothLeadDown ignores arrest | wii_death_arrest_test | exit=1 \| FAIL: koth lead: arrested player 1 is protected<br>death/arrest tests: 1 failure(s) |
+| REVC-54 hold ignores eligibility at press start | wii_arm_gesture_test | exit=1 \| FAIL: traffic: brake pressed while moving is spent at once<br>FAIL: traffic: the same brake press does not become valid when the car stops<br>FAIL: traffic: a brake held at a red light does not arm the football<br>FAIL: mid-hold: car moving again spends the press<br>FAIL: mid-hold: re-stopping while still holding does not arm<br>arm gesture tests: 5 failure(s) |
+| REVC-54 ArmHoldEligible ignores parked | wii_arm_gesture_test | exit=1 \| FAIL: eligible: car still moving<br>arm gesture tests: 1 failure(s) |
+| REVC-54 ArmTapEligible ignores at-rest | wii_arm_gesture_test | exit=1 \| FAIL: tap eligible: running<br>arm gesture tests: 1 failure(s) |
+| REVC-54 ArmTapEligible ignores on-foot | wii_arm_gesture_test | exit=1 \| FAIL: tap eligible: in a vehicle<br>arm gesture tests: 1 failure(s) |
+| REVC-54 arrested-passenger car never released | wii_death_arrest_test | exit=1 \| FAIL: arrested passenger: the other player keeps the car<br>death/arrest tests: 1 failure(s) |
+
+Test-gap reported: before this pass the REVC-52 host test passed with the centre
+exception and frozen-pad fixes removed (they had no helper or assertion), and
+the REVC-50..53 tests print failure counts that the mutation runs now exercise
+per rule.  The new REVC-54 tests were also written first against the old
+behaviour and failed:
+`death/arrest tests: 5 failure(s)` (exit=1) and
+`arm gesture tests: 5 failure(s)` (exit=1) before the helpers were fixed.
+
+### Cross-check of the REVC-50..53 records
+
+Checked against the current tree and the logs in
+`dolphin-profile-revc27/Logs`:
+- **Hashes:** `input-script-dance-off-hits.txt` SHA256 matches `B1CC33D...2FE829`;
+  `input-script-dance-off-city.txt` matches `0E532DAC...36A4645E`.
+  The SD originals were restored and verified: `input-script.txt` 1088 bytes
+  `37F041C2...864F49`, `autotest.txt` 5 bytes `4 400`
+  `BA4D8182...EE2CE1`.
+- **REVC-50 log counts:** `dolphin-revc50-final1.log` has 1 each of
+  `dance-off, 66 hits`, `dance-off prompts jump=94 duck=94 nod=108`,
+  `player 1 has won 1 mode(s)`, `dance-off to player 1, +$1132`,
+  `dance-off off (over)`; 0 `Invalid read`/`Invalid write`/`PANIC`.  Matches
+  the record.
+- **REVC-51 log counts:** `dolphin-revc51-final1/2.log` both have
+  `dance-off, 61 hits`, `+$1122`, clear 0/0, end 4/4, refill 4/4;
+  `finalcity1.log` has the recorded 9/14 -> 8/13, cleared 1/1, 2 hits,
+  +$1004, end 8/14, refill 8/13; `finalkoth1.log` has 9/18 clear 0/0 and
+  `+$1000 (89990 ms held)`; `derbymenu1.log` has 13/17 clear 0/0 and four
+  Bangers kept.  All 0 `Invalid read/write`, 0 `PANIC`.  Matches.
+- **REVC-52 log counts:** `before-garage.log` has 3 resprays, 3 `froze player
+  1`, 0 `froze player 2`; `after-garage1.log` has 1 respray, 0 `froze player
+  1`, 1 `froze player 2`, 1 release.  Matches.
+- **REVC-53 log counts:** the four logs have quick jump-in counts 0, 1, 1, 0
+  with `player=2` on the two 1s; all 0 `Invalid read/write`, 0 `PANIC`.
+  Matches.
+- **Mismatches found and fixed:** (a) the stale "arrest path still ends the
+  hill" line (above); (b) source line numbers in both docs had shifted due to
+  later edits and the REVC-54 additions -- updated here and in
+  `DOLPHIN-DEBUGGING.md`: `CoopModes.cpp` arena seams 1225/1314/1327/1336 ->
+  1229/1318/1331/1340, arena start callers and end callers listed in
+  DOLPHIN-DEBUGGING.md refreshed, `CCoopModes::Update` call 8913 -> 8988,
+  `kArenaRefillLogMs` 1185 -> 1189, `Init` reset 8894 -> 8969; `Garages.cpp`
+  `IsPlayerOutsideGarage` 1436 -> 1438, `IsPlayerEntirelyInsideGarage`
+  2733 -> 2735, `CenterCarInGarage` 2361 -> 2363, bomb-shop freeze 679 -> 680,
+  plus the new `GarageCentreException`/`GarageFrozenPadSlot` seams; `WiiPad.cpp`
+  parser 2936-2939 -> 2941-2948, step kinds 3009-3021 -> 3023-3045, `ApplyWarp`
+  3072 -> 3095, dispatch 3178-3193 -> 3201-3238; (c) historical host-test
+  counts (seven/eight/nine/ten in REVC-50..53) are what those commits had;
+  HEAD at REVC-54 has twelve, all passing.
+
+### Host tests at REVC-54
+
+Built with `g++ -std=c++17 -Wall -Wextra -I src/core` (and `-I src/wii-port`
+for the memguard test), all twelve exit 0:
+
+```
+wii_rc_result_test : exit=0 :
+wii_pitch_spot_test : exit=0 :
+wii_venue_search_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_memguard_test : exit=0
+```
+
+### Hidden Dolphin evidence (REVC-54)
+
+New debug-only input-script steps in `src/wii-port/WiiPad.cpp`: `down <ms>
+<player>` (calls the engine's `SetDie()` once) and `arrest <ms> <player>` (sets
+`PED_ARRESTED` once); `input-script-coop-koth-down.txt` (SHA256
+`2C7720B1832840E925FE7C18BFD14B522AC7D9A34446F65891F44277E5227D4C`) is the
+existing King of the Hill menu route plus partner 2 down at 45 s, player 1
+down at 55 s, partner 2 arrested at 63 s and player 1 arrested at 73 s, with
+`autotest.txt` = `4 100`.
+
+Commands (hidden, muted private profile `dolphin-profile-revc27`,
+`DSP.Backend=No Audio Output`, `DSP.Muted=True`, `DSP.Volume=0`,
+`Interface.ConfirmStop=False`, `WiiSDCardPath=F:/opencode_tmp/reVC-sd-39.img`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc54-run.ps1 -Name before-koth-down -MaxSeconds 240 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc54-work/reVC-before.elf
+name=before-koth-down killed=False exitCode=0 elapsed=70.3s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc54-before-koth-down.log bytes=1647198
+
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc54-run.ps1 -Name after-koth-down -MaxSeconds 240 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+name=after-koth-down killed=False exitCode=0 elapsed=85.8s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc54-after-koth-down.log bytes=1645150
+```
+
+Before (REVC-53 code plus the debug down/arrest steps; banner
+`dol 7df4f27e1ced468eb56b74e9bea32c5754f31c2c-dirty   built Dec 24 2026 18:41:37 UTC`):
+
+```
+42:41:619 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill on at -1524 -1135
+42:49:577 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 26 (player 2) down at t=45011
+42:51:732 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (wasted)
+42:51:734 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+42:54:969 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 27 (player 1) down at t=55004
+42:57:176 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+42:59:285 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 28 (player 2) arrested at t=63012
+43:01:486 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (busted)
+43:01:487 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+43:04:722 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 29 (player 1) arrested at t=73006
+43:07:006 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+43:16:474 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 100 s played, quitting
+```
+
+Counts: `session off` 0, `out (wasted)` 1, `out (busted)` 1,
+`out (king of the hill)` 0, `player 1 back` 2, `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, exit 0.
+
+After (commit `f834684d`, banner
+`dol f834684d6e55d444727d1f0bb36f9738a2472408   built Dec 24 2026 18:52:33 UTC`):
+
+```
+53:45:863 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill on at -1524 -1135
+53:55:222 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 26 (player 2) down at t=45013
+53:58:246 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (king of the hill)
+53:58:258 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+54:01:849 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 27 (player 1) down at t=55007
+54:04:052 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+54:06:064 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 28 (player 2) arrested at t=63014
+54:08:108 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (king of the hill)
+54:08:116 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+54:11:258 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 29 (player 1) arrested at t=73007
+54:13:525 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: king of the hill player 1 back
+54:25:176 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 100 s played, quitting
+```
+
+Counts: `session off` 0, `out (wasted)` 0, `out (busted)` 0,
+`out (king of the hill)` 2, `player 1 back` 2, `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, `CoreTiming.*assert` 0, exit 0.
+A second run of the city dance-off gesture (`dolphin-revc54-gesture-dance.log`,
+banner `f834684d`) confirmed the settled-party tap rule still arms the
+dance-off (`WII coop: dance-off on` at `57:38:522`, `arena cleared cars=1
+peds=0`, 0 `Invalid read/write`, exit 0).
+
+### Release identity at REVC-54
+
+Built from code commit `f834684d6e55d444727d1f0bb36f9738a2472408` with
+`REVC_WII_MEMSET_GUARD:BOOL=OFF` (0 `__wrap_` symbols, no "WII memguard"
+string), `cmake --build build-wii-release -j4`.  Gate output
+(`python revc44-release-gate.py build-wii-release/src/reVC.elf
+build-wii-release`):
+
+```
+file build-wii-release/src/reVC.elf bytes 37425624
+raw sha256 281b30a60ed12bd941e2ee8030364c37837ff57303ab11cf813b43b6e50097d4
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4675624 memsz=4675624 flags=5
+PT_LOAD[2] off=4691776 vaddr=0x80479740 filesz=760784 memsz=760784 flags=6
+PT_LOAD[3] off=13072 vaddr=0x80533310 filesz=0 memsz=3948224 flags=6
+loadable bytes 5436408
+raw loadable sha256 27fc5466c2228a6b70db81df305f388568c4cc7224bb62297aacdd695a9d6759
+stamp 'Dec 24 2026 18:52:33 UTC' git sha 'f834684d6e55d444727d1f0bb36f9738a2472408'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 18:52:33 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of 'f834684d6e55d444727d1f0bb36f9738a2472408' -> NUL bytes
+normalized loadable sha256 cb703e3293d8c6f0183c566ee9478c3b2ae1bdcfa3a78dc061559a234014ccd1
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,436,688 bytes, MD5
+`0B169966FCB6726D4984588D3DFDF3D7`, SHA256
+`CC9829F8E712B6229CB5B64114150F4BBFD1385BB85166D98CED0C247DCC9545`.
+The SD card's `input-script.txt` and `autotest.txt` were restored and verified
+to the originals (above).
+
 ## Not covered
 
-The 159 `IsPlayer()` occurrences in `Ped.cpp` / `PedAI.cpp`, the garage checks
-and the car-entry callbacks/seat entry were audited in REVC-52 and REVC-53
-(tables above).  Still not covered: death/arrest flow, `pedtype.dat`
-relationships for PLAYER2-4 (the data isn't in the repo), replay playback of a
-recorded partner, and anything that needs hardware: Wii frame cost, the librw
-async-present and skin-ring changes, whether VRes survives a remote
-reconnecting.
+The death/arrest flow was audited in REVC-54 (table above).  The 159
+`IsPlayer()` occurrences in `Ped.cpp` / `PedAI.cpp`, the garage checks and the
+car-entry callbacks/seat entry were audited in REVC-52 and REVC-53 (tables
+above).  Still not covered: `pedtype.dat` relationships for PLAYER2-4 (the data
+isn't in the repo), replay playback of a recorded partner, and anything that
+needs hardware: Wii frame cost, the librw async-present and skin-ring changes,
+whether VRes survives a remote reconnecting.
 
 ### The Dolphin route, and what it needs
 
