@@ -5527,6 +5527,97 @@ spawn/cheat surface (still no documented Wii route, harness-only); other
 garage types with a burning bike. Full details and all hashes in
 `docs/REVC-75-CBIKE-RELEASE-PATHS.md`.
 
+## REVC-76: sweep of the REVC-75 burning-vehicle fire-timer defect class, remaining `CBike` garage runs and `CBoat` timer fix
+
+**One real analogous release-affecting defect found and fixed; release
+rebuilt.** `CBoat` keeps its fire blow-up timer in `m_fDamage`; unlike
+`CAutomobile` and `CBike`, whose `ProcessControl` `else` branches zero their
+timer, `CBoat::ProcessControl` never reset `m_fDamage` once a boat was
+healed, extinguished or wrecked. `CVehicle::ExtinguishCarFire` only handled
+`IsCar()`, so it left both a bike's `bIsOnFire`/`m_fFireBlowUpTimer` and a
+boat's `m_fDamage` stale. Pre-fix diagnostic run
+`revc76-boat-extinguish-prefix4` (log 1,210,419 B, 12,833 lines, SHA256
+`b56f1548803572dcf423163644f4b3f5792eb1cb4cbbb661cb5cbdc14f1410fb`) showed
+`extinguish hp 185->300 ftimer 3504->3504`; re-damaging the boat to 150 HP
+exploded it at `t=18582` (1.57 s later, `ftimer=5006`) instead of after 5 s.
+Fix commit `5dc93979f9e789aeeccf44ba9a72cfbef4194ce6` (parent `6ee1224a`,
+4 files, +97/-0: `src/vehicles/Boat.cpp` +7, `src/vehicles/Vehicle.cpp`
++10, `tests/wii_garage_metric_test.cpp` +68,
+`tests/wii_garage_party_test.cpp` +12) clears the bike flag/timer and boat
+`m_fDamage` in `ExtinguishCarFire` and resets `m_fDamage` in
+`CBoat::ProcessControl` when `m_fHealth >= 250.0f || GetStatus() ==
+STATUS_WRECKED` before the burning block. On the fixed diagnostic ELF
+(`4642324E...`) the same script showed `extinguish hp 185->300 ftimer
+3504->0`, the timer re-accumulating from 0, and the wreck at `t=22086`
+(5.07 s after re-damage). Host checks add an exhaustive 2x2 truth table for
+`GarageFireTimerOwnerFor` and source pins for the respray
+`GS_CLOSING`/`GS_FULLYCLOSED` car+bike paths, all three `ExtinguishCarFire`
+branches and the boat reset; a 27-mutant audit killed 26 (the survivor is
+equivalent: `if(isBike && !isCar)` after the car early return).
+
+**Burning `CBike` garage sweep and soak.** Pre-fix (REVC-75 diagnostic ELF
+`e7037a74`) and post-fix (final diagnostic ELF `4642324E`) runs covered a
+burning Faggio (192) into the Ocean Beach respray (`g4`), a burning Freeway
+(193) into respray index 2, and a burning PCJ600 (191) into bomb shop index
+9. Both respray garages cleared the fire timer to 0 through `GS_CLOSING`,
+ran `Fix()` and repaired the bike to `hp=1000 fire=0 ws=0,0` for $100 with
+no `BlowUpCar` (`revc76-diag-burn-g4-faggio` SHA256
+`6c431316...94a23b8`, `revc76-diag-burn-idx2-freeway` SHA256
+`39a3096c...cab0ae6`). The bomb shop exploded the bike at `t=18002` with
+`ftimer=5005` in both builds, expected stock behaviour since the bomb shop
+does not repair and clears neither car nor bike timers. A 4-player 280 s
+mixed soak on the fixed diagnostic ELF (`revc76-diag-soak280`, log
+2,900,873 B, SHA256 `e2ae8ecc...639212`) kept 527/527 alive probes at
+`status=0 hp=978..1000 fire=0 ws=0,0`, 20/20 `seek` legs arrived, no diag
+events, no fault markers, `WII autotest: 280 s played, quitting`.
+
+**Release rebuilt from the fix commit (`5dc93979`).** Build log
+`revc76-build-final.log` 1,272 B SHA256
+`c638088b105c2032d798348b30bd98599c03c9cfec42d300880a06a7a3371b41`.
+New ELF `build-wii-release/src/reVC.elf`: **37,517,428 B**, MD5
+`770AAE2254FF93B21B14BD52368D78B1`, SHA256
+`5c78a8b6a0c8a4bc7e7e21c786dc43c3f0602c128e79d94b7925f06da9570897`; DOL
+`build-wii-release/src/reVC.dol`: **5,453,008 B**, MD5
+`312C73CF28774E79B669FE7C1C5558FC`, SHA256
+`1647ed6344203193744bd280d1dfc23760c6e71e21e061c26b2407982c3d7185`.
+Gate `revc76-release-gate.txt` 1,021 B, SHA256
+`5f72ab98516bbefea3a39c9059e4f188c28b9411e50b6ecc395d231d811647f8`,
+stamp `'Dec 25 2026 15:58:59 UTC'`, git SHA
+`5dc93979f9e789aeeccf44ba9a72cfbef4194ce6`, normalized loadable SHA256
+`cefc9e286895da112fde5040eed79afccd21e50a22b02c85e539cc214e2d51dd`
+(ELF +740 B, DOL +192 B, loadable +192 B vs REVC-75). All 13 release gates
+pass on the new ELF (`killed=False exitCode=0`, 0 fault markers, expected
+autotest quit, `Shutdown complete`): HD replay 800,008 B/8 slots/475 frames
+plus quicksave load; garage respray on player 2; hideout types 16/17/18/25
+open/full; KOTH, RC race (baseline timing/no racer, and driven player 3
++$1000), dance-off 64 hits/+$1128, smuggling delivered via drops 1/2/3,
+cops & robbers case delivered, and Cop Shift on/siren off/wall back. The Cop
+Shift run had no takedown catch this time (case open/lost (leash) cycles; the
+chase stalled at `d=115.8` until the siren key), the known timing variance
+recorded in REVC-49/REVC-71; clean on-ground spawn and no `-nan` or
+`player 1 was moved`. Full log hashes and outcome lines are in
+`docs/REVC-76-FIRE-TIMER-SWEEP.md`.
+
+**Host tests, SD and cleanup.** All 23 host tests exit 0,
+`count 23 failed 0` (`revc76-tests-output.txt` 2,650 B, SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f`; no 24th
+test file). SD restored through `revc73-restore-sd.py` and verified with
+`revc58-check-sd.py`: `/APPS/REVC/input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`;
+`/APPS/REVC/autotest.txt` 5 B
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+No Dolphin process remained on `dolphin-profile-revc27`; all 25
+`dolphin-revc56-revc76-*.log` files (37,319,089 B) were removed after
+extracting `revc76-log-manifest.txt` (evidence lines in
+`revc76-evidence.txt`). Not covered: real Wii hardware/audio; property
+purchase / `CHANGE_GARAGE_TYPE` / `main.scm`; arbitrary off-map terrain;
+boat models other than harness model 182 or gameplay/cutscene callers of
+`ExtinguishCarFire` (boat tested through the diagnostic op calling it
+directly); runtime `ExtinguishCarFire` on a bike (source-pinned only);
+normal release `CBike` spawn/cheat surface (harness-only); other garage
+types with a burning bike. Full details and all hashes in
+`docs/REVC-76-FIRE-TIMER-SWEEP.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
