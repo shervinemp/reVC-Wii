@@ -4475,6 +4475,147 @@ save/load and quicksave/load, SD inputs restored to the expected hashes.
 - The 5 EQUIVALENT mutants are redundant guards by proof, so relaxing or
   removing them is intentionally not done (they document the domain).
 
+## REVC-65: call-site audit of the pure party headers
+
+**Result:** every call site in `src/` of `PartyPed.h`, `GarageParty.h`,
+`PartyFight.h`, `PartyWorld.h`, `PartyVehicle.h` and `PartyReplay.h` was
+audited: **9 files, 38 engine call sites** (plus the party helpers beside
+them).  **Two real call-site defects were found and fixed, both in
+`src/control/Garages.cpp`**, and one missing pure rule
+(`GaragePartyStrictlyWithin`) was extracted into `src/core/GarageParty.h`
+with a new host test `tests/wii_garage_hideout_test.cpp` (commit
+`f772c771`).  All **20** host tests pass, the release was rebuilt from
+`f772c771`, and a hidden muted Dolphin garage rehearsal exited 0 with 0 fault
+markers; the SD inputs were restored and verified.  The full per-site table is
+in `docs/REVC-65-CALLSITE-AUDIT.md`.
+
+### The two defects fixed in `Garages.cpp`
+
+1. **Hideout `GS_FULLYCLOSED` used door distance for the party vehicle while
+   the outer radius test used rectangle distance.**  `PartyGarageMembers(...,
+   false)` gives `CalcDistToGarageRectangleSquared` for the 2.8 m / 10 m open
+   test, but `PartyGarageVehicles(this, hideoutVehicles, true)` gave
+   `CalcSmallestDistToGarageDoorSquared` and then rejected the nearest vehicle
+   when its door distance exceeded 10 m.  A party car inside/next to the
+   garage rectangle could pass the outer test but make the inner `partyVeh`
+   nil, so with a full garage the "no room" message branch was skipped and
+   `RestoreCarsForThisHideout` opened the garage instead.  Single-player could
+   hit this too (stock only tested `FindPlayerVehicle()` after the outer test).
+   Fixed by making `PartyGarageVehicles` always use the rectangle metric
+   (removed the unused `toDoor` flag); `CarAtTheDoor` still uses the door
+   distance where it actually needs the collector's door.
+2. **Hideout `GS_FULLYCLOSED` opening boundary was inclusive; stock was
+   strict.**  The stock open test is `distance < SQR(radius)`, while the stock
+   close tests are `distance > SQR(radius)` and map to the inclusive
+   `GaragePartyWithin`.  REVC-61 used the inclusive rule for both, opening the
+   hideout garage at exactly 2.8 m (on foot) or 10 m (in car) where stock did
+   not.  Added `GaragePartyStrictlyWithin` (same per-seat radii, null/count
+   clamps and negative/NaN guards, strict `<` match; zero radius matches
+   nobody) and used it for the outer open test and `onFootAtDoor`.  All close
+   checks keep the inclusive rule.
+
+Before/after boundary check in the new `tests/wii_garage_hideout_test.cpp`:
+at distanceSq 100 / radiusSq 100 and 225 / 225 the inclusive rule matches and
+the strict rule does not; a mutation back to the inclusive caller would fail
+the strict boundary assertions (the test output is `garage hideout tests: all
+passed`, and the pre-fix call site had no strict rule at all).
+
+### Call sites audited (line numbers at `f772c771`)
+
+| File | Sites | Finding |
+|---|---|---|
+| `src/control/Garages.cpp` | driver slot 50-62; places 86-109; members 114-138; vehicles 143-157; door 161-175; collector 969-976; hideout `GS_OPENED` 1225-1252; hideout `GS_FULLYCLOSED` 1266-1298; `IsPlayerOutsideGarage` 1563-1568; `CarAtTheDoor` 1624-1640; `IsPlayerEntirelyInsideGarage` 2868-2872; pad/centre 482-587/656-776/2495-2500 | **2 fixed** (strict open boundary; rectangle vehicle metric).  Everything else correct: present-only arrays, slot loops `NUMPLAYERS`, on-foot/in-car radius selection, collector Chebyshev `toCentre` matching stock `Abs(x)+Abs(y)`, close checks inclusive matching stock `>`, driver-first `GarageWorkingPlayerSlot`, pad map 0/2/3/4 and centre exception fallback. |
+| `src/control/Replay.cpp` | 606, 610, 1073, 1085-1096 | Correct: `PartyReplayPedTypeIsPlayer` covers PLAYER1..4 (0..3); partner headers build `CPlayerPed` with own pedtype/fear flags, move-anim and visibility checks cover all four; non-player pedtypes stay `CCivilianPed`.  Single-player unchanged. |
+| `src/core/PlayerInfo.cpp` | 441-465 | Correct: `Process` is called only for slot 0 (`World.cpp:2102`), loop updates counters for slots 0..3 once per 32 frames; vehicle/upside-down conditions, reset and `>6` ignition match stock; each slot reads its own ped/vehicle; no double update. |
+| `src/core/Streaming.cpp` | 3350-3362 | Correct: per-entity `onSurface[4]`, nil peds false, all four `m_pCurSurface` checked against `e`; rule count clamps. |
+| `src/core/World.cpp` | 1545-1558 | Correct: `CCoop::GetPlayerIndex(ent)` maps any present player ped to 0..3 and keeps it (`Remove`) instead of deleting; non-player peds still `CPopulation::RemovePed`. |
+| `src/peds/CopPed.cpp` | 286-301 | Correct: all four slots, nil/not-in-vehicle/nil-vehicle skipped, slot valid, `IsCar()`/`IsAlarmOn()`/20 m strict `<` rule match stock; wanted goes to player 1 and loop breaks. |
+| `src/peds/PedAI.cpp` | `PartyAttackPlayerSlot` 68-84; `ReactToPointGun` 2219-2226; `ReactToAttack` 2321-2322; `RegisterThreatWithGangPeds` 5492-5501 | Correct: leader checks equivalent to stock for one player and cover partner leaders; attack slot picks player ped, else player driver, else first player passenger (`m_nNumMaxPassengers <= 8` array bound), matching stock single-player; `PartyThreatIgnored` arguments in order, `attackerIsPlayerPed` only for player peds, leader first. |
+| `src/peds/PedFight.cpp` | 2137-2150, 3517-3521, 3555-3559 | Correct: player objective matches only that player, NPC/nil objective accepts any candidate as stock; melee-list cleanup now compares the collider's objective against the same player objective. |
+| `src/vehicles/Automobile.cpp` | 4482-4498, 5477-5492 | Correct: law-ram attacker slot is player 1's vehicle (any seat) or player driver, matching `IsPartyVehicle`; flags map exactly to stock (law, not abandoned, `>=` speed and `> 0.1f`); alarm loop matches `CopPed.cpp` and stock 20 m strict test.  Single-player unchanged. |
+
+### Host tests at REVC-65 (20: the 19 existing plus the new one)
+
+Run with the same MSYS bash loop (output stored in
+`revc65-tests-output.txt`): all 20 exit 0, `wii_garage_hideout_test : exit=0 :
+garage hideout tests: all passed`, `wii_speaker_test` 227 checks / 0
+failures, **`count 20 failed 0`**.
+
+### Release identity at REVC-65
+
+Built from code commit `f772c771e01968f99f45fe400149d08d57f3415d` with
+`/usr/bin/cmake --build build-wii-release --target reVC -j4` in MSYS bash
+(`REVC_WII_MEMSET_GUARD=OFF`).  Exact `revc44-release-gate.py` output:
+
+```
+file build-wii-release/src/reVC.elf bytes 37484864
+raw sha256 c087fc216aea847b4ff33a08193fc0e9d84740737f8bf3db1f2399ee0701f7f9
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4683468 memsz=4683468 flags=5
+PT_LOAD[2] off=4699616 vaddr=0x8047b5e0 filesz=763280 memsz=763280 flags=6
+PT_LOAD[3] off=23408 vaddr=0x80535b70 filesz=0 memsz=3949760 flags=6
+loadable bytes 5446748
+raw loadable sha256 d731aec4fc2b474f0e0b9d0b974278b546c542fdcd084a670ed77d5b3a9a0393
+stamp 'Dec 25 2026 05:43:45 UTC' git sha 'f772c771e01968f99f45fe400149d08d57f3415d'
+normalizing stamp: 1 occurrence(s) of 'Dec 25 2026 05:43:45 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of 'f772c771e01968f99f45fe400149d08d57f3415d' -> NUL bytes
+normalized loadable sha256 ef9fee54530c40dbdec11b3bf0bb3d197c1a8a2582ac14c238b3e642816c3dc3
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+- ELF `build-wii-release/src/reVC.elf`: **37,484,864 bytes**, MD5
+  `30BD97EFFE40BA232D1B05590835614E`, SHA256
+  `c087fc216aea847b4ff33a08193fc0e9d84740737f8bf3db1f2399ee0701f7f9`.
+- DOL `build-wii-release/src/reVC.dol`: **5,447,056 bytes**, MD5
+  `FCE6F9B25DE6ABEF604749410CDEB95E`, SHA256
+  `259396893465bcfaa6df2bcb0c40ae708ffed7c25e34f68cb65691af8f4cc1ef`.
+- Delta vs REVC-64 baseline (ELF 37,485,240 B MD5
+  `8B2BE99ADE547C22BDD47C385320C87D`, DOL 5,447,184 B MD5
+  `576DBD3A74D27BAEAEE50E096EBC4A56`): ELF **-376 bytes**, DOL **-128 bytes**.
+
+### Hidden muted Dolphin evidence (REVC-65)
+
+Ran the garage-driver rehearsal (`revc61-garage-passenger.txt`, 1,088 B
+SHA256 `b8c2ac164eb4b053ab299be24ae406646d366f5b3d17bb2c21bdcdf48752e1c6`;
+`autotest.txt` `4 120`, SHA256
+`e1535c1a203faa34b7b22bdc93ff4e27687c16ed9b8ee32823cc8279d81992ac`) with:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc65-callsite-garage' -MaxSeconds 240 -Elf 'C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf'
+```
+
+Runner: `name=revc65-callsite-garage killed=False exitCode=0 elapsed=81.8s`.
+Log:
+`C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc65-callsite-garage.log`,
+1,401,221 bytes, 13,850 lines, SHA256
+`67C18E21F26C60CF4A145F5676C68B3260D400281BC3426264B285EC5D616195`.
+Key lines: respray on player 2's car (line 9055), froze player 2's controls
+(9057), garage released controls (10464), autotest 120 s quitting (14720),
+Shutdown complete (14955).  Fault markers all 0 (`Invalid read`, `Invalid
+write`, `VK_ERROR_DEVICE_LOST`, `HLE_OS.cpp.*PANIC`, `CoreTiming.*assert`).
+No Dolphin process on the `dolphin-profile-revc27` profile was left running.
+
+The SD image was restored and verified with `revc58-check-sd.py`:
+
+```
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### Not covered by REVC-65
+
+- The Dolphin rehearsal drove the Pay'n'Spray garage path, not the hideout
+  `GS_FULLYCLOSED` opening/full-garage path specifically; those two fixes are
+  compiled into the release and the strict rule is covered by the new host
+  test, while the call sites were audited statically.
+- Hardware-only checks remain blocked: real Wii frame cost, Wiimote speaker,
+  VRes/remote reconnection and four physical controllers.
+- Non-call-site player-1-only reads in these files remain as classified by
+  design in REVC-61/62/63 (shared camera/HUD/wallet/wanted/save, missions,
+  replay).
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
