@@ -106,6 +106,20 @@ main()
 	Check(src.find("WII hideout: garage type=%d open") != std::string::npos,
 	      "GS_FULLYCLOSED logs the hideout open branch");
 
+	// REVC-75: respray GS_CLOSING clears the fire blow-up timer for both cars
+	// and bikes through the pure GarageFireTimerOwnerFor rule.
+	const std::string respray = Slice(src, "case GARAGE_RESPRAY:",
+	                                  "case GARAGE_BOMBSHOP1:",
+	                                  "respray state machine");
+	Check(respray.find("GarageFireTimerOwnerFor") != std::string::npos,
+	      "respray GS_CLOSING selects the fire timer owner with the shared rule");
+	Check(respray.find("((CAutomobile*)working)->m_fFireBlowUpTimer = 0.0f;") !=
+	      std::string::npos,
+	      "respray GS_CLOSING clears the car fire timer");
+	Check(respray.find("((CBike*)working)->m_fFireBlowUpTimer = 0.0f;") !=
+	      std::string::npos,
+	      "respray GS_CLOSING clears the bike fire timer");
+
 	// CarAtTheDoor still looks at the collector's door, not the rectangle.
 	const std::string atdoor = Slice(src, "CVehicle* CGarage::CarAtTheDoor()",
 	                                 "bool CGarage::EveryoneOutsideGarage()",

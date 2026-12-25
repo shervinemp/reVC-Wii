@@ -251,4 +251,27 @@ GaragePartyClearsDoor(const bool *clearance, int count)
 	return false;
 }
 
+// Which vehicle's fire blow-up timer the respray garage clears while its door
+// is closing (REVC-75).  Cars and bikes keep separate m_fFireBlowUpTimer
+// fields; GS_CLOSING only cleared the car one (the original cast to
+// CAutomobile was wrong for a CBike, and the FIX_BUGS narrowing skipped bikes
+// entirely), so a burning bike exploded inside the garage while the door was
+// closing, before GS_FULLYCLOSED could repair it.
+enum GarageFireTimerOwner
+{
+	GARAGE_FIRE_TIMER_NONE = 0,
+	GARAGE_FIRE_TIMER_CAR,
+	GARAGE_FIRE_TIMER_BIKE
+};
+
+inline GarageFireTimerOwner
+GarageFireTimerOwnerFor(bool isCar, bool isBike)
+{
+	if(isCar)
+		return GARAGE_FIRE_TIMER_CAR;
+	if(isBike)
+		return GARAGE_FIRE_TIMER_BIKE;
+	return GARAGE_FIRE_TIMER_NONE;
+}
+
 #endif

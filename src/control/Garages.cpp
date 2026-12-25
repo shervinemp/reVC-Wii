@@ -620,11 +620,24 @@ void CGarage::Update()
 			}
 			UpdateDoorsHeight();
 #ifdef FIX_BUGS
-			if (CarToWorkOn() && CarToWorkOn()->IsCar())
+			{
+				CVehicle *working = CarToWorkOn();
+				switch (GarageFireTimerOwnerFor(working != nil && working->IsCar(),
+				                                working != nil && working->IsBike())) {
+				case GARAGE_FIRE_TIMER_CAR:
+					((CAutomobile*)working)->m_fFireBlowUpTimer = 0.0f;
+					break;
+				case GARAGE_FIRE_TIMER_BIKE:
+					((CBike*)working)->m_fFireBlowUpTimer = 0.0f;
+					break;
+				default:
+					break;
+				}
+			}
 #else
 			if (CarToWorkOn())
-#endif
 				((CAutomobile*)(CarToWorkOn()))->m_fFireBlowUpTimer = 0.0f;
+#endif
 			CWorld::CallOffChaseForArea(
 				m_fInfX - DISTANCE_TO_CALL_OFF_CHASE,
 				m_fInfY - DISTANCE_TO_CALL_OFF_CHASE,

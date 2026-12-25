@@ -206,6 +206,18 @@ main()
 		Check(GarageFrozenPadSlot(INT_MAX) == 0, "INT_MAX driver slot falls back to pad 0");
 	}
 
+	// --- the respray garage clears the right fire timer while closing (REVC-75)
+	{
+		Check(GarageFireTimerOwnerFor(true, false) == GARAGE_FIRE_TIMER_CAR,
+			"burning car clears the car fire timer");
+		Check(GarageFireTimerOwnerFor(false, true) == GARAGE_FIRE_TIMER_BIKE,
+			"burning bike clears the bike fire timer");
+		Check(GarageFireTimerOwnerFor(false, false) == GARAGE_FIRE_TIMER_NONE,
+			"non-car non-bike clears no fire timer");
+		Check(GarageFireTimerOwnerFor(true, true) == GARAGE_FIRE_TIMER_CAR,
+			"car wins if both vehicle flags are set");
+	}
+
 	if(failures != 0){
 		std::printf("garage party tests: %d failure(s)\n", failures);
 		return 1;
