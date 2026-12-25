@@ -203,6 +203,29 @@ GaragePartyWithin(const GaragePartyMember *members, int count,
 	return false;
 }
 
+// Same party radius test with a strict upper bound (distanceSq < radiusSq).
+// The stock hideout-garage "open" test used `distance < SQR(radius)`, whereas
+// the close tests used `distance > SQR(radius)` and match GaragePartyWithin's
+// inclusive bound.  Keeping the strict variant separate preserves the exact
+// stock boundary at equality (REVC-65).
+inline bool
+GaragePartyStrictlyWithin(const GaragePartyMember *members, int count,
+                           float onFootRadiusSq, float inCarRadiusSq)
+{
+	if(members == 0 || count <= 0)
+		return false;
+	if(count > 4)
+		count = 4;
+	for(int i = 0; i < count; i++){
+		if(!members[i].present || !(members[i].distanceSq >= 0.0f))
+			continue;
+		const float radiusSq = members[i].inVehicle ? inCarRadiusSq : onFootRadiusSq;
+		if(radiusSq >= 0.0f && members[i].distanceSq < radiusSq)
+			return true;
+	}
+	return false;
+}
+
 // Whether a player needs the rotating garage door non-solid: standing on the
 // door, jumping, falling, or not standing.
 inline bool

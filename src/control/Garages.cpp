@@ -139,8 +139,10 @@ PartyGarageMembers(CGarage *garage, GaragePartyMember *members, bool toCentre)
 }
 
 // One place per present player's vehicle for the garage's vehicle tests.
+// Distances use the garage rectangle, the same metric as PartyGarageMembers,
+// so a vehicle counts for the same radius the party member does.
 static void
-PartyGarageVehicles(CGarage *garage, GaragePartyVehicle *vehicles, bool toDoor)
+PartyGarageVehicles(CGarage *garage, GaragePartyVehicle *vehicles)
 {
 	for (int i = 0; i < NUMPLAYERS; i++) {
 		CPlayerPed *ped = CWorld::Players[i].m_pPed;
@@ -150,10 +152,7 @@ PartyGarageVehicles(CGarage *garage, GaragePartyVehicle *vehicles, bool toDoor)
 			continue;
 		vehicles[i].inVehicle = true;
 		CVector pos = ped->m_pMyVehicle->GetPosition();
-		if (toDoor)
-			vehicles[i].distanceSq = garage->CalcSmallestDistToGarageDoorSquared(pos.x, pos.y);
-		else
-			vehicles[i].distanceSq = garage->CalcDistToGarageRectangleSquared(pos.x, pos.y);
+		vehicles[i].distanceSq = garage->CalcDistToGarageRectangleSquared(pos.x, pos.y);
 	}
 }
 
@@ -1225,7 +1224,7 @@ void CGarage::Update()
 			GaragePartyMember hideoutMembers[NUMPLAYERS];
 			PartyGarageMembers(this, hideoutMembers, false);
 			GaragePartyVehicle hideoutVehicles[NUMPLAYERS];
-			PartyGarageVehicles(this, hideoutVehicles, false);
+			PartyGarageVehicles(this, hideoutVehicles);
 			int vehSlot = GarageNearestVehicleSlot(hideoutVehicles, NUMPLAYERS);
 			if (vehSlot >= 0 && hideoutVehicles[vehSlot].distanceSq >
 					SQR(DISTANCE_TO_CLOSE_HIDEOUT_GARAGE_IN_CAR))
@@ -1267,16 +1266,18 @@ void CGarage::Update()
 		{
 			GaragePartyMember hideoutMembers[NUMPLAYERS];
 			PartyGarageMembers(this, hideoutMembers, false);
-			if (GaragePartyWithin(hideoutMembers, NUMPLAYERS,
+			// The stock opening test is `distance < SQR(radius)` (strict), not
+			// the inclusive test the closing checks use (REVC-65).
+			if (GaragePartyStrictlyWithin(hideoutMembers, NUMPLAYERS,
 					SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_ON_FOOT),
 					SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_IN_CAR))) {
 				// A player on foot at the door always opens the garage (to take a
 				// car out); the "no room" message is only for a player driving up
 				// when nobody is on foot at the door.
-				bool onFootAtDoor = GaragePartyWithin(hideoutMembers, NUMPLAYERS,
+				bool onFootAtDoor = GaragePartyStrictlyWithin(hideoutMembers, NUMPLAYERS,
 					SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_ON_FOOT), -1.0f);
 				GaragePartyVehicle hideoutVehicles[NUMPLAYERS];
-				PartyGarageVehicles(this, hideoutVehicles, true);
+				PartyGarageVehicles(this, hideoutVehicles);
 				int vehSlot = GarageNearestVehicleSlot(hideoutVehicles, NUMPLAYERS);
 				if (vehSlot >= 0 && hideoutVehicles[vehSlot].distanceSq >
 						SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_IN_CAR))
