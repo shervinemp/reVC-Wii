@@ -4616,6 +4616,51 @@ input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8
   design in REVC-61/62/63 (shared camera/HUD/wallet/wanted/save, missions,
   replay).
 
+## REVC-66: post-unit sweep of REVC-65
+
+**Result: no source defect found.**  The sweep mutated `GaragePartyStrictlyWithin`
+(22 single-condition mutants: 16 killed, 6 equivalent proved exhaustively, 0
+unexplained survivors) and the two changed `Garages.cpp` invariants (4 call-site
+mutants: 4 killed).  One host-test gap was closed: clamping the count to 3 instead of
+4 survived because the new hideout test did not include a present player in slot 4;
+two slot-4 clamp assertions were added to `tests/wii_garage_hideout_test.cpp`.
+Because the engine translation unit is not linked into the host tests, a new
+`tests/wii_garage_metric_test.cpp` pins the `Garages.cpp` invariants (rectangle
+metric in `PartyGarageVehicles`, no `toDoor` switch, strict opening tests in
+`GS_FULLYCLOSED`, door metric still in `CarAtTheDoor`); reverting either REVC-65 fix
+now fails it.  **All 21 host tests pass** (`count 21 failed 0`, `wii_speaker_test`
+227 checks / 0 failures).  Full record: `docs/REVC-66-POST-UNIT.md`.
+
+No `src/` file changed, so the release was not rebuilt and remains the REVC-65 build
+from `f772c771`: ELF 37,484,864 B MD5 `30BD97EFFE40BA232D1B05590835614E`, SHA256
+`c087fc216aea847b4ff33a08193fc0e9d84740737f8bf3db1f2399ee0701f7f9`; DOL 5,447,056 B
+MD5 `FCE6F9B25DE6ABEF604749410CDEB95E`, SHA256
+`259396893465bcfaa6df2bcb0c40ae708ffed7c25e34f68cb65691af8f4cc1ef` (re-read on
+disk and matching REVC-65).
+
+Hidden muted Dolphin rehearsal on that release ELF with the garage-driver script and
+`autotest.txt` `4 120`: `name=revc66-post-sweep-garage2 killed=False exitCode=0
+elapsed=66.6s`; log
+`dolphin-profile-revc27/Logs/dolphin-revc56-revc66-post-sweep-garage2.log`
+(1,364,646 B, 13,546 lines, SHA256
+`f10a8fafe1572fb697b82d08027cd3846c2d878c520313b8bfa604c9d42988df`); 0 fault
+markers (`Invalid read`, `Invalid write`, `VK_ERROR_DEVICE_LOST`,
+`HLE_OS.cpp.*PANIC`, `CoreTiming.*assert`), autotest 120 s quitting and shutdown
+complete; no Dolphin process left on the profile.  SD inputs restored and verified:
+`autotest.txt` 5 B `ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`,
+`input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`.
+
+The hideout `GS_FULLYCLOSED` branch itself remains unreachable in autotest: the
+autotest loads `data/freeroam_miami.scm`, whose 21 `SET_GARAGE` instructions use only
+types 5 (5), 1 (13), 23 (1), 19 (1) and 4 (1) and contain zero `CHANGE_GARAGE_TYPE`
+instructions, so no `GARAGE_HIDEOUT_*` garage is ever created; the input-script
+directives have no garage-type/stored-car/vehicle-spawn step and the existing
+quicksave was made from the same script.  Unblock: a directive/test script or save
+that creates a hideout garage (with 4 stored cars for the full-message branch) plus a
+log line on the open/message branches.  The same gaps remain not covered by REVC-66;
+hardware-only checks remain blocked as before.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type

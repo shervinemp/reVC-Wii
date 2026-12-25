@@ -197,6 +197,21 @@ main()
 		Check(GaragePartyStrictlyWithin(m, INT_MAX, 5.0f, 5.0f),
 			"INT_MAX count still sees partner 2's strict match");
 	}
+	{
+		// REVC-66 sweep: slot 4 (index 3) must survive the count clamp too;
+		// clamping to 3 instead of 4 would drop player 4.
+		GaragePartyMember m[5] = {
+			Member(false, false, 0.0f),
+			Member(false, false, 0.0f),
+			Member(false, false, 0.0f),
+			Member(true, false, 4.0f),
+			Member(false, false, 0.0f),
+		};
+		Check(GaragePartyStrictlyWithin(m, 5, 5.0f, 5.0f),
+			"count clamps to four and still sees partner 4");
+		Check(GaragePartyStrictlyWithin(m, INT_MAX, 5.0f, 5.0f),
+			"INT_MAX count clamps to four and still sees partner 4");
+	}
 
 	if (failures != 0) {
 		std::printf("garage hideout tests: %d failure(s)\n", failures);
