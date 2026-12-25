@@ -3879,6 +3879,335 @@ input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8
   player 1 by the documented design; mission/script content and player 1's
   save/profile remain on slot 0.
 
+## REVC-63: runtime replay validation, PEDTYPE_PLAYER1 audit and co-op save/profile audit
+
+**Result:** the REVC-62 replay fix was exercised at runtime: a new debug-only
+input-script step injects the F1 edge, a 4-player Dolphin run recorded, triggered
+replay, let it play for 359 frames and exited it; the replay recreated all three
+recorded partners as `CPlayerPed` (pedtypes 1, 2, 3) with no crash or fault.
+The `PEDTYPE_PLAYER1` audit covered **34 matches in 9 files**: **22 are correct
+by design (a)** and **12 are already party-safe (b)**; **0 are real partner
+defects (c)**.  The co-op save/profile path is intentionally player-1-only and
+the audit found no way for a partner to corrupt a save.  No production behaviour
+changed; the only code change is the debug replay step and replay trace in
+commit `0a6911fd`.  All **19** host tests pass, the release was rebuilt, and a
+hidden muted Dolphin run exited 0 with 0 fault markers.
+
+### Part A: runtime replay validation
+
+**How replay works on this build.**  `CReplay::Init` (`src/control/Replay.cpp:220`)
+starts in `MODE_RECORD` and `CReplay::Update` records every frame into the
+eight in-memory `REPLAYBUFFERSIZE` (100000 byte) ring buffers; `GoToNextBlock`
+(`Replay.cpp:409`) rotates them.  A replay file is not needed for the in-memory
+replay: the F1 path (`CPad::GetPad(0)->GetFJustDown(0)` at `Replay.cpp:290-295`)
+calls `TriggerPlayback`, and F1 during playback calls `FinishPlayback`.  F2/F3
+(`SaveReplayToHD` / `PlayReplayFromHD`, `Replay.cpp:1720-1781`, file
+`replay.rep`) are separate and were not used.  The blocker was that
+`CPad::GetFJustDown` reads `NewKeyState.F[n]` (`src/core/Pad.h:362`), which on
+Wii is copied from `CPad::TempKeyState` in `CPad::UpdatePads`
+(`src/core/Pad.cpp:1880-1883`), and no Wii pad or script step ever set
+`TempKeyState.F`.
+
+**Debug step added (REVC-60 pattern, `src/wii-port/WiiPad.cpp`).**
+`SCRIPT_REPLAY` is parsed by `loadInputScript` and run by `WiiPadScriptedInput`:
+
+- `replay <start_ms> <seconds>` - at `start_ms` set
+  `CPad::TempKeyState.F[0] = 255` (F1) for one frame, clear it on the next frame
+  (a clean just-down edge), then press F1 again at
+  `start_ms + seconds*1000` to leave playback.
+- `replay <start_ms> stop` - press F1 once at `start_ms`.
+- Logs `WII input: step %d replay key F1 down at t=%u duration=%u` and
+  `WII input: step %d replay key F1 down (second) at t=%u`.
+
+**Replay trace added (`src/control/Replay.cpp`, `WiiTraceReport` on Wii).**
+
+- `GoToNextBlock`: `WII replay: record slot %d full frame=%u`
+- `TriggerPlayback`: `WII replay: started mode=%d party_peds=%d partner_peds=%d from_slot=%d record_slot=%d record_offset=%u`
+- `PlayBackThisFrameInterpolation` ped header: for player ped types
+  `WII replay: partner peds=%d player peds=%d index=%d pedtype=%d class=CPlayerPed isplayer=%d`;
+  for other ped types `WII replay: ped index=%d pedtype=%d class=CCivilianPed isplayer=%d`
+- `FinishPlayback`: `WII replay: ended frames=%u player_peds=%d partner_peds=%d`
+- `TriggerPlayback` when not recording: `WII replay: trigger ignored mode=%d`
+
+**Input script (`input-script-coop-replay.txt`, 1088 bytes, SHA256
+`fa8e0e995c6143240b3cd67ec2bc8c52212a2c2cc20116708293e4789727060a`).**  The
+non-comment steps (the rest of the file is `# pad N` comments to the SD slot's
+1088-byte size):
+
+```
+3000 4000 1 a 0 -100
+4000 4000 2 a 0 -100
+5000 4000 3 a 0 -100
+6000 4000 4 a 0 -100
+12000 4000 1 a 60 60
+13000 4000 2 a -60 60
+14000 4000 3 a 60 -60
+15000 4000 4 a -60 -60
+22000 4000 1 a 0 100
+23000 4000 2 a 0 100
+30000 5000 1 0 0 -100
+31000 5000 2 0 0 -100
+38000 5000 3 0 0 -100
+39000 5000 4 0 0 -100
+50000 5000 1 a 0 -100
+52000 5000 2 a 0 -100
+replay 70000 6
+80000 6000 1 a 0 -100
+82000 6000 2 a 0 -100
+```
+
+`autotest.txt` was set to `4 120` (5 bytes, SHA256
+`e1535c1a203faa34b7b22bdc93ff4e27687c16ed9b8ee32823cc8279d81992ac`) so the
+run is 4-player co-op for 120 s.  The private copy was patched into the SD image
+with `python C:\Users\sherv\AppData\Local\Temp\opencode\revc45-sd.py put`:
+
+```
+patched input-script.txt (INPUT-SC.TXT) size 1088
+patched autotest.txt (AUTOTEST.TXT) size 5
+autotest.txt 5 e1535c1a203faa34b7b22bdc93ff4e27687c16ed9b8ee32823cc8279d81992ac
+input-script.txt 1088 fa8e0e995c6143240b3cd67ec2bc8c52212a2c2cc20116708293e4789727060a
+```
+
+**Dolphin command** (release ELF rebuilt from commit `0a6911fd`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc63-replay-final' -MaxSeconds 240 -Elf 'C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf'
+```
+
+Runner result (exit code **0**):
+
+```
+name=revc63-replay-final killed=False exitCode=0 elapsed=50.2s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc63-replay-final.log bytes=1194049
+```
+
+Log: `C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc63-replay-final.log`,
+SHA256 `d1e1a33a07ce1cda6bd36a299ff13d37467aa2ae43c91a7c12fd61786617c351`.
+Fault marker counts: `Invalid read` **0**, `Invalid write` **0**,
+`VK_ERROR_DEVICE_LOST` **0**, `HLE_OS.cpp.*PANIC` **0**,
+`CoreTiming.*assert` **0** (also `PANIC` **0**, `assert` **0**).
+
+Key lines (line numbers in that log):
+
+```
+447:04:17:980 Core\Boot\Boot.cpp:546 N[BOOT]: Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+1266:04:18:523 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 4 player(s), 120 s of free roam, then quit
+6579:04:19:549 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: base set
+6583:04:19:566 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: session on
+7609:04:20:420 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+7611:04:20:421 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 3 in
+7613:04:20:422 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 4 in
+10780:04:44:823 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: record slot 0 full frame=4150
+10800:04:45:044 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 16 replay key F1 down at t=70001 duration=6000
+10802:04:45:044 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 out (replay)
+10804:04:45:044 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 3 out (replay)
+10806:04:45:044 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 4 out (replay)
+10808:04:45:045 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: started mode=1 party_peds=4 partner_peds=3 from_slot=2 record_slot=1 record_offset=45092
+10894:04:45:057 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: session off: no player
+10896:04:45:063 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: partner peds=0 player peds=1 index=0 pedtype=0 class=CPlayerPed isplayer=1
+10898:04:45:065 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: partner peds=1 player peds=2 index=3 pedtype=1 class=CPlayerPed isplayer=1
+10900:04:45:065 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: partner peds=2 player peds=3 index=4 pedtype=2 class=CPlayerPed isplayer=1
+10902:04:45:065 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: ped index=8 pedtype=5 class=CCivilianPed isplayer=0
+10906:04:45:065 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: partner peds=3 player peds=4 index=14 pedtype=3 class=CPlayerPed isplayer=1
+11130:04:46:575 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 16 replay key F1 down (second) at t=76007
+11132:04:46:576 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: ended frames=359 player_peds=4 partner_peds=3
+11251:04:46:589 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: session on
+11253:04:46:589 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+11255:04:46:589 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 3 in
+11257:04:46:589 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 4 in
+11406:04:46:908 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII replay: record slot 1 full frame=4244
+12742:05:00:256 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 120 s played, quitting
+12933:05:00:269 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+12954:05:00:708 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+**Conclusion for Part A:** the replay really ran.  `WII replay: started`
+reported the trigger at t=70001 with the party present (`party_peds=4
+partner_peds=3`), playback ran 359 frames, and the three recorded partner
+ped headers (`index=3 pedtype=1`, `index=4 pedtype=2`, `index=14 pedtype=3`)
+were each built as `class=CPlayerPed isplayer=1` through
+`PartyReplayPedTypeIsPlayer`; non-player peds in the same replay were still
+`CCivilianPed`.  The second F1 edge at t=76007 ended playback, the party
+rejoined, recording continued from slot 1, and the run exited cleanly with
+zero faults.
+
+After the run the original SD inputs were restored with `revc45-sd.py put` and
+verified with `python C:\Users\sherv\AppData\Local\Temp\opencode\revc58-check-sd.py`:
+
+```
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### Part B: every `PEDTYPE_PLAYER1` match in `src/`
+
+Enumerated at `0a6911fd` with `PEDTYPE_PLAYER1` across `src/`: **34 matches in
+9 files**.  **22 (a) correct by design, 12 (b) already party-safe, 0 (c) real
+partner defects.**
+
+| File | Line | Site | Class | Decision / action |
+|---|---|---:|---|---|
+| `src/peds/Population.cpp` | 224 | `case PEDTYPE_PLAYER1:` in `UpdatePedCount` decrease | (b) | Already party-safe: the case list includes PLAYER2..4 (225-227) and all return without changing NPC counts. No change. |
+| `src/peds/Population.cpp` | 286 | `case PEDTYPE_PLAYER1:` in `UpdatePedCount` increase | (b) | Already party-safe: same case list includes PLAYER2..4 (287-289) for increases. No change. |
+| `src/peds/Population.cpp` | 612 | `if (!addCop && m_AllRandomPedsThisType > PEDTYPE_PLAYER1)` | (a) | Sentinel check for the script ped-type override: default `-1` (`Population.cpp:40`) means off, and a script-set type (`Script4.cpp:2154`) must be above PLAYER1 to spawn. It is not a player-ped predicate and does not touch existing partners. No change. |
+| `src/peds/PedType.h` | 7 | `PEDTYPE_PLAYER1,` | (a) | Enum declaration: PLAYER1..PLAYER4 are 0..3. No change. |
+| `src/peds/Ped.cpp` | 7821 | `return m_nPedType == PEDTYPE_PLAYER1; // Original` | (a) | Inside `#if 0`, dead original code. No change. |
+| `src/peds/Ped.cpp` | 7824 | `CPed::IsPlayer` returns true for PLAYER1..4 | (b) | Already party-safe: every player ped type answers true. No change. |
+| `src/peds/PlayerPed.cpp` | 94 | `CPlayerPed::CPlayerPed(void) : CPed(PEDTYPE_PLAYER1)` | (a) | Constructor default only. `CCoop::AddPartner` sets each partner's own type (`Coop.cpp:1459`) and refreshes `m_fearFlags` (`1464`, REVC-55). No change. |
+| `src/peds/PlayerPed.cpp` | 154 | `if (m_nPedType == PEDTYPE_PLAYER1)` clears weapon camera mode/crosshair | (a) | Shared camera/crosshair belong to player 1; `IsPlayer()` at line 152 still clears every player's own lock-on target. No change. |
+| `src/peds/PedType.cpp` | 53 | `playerFlags[i] = ms_apPedType[PEDTYPE_PLAYER1 + i]->m_flag;` | (b) | Already party-safe (REVC-55): collects flags for all four player types for the missing-player repair. No change. |
+| `src/peds/PedType.cpp` | 59 | `CPedType *missingType = ms_apPedType[PEDTYPE_PLAYER1 + i];` | (b) | Already party-safe: repair targets the missing PLAYER2..4 entry. No change. |
+| `src/peds/PedType.cpp` | 61 | `missingType->unknown1 = ms_apPedType[PEDTYPE_PLAYER1]->unknown1;` | (b) | Already party-safe: copies PLAYER1 speeds/values to a missing partner type (only when shipped PED.DAT lacks that line). No change. |
+| `src/peds/PedType.cpp` | 62 | `missingType->unknown2 = ms_apPedType[PEDTYPE_PLAYER1]->unknown2;` | (b) | Already party-safe: same repair. No change. |
+| `src/peds/PedType.cpp` | 63 | `missingType->unknown3 = ms_apPedType[PEDTYPE_PLAYER1]->unknown3;` | (b) | Already party-safe: same repair. No change. |
+| `src/peds/PedType.cpp` | 64 | `missingType->unknown4 = ms_apPedType[PEDTYPE_PLAYER1]->unknown4;` | (b) | Already party-safe: same repair. No change. |
+| `src/peds/PedType.cpp` | 65 | `missingType->unknown5 = ms_apPedType[PEDTYPE_PLAYER1]->unknown5;` | (b) | Already party-safe: same repair. No change. |
+| `src/peds/PedType.cpp` | 79 | `for(int i = PEDTYPE_PLAYER1; i <= PEDTYPE_PLAYER4; i++)` | (b) | Already party-safe: logs the relationships of all four player types (`LogPlayerRelationships`). No change. |
+| `src/peds/PedType.cpp` | 102 | `playerFlags[i] = ms_apPedType[PEDTYPE_PLAYER1 + i]->m_flag;` | (b) | Already party-safe: same four-player flag collection for the log line. No change. |
+| `src/peds/PedType.cpp` | 203 | `if(strcmp(type, "PLAYER1") == 0) return PEDTYPE_PLAYER1;` | (a) | PED.DAT parser; PLAYER2..4 are parsed on 204-206. No change. |
+| `src/core/Pools.cpp` | 517 | `... pPed->m_nPedType == PEDTYPE_PLAYER1` (SavePedPool count, `MISSION_REPLAY`) | (a) | Save is player 1 only; partners (PLAYER2..4) are never counted. Quick save still only allows player 1's own ped while in a vehicle. No change. See save/profile below. |
+| `src/core/Pools.cpp` | 519 | `!pPed->bInVehicle && pPed->m_nPedType == PEDTYPE_PLAYER1` (SavePedPool count, non-`MISSION_REPLAY`) | (a) | Same player-1-only save filter. No change. |
+| `src/core/Pools.cpp` | 531 | `... pPed->m_nPedType == PEDTYPE_PLAYER1` (SavePedPool write, `MISSION_REPLAY`) | (a) | Same filter in the write loop; partner peds are not serialised. No change. |
+| `src/core/Pools.cpp` | 533 | `!pPed->bInVehicle && pPed->m_nPedType == PEDTYPE_PLAYER1` (SavePedPool write, non-`MISSION_REPLAY`) | (a) | Same filter in the write loop. No change. |
+| `src/core/Pools.cpp` | 578 | `if (pedtype == PEDTYPE_PLAYER1) pPed = new(ref) CPlayerPed(); else assert(0);` (`COMPATIBLE_SAVES`) | (a) | Load format contains exactly one PLAYER1 ped; a partner type can never be loaded as another player. No change. |
+| `src/core/Pools.cpp` | 584 | `if (pedtype == PEDTYPE_PLAYER1) { ... MaximumWantedLevel ... }` | (a) | Wanted block is read only for the PLAYER1 ped. No change. |
+| `src/core/Pools.cpp` | 590 | `if (pedtype == PEDTYPE_PLAYER1) { pPed->m_wepAccuracy = 100; CWorld::Players[0].m_pPed = (CPlayerPed*)pPed; }` | (a) | Only slot 0 is assigned from the save. No change. |
+| `src/core/Pools.cpp` | 601 | `if (pedtype == PEDTYPE_PLAYER1) { // always true` (non-`COMPATIBLE_SAVES`) | (a) | Same PLAYER1-only load in the non-compatible path. No change. |
+| `src/core/Pools.cpp` | 610 | `if (pedtype == PEDTYPE_PLAYER1) { CPlayerPed* pPlayerPed = new(ref) CPlayerPed(); ... }` | (a) | Same PLAYER1-only reconstruction. No change. |
+| `src/core/Pools.cpp` | 638 | `if (pedtype == PEDTYPE_PLAYER1) { pPed->m_wepAccuracy = 100; CWorld::Players[0].m_pPed = (CPlayerPed*)pPed; }` | (a) | Only slot 0 is assigned from the save. No change. |
+| `src/core/Coop.cpp` | 1455 | `// Not PEDTYPE_PLAYER1, and that is what keeps this ped out of the save:` | (a) | Documentation of the save boundary. No change. |
+| `src/core/Coop.cpp` | 1460 | `// REVC-55: CPlayerPed's constructor ran as PEDTYPE_PLAYER1 ...` | (a) | Documentation of the fear-mask refresh (actual assignment `Coop.cpp:1459`, refresh `1464`). No change. |
+| `src/core/PartyReplay.h` | 7 | `// built a CPlayerPed for PEDTYPE_PLAYER1 (value 0).  A recorded partner` | (a) | Comment describing the REVC-62 replay rule. No change. |
+| `src/core/PartyReplay.h` | 11 | `// the look-around visibility check also named only PEDTYPE_PLAYER1.` | (a) | Comment only. No change. |
+| `src/core/PartyReplay.h` | 13 | `// The values repeat PEDTYPE_PLAYER1..PLAYER4 from src/peds/PedType.h so this` | (a) | Comment only. No change. |
+| `src/core/config.h` | 29 | `//   Nothing is saved from them.  SavePedPool picks peds by PEDTYPE_PLAYER1,` | (a) | Comment documenting the save boundary. No change. |
+
+**Co-op save/profile path (save with partner present, quick save, load).**
+This is intentionally player-1-only, and no path was found by which a partner
+can corrupt saved state or a load:
+
+- `CPools::SavePedPool` (`Pools.cpp:507-553`) writes only peds whose
+  `m_nPedType == PEDTYPE_PLAYER1`.  Every partner is made with
+  `partner->m_nPedType = PEDTYPE_PLAYER2 + (player - 1)` in
+  `CCoop::AddPartner` (`Coop.cpp:1459`), so slots 1..3 are excluded from both
+  the size calculation and the write loop; the save always contains exactly
+  player 1's single ped.  A caveat by design: the only place that can put a
+  second player ped in the save would be another `PEDTYPE_PLAYER1`, and the
+  only `m_nPedType =` writes for partner/playback peds are `Coop.cpp:1459`
+  and `Replay.cpp:1078` (both assign the recorded/partner type immediately).
+- Quick save uses the same `PEDTYPE_PLAYER1` filter.  `MISSION_REPLAY` is
+  defined for this build (`config.h:447-451` via `PC_MENU`), so the
+  `IsQuickSave` arms at `Pools.cpp:517,531` only widen the condition to allow
+  player 1's own ped while in a vehicle (`pPed == CWorld::Players[PlayerInFocus].m_pPed && IsQuickSave`);
+  they never include a partner's ped.
+- `LoadPedPool` (`Pools.cpp:555-647`) accepts only a `PEDTYPE_PLAYER1` record
+  and assigns only `CWorld::Players[0].m_pPed` (592, 640).  Its `else assert(0)`
+  in the `COMPATIBLE_SAVES` path means a corrupted save carrying PLAYER2..4
+  cannot silently become a second slot-0 ped.
+- `CPools::SaveVehiclePool` (`Pools.cpp:246-360`) skips any vehicle with a
+  driver or passenger (`!pVehicle->pDriver && !bHasPassenger`), so a vehicle a
+  partner is driving or riding in is not saved; minigame vehicles are skipped
+  by `CCoopModes::IsModeVehicle`.  Only driverless `MISSION_VEHICLE`s (or
+  player 1's quick-save vehicle through `bForceSaving`) are written.
+- `CPlayerInfo::SavePlayerInfo` / `LoadPlayerInfo` (`PlayerInfo.cpp:553-605`)
+  read and write `CWorld::Players[CWorld::PlayerInFocus]` (slot 0) only; the
+  profile values partners display are copied from slot 0 by
+  `SharePlayerProfile` (REVC-56), and stats are shared.
+- On the in-game load path, `CGame::ShutDownForRestart` (`Game.cpp:887-915`)
+  clears all four `CWorld::Players` entries and calls `CCoop::Init()`, then
+  `CWorld::ClearForRestart` (`World.cpp:1752-1780`) deletes every ped in the
+  sectors (including partners) and asserts the pools are empty before
+  `GenericLoad`.  The loaded game therefore starts with no partners, and
+  `CCoop::Update` rejoins them afterwards.
+
+No save/profile defect was found, so no save code was changed and no new
+save host test was added.
+
+### Part C: host tests, release identity and Dolphin regression
+
+All host tests (19) run with the MSYS bash loop:
+
+```
+bash -lc 'cd /c/Users/sherv/AppData/Local/Temp/opencode/reVC-coop; T=/c/Users/sherv/AppData/Local/Temp/opencode/revc63-tests/bash; mkdir -p "$T"; fail=0; count=0; for f in tests/wii_*_test.cpp; do count=$((count+1)); n=$(basename "$f" .cpp); extra=""; [ "$n" = "wii_memguard_test" ] && extra="-I src/wii-port"; [ "$n" = "wii_speaker_test" ] && extra="-I tests/speaker_stub -I src/wii-port -g"; if ! g++ -std=c++17 -Wall -Wextra -I src/core $extra "$f" -o "$T/$n"; then echo "$n : BUILD FAILED"; fail=$((fail+1)); continue; fi; out=$("$T/$n" 2>&1); rc=$?; flat=$(printf "%s" "$out" | tr "\n" "|" | sed "s/|$//; s/||*/ | /g"); echo "$n : exit=$rc : $flat"; [ $rc -eq 0 ] || fail=$((fail+1)); done; echo "count $count failed $fail"; exit $fail'
+```
+
+Output (exit 0):
+
+```
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_memguard_test : exit=0 : 
+wii_party_fight_test : exit=0 : party fight tests: all passed
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_party_ped_test : exit=0 : party ped tests: all passed
+wii_party_replay_test : exit=0 : party replay tests: all passed
+wii_party_source_test : exit=0 : party source tests: all passed
+wii_party_vehicle_test : exit=0 : party vehicle tests: all passed
+wii_pedtype_test : exit=0 : pedtype tests: all passed
+wii_pitch_spot_test : exit=0 : 
+wii_rc_result_test : exit=0 : 
+wii_run_target_test : exit=0 : 
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_speaker_test : exit=0 : scenario clip_lifecycle         checks=18 failures=0 | scenario warmup_pending_plays   checks=5 failures=0 | scenario priority               checks=5 failures=0 | scenario warmup_timeout         checks=4 failures=0 | scenario call_basic             checks=17 failures=0 | scenario call_resampling        checks=12 failures=0 | scenario call_waits_for_ring    checks=7 failures=0 | scenario call_consecutive       checks=7 failures=0 | scenario ownership              checks=11 failures=0 | scenario channel_switch         checks=6 failures=0 | scenario state_loss_recovery    checks=7 failures=0 | scenario pending_age            checks=5 failures=0 | scenario protocol_constants     checks=20 failures=0 | scenario warmup_deadline        checks=5 failures=0 | scenario powerdown_and_abort    checks=14 failures=0 | scenario call_guards            checks=28 failures=0 | scenario call_encoding          checks=9 failures=0 | scenario call_buffers           checks=13 failures=0 | scenario wake_and_modes         checks=6 failures=0 | scenario partner_handoff        checks=3 failures=0 | scenario priority_refresh       checks=4 failures=0 | scenario pending_age_bounds     checks=6 failures=0 | scenario state_loss_pending     checks=6 failures=0 | scenario linger_after_stream    checks=9 failures=0 | wii_speaker: 227 checks, 0 failures - all tests passed
+wii_venue_search_test : exit=0 : 
+count 19 failed 0
+```
+
+**Release identity.**  Built from code commit
+`0a6911fdb5936ba03b767f6141cb501252f8a8fc` with
+`cmake --build build-wii-release --target reVC -j4` (MSYS bash, configured
+`REVC_WII_MEMSET_GUARD=OFF`).  Exact `revc44-release-gate.py` output:
+
+```
+file C:\Users\sherv\AppData\Local\Temp\opencode\reVC-coop\build-wii-release\src\reVC.elf bytes 37481784
+raw sha256 9106d4377108aef1c1b31bb998fb11592150d16b22d9e141e0a45fef6bb04522
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4682552 memsz=4682552 flags=5
+PT_LOAD[2] off=4698688 vaddr=0x8047b240 filesz=762608 memsz=762608 flags=6
+PT_LOAD[3] off=21808 vaddr=0x80535530 filesz=0 memsz=3949248 flags=6
+loadable bytes 5445160
+raw loadable sha256 a24337560113f61f54ac167e06146cea67bf01a92f08bb1a10229d12ddd6abed
+stamp 'Dec 25 2026 04:03:18 UTC' git sha '0a6911fdb5936ba03b767f6141cb501252f8a8fc'
+normalizing stamp: 1 occurrence(s) of 'Dec 25 2026 04:03:18 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '0a6911fdb5936ba03b767f6141cb501252f8a8fc' -> NUL bytes
+normalized loadable sha256 d782c34cd8a9732e56b8bc99225dbe12513dc6d0fd8fb28b88ea8dee7bc1b11a
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+- ELF `build-wii-release/src/reVC.elf`: **37,481,784 bytes**, MD5
+  `E2FEC91A26D6315B4D7B99CBCE5AF765`, SHA256
+  `9106d4377108aef1c1b31bb998fb11592150d16b22d9e141e0a45fef6bb04522`.
+- DOL `build-wii-release/src/reVC.dol`: **5,445,424 bytes**, MD5
+  `0963D1DB00DC025D4AA23478A7E18869`, SHA256
+  `02191f2e6a0a242996c46b0d3d9c145e6f8b4a4cd03449b45021b45568c061cd`.
+- Delta vs the REVC-62 baseline (ELF 37,476,608 B MD5
+  `305E56174D5AB5767A66034EE4875F23`, DOL 5,443,856 B MD5
+  `531201D71257530D4DB78AB8EC0572B6`): ELF **+5,176 bytes**, DOL **+1,568
+  bytes**; both MD5 and SHA256 changed because of the new debug step, replay
+  trace strings and embedded build stamp/SHA.
+
+The hidden muted Dolphin regression is the Part A run above (release ELF from
+`0a6911fd`): exit code 0, 0 fault markers, 120 s of 4-player play with
+replay start/end/restart, SD inputs restored to the expected hashes.
+
+### Not covered by REVC-63
+
+- **Hardware validation remains blocked**: frame cost on a real Wii, the
+  Wiimote speaker, VRes/remote reconnection and a real four-controller session.
+- **Replay from file (`replay.rep`, F2/F3) was not exercised**: Part A tested
+  the in-memory ring replay (the REVC-62 partner path); `SaveReplayToHD` /
+  `PlayReplayFromHD` were not run.
+- **Save/load and quick save with a partner present were audited statically,
+  not run in Dolphin**: no save/profile defect was found in the code audit, so
+  no runtime save test was added.  Partner-driven vehicles and
+  minigame vehicles are excluded by `SaveVehiclePool`; only player 1's ped is
+  serialised by `SavePedPool`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
