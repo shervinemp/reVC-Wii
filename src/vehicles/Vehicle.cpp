@@ -6,6 +6,7 @@
 #include "Pad.h"
 #include "Vehicle.h"
 #include "Bike.h"
+#include "Boat.h"
 #include "Automobile.h"
 #include "Pools.h"
 #include "HandlingMgr.h"
@@ -1563,6 +1564,15 @@ CVehicle::ExtinguishCarFire(void)
 		if(car->Damage.GetEngineStatus() >= ENGINE_STATUS_ON_FIRE)
 			car->Damage.SetEngineStatus(ENGINE_STATUS_ON_FIRE-10);
 		car->m_fFireBlowUpTimer = 0.0f;
+	}else if(IsBike()){
+		// REVC-76: bikes have their own fire flag and timer, not the car's.
+		CBike *bike = (CBike*)this;
+		bike->bIsOnFire = false;
+		bike->m_fFireBlowUpTimer = 0.0f;
+	}else if(IsBoat()){
+		// REVC-76: boats keep their fire blow-up timer in m_fDamage and did
+		// not reset it on extinguish, so a re-ignited boat exploded early.
+		((CBoat*)this)->m_fDamage = 0.0f;
 	}
 }
 

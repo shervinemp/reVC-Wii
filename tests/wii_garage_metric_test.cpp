@@ -26,7 +26,29 @@
 #define GARAGES_SOURCE "src/control/Garages.cpp"
 #endif
 
+#ifndef VEHICLE_SOURCE
+#define VEHICLE_SOURCE "src/vehicles/Vehicle.cpp"
+#endif
+
+#ifndef BOAT_SOURCE
+#define BOAT_SOURCE "src/vehicles/Boat.cpp"
+#endif
+
 static int failures;
+
+static std::string
+ReadAll(const char *path, const char *what)
+{
+	std::ifstream in(path, std::ios::binary);
+	if(!in){
+		std::printf("FAIL: cannot open %s (%s)\n", path, what);
+		failures++;
+		return std::string();
+	}
+	std::ostringstream ss;
+	ss << in.rdbuf();
+	return ss.str();
+}
 
 static void
 Check(bool ok, const char *what)
@@ -119,6 +141,52 @@ main()
 	Check(respray.find("((CBike*)working)->m_fFireBlowUpTimer = 0.0f;") !=
 	      std::string::npos,
 	      "respray GS_CLOSING clears the bike fire timer");
+	// REVC-76: the shared rule is called with both vehicle flags, and the
+	// GS_FULLYCLOSED repair path clears both timers before Fix().
+	Check(respray.find("GarageFireTimerOwnerFor(working != nil && working->IsCar(),") !=
+	      std::string::npos &&
+	      respray.find("working != nil && working->IsBike()))") != std::string::npos,
+	      "respray GS_CLOSING passes the car and bike flags to the shared rule");
+	Check(respray.find("((CAutomobile*)(car))->m_fFireBlowUpTimer = 0.0f;") !=
+	      std::string::npos &&
+	      respray.find("((CBike*)(car))->m_fFireBlowUpTimer = 0.0f;") != std::string::npos &&
+	      respray.find("((CAutomobile*)(car))->Fix();") != std::string::npos &&
+	      respray.find("((CBike*)(car))->Fix();") != std::string::npos,
+	      "respray GS_FULLYCLOSED clears and repairs both cars and bikes");
+
+	// REVC-76: ExtinguishCarFire covers every class with a fire blow-up timer:
+	// car engine status/timer, bike fire flag/timer and boat m_fDamage.
+	const std::string vehicleSrc = ReadAll(VEHICLE_SOURCE, "Vehicle.cpp");
+	const std::string ext = Slice(vehicleSrc, "CVehicle::ExtinguishCarFire(void)",
+	                              "CVehicle::ShufflePassengersToMakeSpace(void)",
+	                              "ExtinguishCarFire");
+	Check(ext.find("car->m_fFireBlowUpTimer = 0.0f;") != std::string::npos,
+	      "ExtinguishCarFire clears the car fire timer");
+	Check(ext.find("else if(IsBike()){") != std::string::npos &&
+	      ext.find("bike->bIsOnFire = false;") != std::string::npos &&
+	      ext.find("bike->m_fFireBlowUpTimer = 0.0f;") != std::string::npos,
+	      "ExtinguishCarFire clears the bike fire flag and timer");
+	Check(ext.find("else if(IsBoat()){") != std::string::npos &&
+	      ext.find("((CBoat*)this)->m_fDamage = 0.0f;") != std::string::npos,
+	      "ExtinguishCarFire clears the boat fire timer");
+	Check(vehicleSrc.find("#include \"Boat.h\"") != std::string::npos,
+	      "Vehicle.cpp includes Boat.h for the boat extinguish cast");
+
+	// REVC-76: CBoat resets its fire timer whenever it is not burning/wrecked,
+	// matching the Automobile and Bike else branches.
+	const std::string boatSrc = ReadAll(BOAT_SOURCE, "Boat.cpp");
+	const std::string boatProc = Slice(boatSrc, "CBoat::ProcessControl(void)",
+	                                   "CBoat::ProcessControlInputs(uint8",
+	                                   "CBoat::ProcessControl");
+	Check(boatProc.find("if(m_fHealth >= 250.0f || GetStatus() == STATUS_WRECKED)") !=
+	      std::string::npos &&
+	      boatProc.find("m_fDamage = 0.0f;") != std::string::npos,
+	      "CBoat::ProcessControl resets m_fDamage outside the burning state");
+	const size_t boatReset = boatProc.find("m_fDamage = 0.0f;");
+	const size_t boatFire = boatProc.find("if(m_fHealth < 250.0f){");
+	Check(boatReset != std::string::npos && boatFire != std::string::npos &&
+	      boatReset < boatFire,
+	      "CBoat::ProcessControl resets m_fDamage before the burning block");
 
 	// CarAtTheDoor still looks at the collector's door, not the rectangle.
 	const std::string atdoor = Slice(src, "CVehicle* CGarage::CarAtTheDoor()",

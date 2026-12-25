@@ -216,6 +216,18 @@ main()
 			"non-car non-bike clears no fire timer");
 		Check(GarageFireTimerOwnerFor(true, true) == GARAGE_FIRE_TIMER_CAR,
 			"car wins if both vehicle flags are set");
+		// REVC-76: exhaustive truth table, so a dropped/negated/ swapped
+		// branch cannot survive unnoticed.
+		static const GarageFireTimerOwner expected[2][2] = {
+			{ GARAGE_FIRE_TIMER_NONE, GARAGE_FIRE_TIMER_BIKE },
+			{ GARAGE_FIRE_TIMER_CAR,  GARAGE_FIRE_TIMER_CAR }
+		};
+		bool tableOk = true;
+		for(int car = 0; car < 2; car++)
+			for(int bike = 0; bike < 2; bike++)
+				if(GarageFireTimerOwnerFor(car != 0, bike != 0) != expected[car][bike])
+					tableOk = false;
+		Check(tableOk, "fire timer owner truth table for every car/bike flag pair");
 	}
 
 	if(failures != 0){

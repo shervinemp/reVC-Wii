@@ -285,6 +285,13 @@ CBoat::ProcessControl(void)
 		}
 	}
 
+	// REVC-76: match the car/bike rule: the fire blow-up timer only counts
+	// while the boat is actually burning.  A boat extinguished or repaired
+	// above the fire threshold (ExtinguishCarFire, cutscene safe spot, script
+	// health) used to keep its old m_fDamage and explode early on re-ignition.
+	if(m_fHealth >= 250.0f || GetStatus() == STATUS_WRECKED)
+		m_fDamage = 0.0f;
+
 	// Damage particles
 	if(m_fHealth <= 460.0f && GetStatus() != STATUS_WRECKED &&
 	   Abs(GetPosition().x - TheCamera.GetPosition().x) < 200.0f &&
