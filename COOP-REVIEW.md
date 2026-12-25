@@ -5618,6 +5618,105 @@ normal release `CBike` spawn/cheat surface (harness-only); other garage
 types with a burning bike. Full details and all hashes in
 `docs/REVC-76-FIRE-TIMER-SWEEP.md`.
 
+## REVC-77: vehicle state-transition sweep, natural `ExtinguishCarFire` routes and stored-bike bomb restore fix
+
+**One real release-affecting defect found and fixed; natural
+`ExtinguishCarFire` runtime route reached for a bike and four boats; release
+rebuilt.** `CStoredCar::StoreCar` saves `m_bombType` for cars and bikes, but
+`CStoredCar::RestoreCar` restored it only for `IsCar()`. The bomb shop fits
+both classes, so a rigged bike stored in a hideout garage came back unrigged.
+Pre-fix diagnostic run `revc77-diag-bike-bomb-store` (script
+`revc77-bike-bomb-store.txt` 1,088 B SHA256
+`2f8f651f...b5d3d8`; elapsed 66.3 s, log 1,181,080 B, 12,490 lines, SHA256
+`7e54bde0...dc816f`, 0 faults, `Shutdown complete`) logged `step 5 store
+model=191 bomb=1` then `step 6 restore model=191 isbike=1 bomb=0 rigger=0`
+and probes `alive=1 hp=1000 bomb=0`; the log was later overwritten by the
+post-fix run of the same name (`revc77-prefix3-diag-summary.txt` keeps the
+run summary). Fix commit `663ea38c3d78bc99f7d2782e5d537b39669068a9` (parent
+`1a0768fb`, 4 files, +62/-2: `src/control/Garages.cpp` +3/-2,
+`src/core/GarageParty.h` +10, `tests/wii_garage_metric_test.cpp` +25,
+`tests/wii_garage_party_test.cpp` +24) adds the shared rule
+`GarageStoredCarKeepsBomb(isCar, isBike)` and uses it in both `StoreCar` and
+`RestoreCar`, restoring `m_bombType` and (under `FIX_BUGS` when non-zero) the
+rigger for cars and bikes. On the fixed diagnostic ELF (`17A13264...`, SHA256
+`0e0e5761...`) the same script logged `restore model=191 isbike=1 bomb=1
+rigger=1` and probes `alive=1 hp=1000 bomb=1` through the final probe
+(`revc77-diag-bike-bomb-store`: elapsed 90.3 s, log 1,215,117 B, 12,763
+lines, SHA256 `d4d48dc9...b63d69`, 0 faults, `Shutdown complete`).
+
+**Natural `ExtinguishCarFire` route.** Instead of calling
+`ExtinguishCarFire` directly, the scripts warp player 1 to the airport spot,
+spawn a `MISSION_VEHICLE` bike/boat at `(-1500,-1135)`, kill player 1 with
+`down 11000 1`, damage the vehicle to burning at t=14.5 s, and let the
+normal WBSTATE_WASTED respawn path (`CGameLogic::Update` -> at 0x1000 ms
+`CWorld::ClearExcitingStuffFromArea` -> `ExtinguishAllCarFiresInArea` ->
+`ExtinguishCarFire`) clear it. Burning PCJ600 (`status=0 hp=200 fire=1
+ftimer=2569` at t=17081) became `status=4 hp=300 fire=0 ftimer=0` at t=17789;
+burning Speeder (182, hp 185), Reefer (183, hp 194), Tropic (184, hp 200) and
+Predator (163, hp 200), all at `ftimer=2569` at t=17081, became `hp=300
+ftimer=0` at t=17800/17800/17810/17801; every run had 0 `BlowUpCar` events,
+0 faults, one `Shutdown complete`, `WII autotest: 60 s played, quitting`.
+Reefer/Tropic/Predator ran on the pre-bomb-fix diagnostic source (same
+`ExtinguishCarFire` code); bike/Speeder were repeated after the bomb-restore
+fix on the fixed diagnostic ELF. The sweep table and retained divergences
+(`CBike::ProcessControl` stale `bIsOnFire` after script health raise without
+`Fix`/`ExtinguishCarFire`, car-only timed-bomb tick sound, car-only
+`HealthCheat` wheel/engine reset, `CBike`/`CBoat::BlowUpCar` not clearing
+`m_bombType`) are in `docs/REVC-77-STATE-TRANSITION-SWEEP.md`.
+
+**Release rebuilt from the fix commit (`663ea38c`).** Build log
+`revc77-build-final.log` 1,273 B SHA256
+`c9b53b8792e38051fecd9f098dc487fc9f7aa6e6e2409fa2873b5b9d7c5e26f5`; the
+build directory emits no `*.map`. New ELF `build-wii-release/src/reVC.elf`:
+**37,517,772 B**, MD5 `E9643F48F1E54788F539C404BB7AD434`, SHA256
+`fdcbaf2592d9a73f0049898885e96a9e150edf3353dd5ccd4ac2e9a26da4a1f2`; DOL
+`build-wii-release/src/reVC.dol`: **5,453,008 B**, MD5
+`BB721AAFB6C11A19CEBD6675F6DDFB2B`, SHA256
+`650648890f58ddc0d8515ea65e9c7805d9255b76bae35814ad1b276f5e96be8c`. Gate
+`revc77-release-gate.txt` 1,021 B, SHA256
+`5d3f0cdd587eeaa9713a3e0b1fd84c8248f0ed9c50f72d39251dab770e28ddbc`, stamp
+'Dec 25 2026 17:23:57 UTC'`, git SHA
+`663ea38c3d78bc99f7d2782e5d537b39669068a9`, normalized loadable SHA256
+`05917027bd0340cc3b6e1127f07d17490096dd7c26be8caf0c8ccf3c7067b124` (ELF +344 B,
+DOL +0 B, loadable +8 B vs REVC-76). All 13 release gates pass on the new
+ELF (`killed=False exitCode=0`, 0 fault markers, expected autotest quit,
+`Shutdown complete`): HD replay save/load ok (800,008 B, 8 slots, 474
+frames) + quicksave load; garage respray on player 2; hideout types
+16/17/18/25 open/full; KOTH player 1 +$1000; RC race baseline and driven
+player 3 +$1000; dance-off 65 hits/+$1130; smuggling off (delivered) after drops 1/2/3
+(4 crates each); cops & robbers case delivered; Cop Shift on/clean spawn
+(`z=15.448 t=10591`)/case open then case lost (leash)/siren off/wall back
+(takedown catch not asserted by this gate; timing variance noted in
+REVC-49/71/76). Full gate
+inputs, elapsed times, log hashes and outcome lines are in
+`docs/REVC-77-STATE-TRANSITION-SWEEP.md`.
+
+**Host tests, mutation audit, SD and cleanup.** All 23 host tests exit 0,
+`count 23 failed 0` (`revc77-tests-output.txt` 2,650 B, SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f`; baseline
+and post-fix runs byte-identical; no 24th test file). Mutation audit 26
+mutants, **26 killed, 0 survived** (`revc77-mut.log` 4,408 B SHA256
+`ee0b4f73c9d9521ee63201c9b975442fa12fe713ce02445ba1434ebc1774daf9`; an
+initial survivor `G13_restore_rigger_always_skip` was closed by pinning the
+`m_nCarBombType != CARBOMB_NONE` condition). SD restored through
+`revc73-restore-sd.py` and verified with `revc58-check-sd.py`:
+`/APPS/REVC/input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`;
+`/APPS/REVC/autotest.txt` 5 B
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`. No
+Dolphin process remained from this unit; all 19
+`dolphin-revc56-revc77-*.log` files (29,210,453 B) were removed after
+extracting `revc77-log-manifest.txt` (SHA256 `519dbbc2...3d30f51`) and
+`revc77-evidence.txt` (SHA256 `3021c296...b1c47cb`); `revc77-mut-results.json`
+and the compact runner/gate/build/test logs remain under Temp/opencode. Not
+covered: real Wii hardware/audio; property purchase / `CHANGE_GARAGE_TYPE` /
+`main.scm`; `MakePlayerSafe(true)` and script `SET_CAR_CAN_BE_DAMAGED`
+callers; the full natural hideout door close/open (the diagnostic ops call
+the same `StoreCar`/`RestoreCar` functions directly); heli/plane, crane,
+crusher, impound and chop-shop transitions; Skimmer and boats other than
+163/182/183/184; 2-4 player natural death/respawn runs. Full details and all
+hashes in `docs/REVC-77-STATE-TRANSITION-SWEEP.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
