@@ -5386,6 +5386,147 @@ release spawn/cheat surface, water entry, multiplayer/damage states, longer
 soaks and arbitrary terrain remain untested). Full details in
 `docs/REVC-74-CBIKE-TERRAIN2.md`.
 
+## REVC-75: `CBike` release paths - water, damage/fire/explosion, garage repair, multiplayer pillion and 280 s soak
+
+**One real release-affecting defect found and fixed; release rebuilt.**
+A burning `CBike` (health below 250) entering the Ocean Beach Pay'n'Spray
+exploded while the door was closing, before `GS_FULLYCLOSED` repaired it:
+pre-fix `revc75-cbike-burngarage.log` (1,360,548 B, 14,406 lines, SHA256
+`ac8409bcf7b35d7ae04a192400c380bf3972d421c77b2a06a4c6fd3a8cca6f1b`)
+showed `ftimer` 2035 -> 3036 -> 4538 during closing, `BlowUpCar enter ...
+ftimer=5005` at t=18022, bike `status=5 hp=0`, rider state 55 dead, then
+hospital respawn. Root cause: `GARAGE_RESPRAY`/`GS_CLOSING` in
+`src/control/Garages.cpp` cleared `m_fFireBlowUpTimer` only for `IsCar()`
+under `FIX_BUGS`; the bike's own timer kept running through the ~3 s door
+close and 2 s respray wait. Fix commit
+`e87124104b159cd8a577e9f48566875ae26099fe` (parent `974dc605`, 4 files, +64/-2:
+`src/control/Garages.cpp` +15/-2, `src/core/GarageParty.h` +23,
+`tests/wii_garage_metric_test.cpp` +14, `tests/wii_garage_party_test.cpp`
++12) adds pure `GarageFireTimerOwnerFor(isCar,isBike)` and clears the
+`CAutomobile` or `CBike` timer explicitly in `GS_CLOSING`, with 4 checks in
+`wii_garage_party_test` and 3 source pins in `wii_garage_metric_test`.
+
+Rebuilt from committed tree `e8712410` with `/usr/bin/cmake --build
+build-wii-release --target reVC -j4` (build log `revc75-build-final.log`,
+1,273 B, SHA256
+`099ec2c4681267da7d0f4c7bb9f310bbdd480e7cac944c5ea03df900ce771bb0`):
+
+- ELF `build-wii-release/src/reVC.elf`: **37,516,688 B** MD5
+  `33A1D98D1E8F8692C6C42BDED99E8CC2` SHA256
+  `07feedd74304627d8e9326b48414ebd4bd6b56033d30809e1fbfc60bd4768ffc`.
+- DOL `build-wii-release/src/reVC.dol`: **5,452,816 B** MD5
+  `ED073CC0C2D470897BB112AF7FE3721C` SHA256
+  `35557471db0d911d625a46de2bb1db74ad6e9cba10ebca83be765b8a0e06428d`.
+- `revc75-release-gate.txt` (1,021 B) SHA256
+  `ca0ed4c845a07b98ae4ab128f0d83c444e29d722b3901bd5da07751a9096acdc`:
+  loadable bytes 5,452,532, raw loadable SHA256
+  `5db593e36032851afc65c231f2976184f48e9bd0281a03708632f8429075478a`,
+  stamp `'Dec 25 2026 14:40:13 UTC'`, git SHA
+  `e87124104b159cd8a577e9f48566875ae26099fe`, normalized loadable SHA256
+  `a3bbe30169afc032c408815ecd2d6c8690422670e258765b6609ccf131fcb631`,
+  `__wrap_ symbols: 0`, `contains "WII memguard": False`. Delta vs the
+  pre-fix REVC-70/74 release (ELF 37,516,480 B MD5
+  `BEE9B044FFE311C4765163331398829D`; DOL 5,452,880 B MD5
+  `30FEA44335B64D1960B8C84B5C9267F9`): ELF +208 B, DOL -64 B.
+
+Post-fix `revc75-cbike-burngarage-fixed` (PID 22760, 47.4 s; log 1,331,659 B,
+14,016 lines, SHA256
+`b82cd6f1598c3d01336b289f169eacff61f46879580ff107bda2f296e6e5e5fe`): the
+timer stays 0 on every `GS_CLOSING` probe, rises only to 1534 ms in the
+`GS_FULLYCLOSED` wait, `Fix enter ... hp=1000 fire=1 ftimer=0 ws=0,0` at
+t=19524, and the next probe is `status=0 hp=1000 fire=0 ws=0,0 g4=3/0.06/1`
+with the rider `state=50 hp=100`; at `g4=4/4.95/1` and the final probe
+(t=54585) the bike is alive (`hp=984 status=0`) and the rider alive. No
+`BlowUpCar`.
+
+Host tests: `revc75-tests-output.txt` 2,650 B SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f` (same
+bytes/hash as REVC-70..74), 23 tests exit 0, `count 23 failed 0`.
+
+**`CBike` diagnostic (temp-only, not committed).** Harness source
+`revc72-diag-src/`, build `revc72-diag-build/`, fixed diagnostic ELF
+**37,561,868 B** SHA256
+`e7037a74dc3c4c4c43dbaf1bf1020d9b7d3cdc7c8030491af3d0fbd54212d87f` (not the
+release ELF; includes the garage fix and temporary `WII bike` op/ped/diag
+hooks). All runs hidden/muted on `dolphin-profile-revc27`, SD
+`F:/opencode_tmp/reVC-sd-39.img`, fresh PIDs; all
+`killed=False exitCode=0`, 0 `Invalid read/write`, `VK_ERROR_DEVICE_LOST`,
+`PANIC`, `CoreTiming.*assert`, `-nan`, one `Shutdown complete`.
+
+| Run | Scenario | Script SHA256 (1,088 B) | PID / elapsed | Log bytes / lines / SHA256 |
+|---|---|---|---:|---|
+| `revc75-cbike-water2` | water entry, 1p 60 s | `f56f74107738da3530aab281eeae6cd0ffe68cd5a57b82088188274d1d111a72` | 25548 / 36.2 s | 1,177,308 / 12,458 / `8eedb8232e104c816cd2958d19eb7831a987fb9bada4fe1cd65955ef8df1fe9e` |
+| `revc75-cbike-damage3` | damage/fire/explosion/wreck, 1p 60 s | `a77f0f1c30ed2bd0ca7cb966f7a576a9eb88a38afb2c18014afe6e616f8f8090` | 43644 / 31.3 s | 1,639,386 / 17,312 / `61e9b096e559674f9df2915bcd7214811918ca56aced0e773f567f4506291f10` |
+| `revc75-cbike-garage4` | burst tyres + damage -> respray/repair, 1p 60 s | `c97b1de03174adb2a43275fb30d2f4a94bb5f815bb991109635e12f378384d43` | 15564 / 38.6 s | 1,280,913 / 13,487 / `15da673a2252a175990506d68d6a912c933adb9957adc793e8fbd1575d2ec28d` |
+| `revc75-cbike-burngarage-fixed` | burning bike -> respray, post-fix, 1p 60 s | `07ce56806323303a0f728d5cd38578bc130ea02ddb20b68e6a10025188414d9e` | 22760 / 47.4 s | 1,331,659 / 14,016 / `b82cd6f1598c3d01336b289f169eacff61f46879580ff107bda2f296e6e5e5fe` |
+| `revc75-cbike-mp` | 4p pillion -> fire/explosion, 60 s | `de11e341e3eec8decd59171e87e826be04876a00fd7e69ffdd20b23d15bf5c20` | 3364 / 40.3 s | 1,593,613 / 16,816 / `bdb2c5f56afdfbf619f13b8711c2e64fe7893c0205a3f8f8bdbc3946f8e55625` |
+| `revc75-cbike-soak280` | 4p ramp + apron soak, 280 s | `4a6d7e443a22b40a6eb189be939f89276d36d1bb6b9bd5799c22d6f7e1925163` | 35640 / 150.2 s | 2,797,795 / 29,518 / `448e4f43a085e37373230813f9871e092cafa3bb5798aef1b1d614b71c1b94dc` |
+
+**Scenario outcomes.** Water: buoy touch -> inwater/drown (ratio 0.743),
+driver hp 100->94->28->19->11->3, `KnockOffRider weapon=43` (drowning) at
+t=20725, ped state 54->55 in water, hospital respawn `state=1 hp=100` at
+t=26073; bike stays `status=4 hp=1000 water=1 drown=1 touch=1` at
+`(519.348,-1552.635,2.937)` through t=54602. Damage: nine `bikedmg` ops
+1000->190; fire with `ftimer` 1085..4588; `BlowUpCar ... ftimer=5005` at
+t=29639; `status=5 hp=0`, rider state 55, wreck settles speed 0 timers 4.0.
+Garage: burst wheels `ws=1,1`, hp=500 -> respray -> `Fix enter hp=1000
+ws=1,1` at t=20525 -> next probe `hp=1000 status=0 ws=0,0 g4=3/0.93/1
+money=1900`, rider drives, persists to t=54585 (`g4=4/4.95/1`). Multiplayer:
+partner 2 pillion `pax=1 seat=2 state=50`; dmg 1000->400->150; `BlowUpCar
+... ftimer=5005 pax=1` at t=28638; player 1 state 55, partner 2
+`present=0`, session off then respawn and all partners back in. Soak280:
+527 alive probes t=11359..274639, all `status=0`, hp 978..1000, `fire=0
+ws=0,0 drv=1`, rider `pedstate=50` on all alive probes, 1,768.70 m sampled
+travel, bbox `x=-1506.155..-1165.011 y=-1266.053..-922.939 z=14.222..18.359`,
+ramp peak 18.359 with one airborne `wheels=0` sample at t=15363, apron bbox
+`x=-1506.155..-1434.332 y=-1266.053..-1168.410`, peak speed 0.4613, 20/20
+`seek` legs arrived (174 active seek lines all `pedstate=50` + 20 arrived
+lines), 264 geo lines model 191 with `up.z=0.855..1.000` and ramp min
+`nz=0.925`, no diag events, `WII autotest: 280 s played, quitting`.
+Discarded attempts (first damage/garage scripts had timestamp-first op
+syntax; garage2 quicksave/warp stale-pointer duplicate-bike artifact;
+garage3 drove into the garage wall; soak270 had `22000 warp` token order so
+warps never fired; soak270b teleported the occupied bike under the raised
+city sidewalk before collision streamed, falling to z=-92) are documented in
+`docs/REVC-75-CBIKE-RELEASE-PATHS.md`; none was a release defect.
+
+**Release gates on the rebuilt ELF (all 13).** Every gate run
+`killed=False exitCode=0`, 0 fault markers, expected autotest quit and
+`Shutdown complete`: `revc75-gate-hd` (PID 44296, 98.6 s, log 1,486,591 B
+SHA256 `a514e395...1f95b8`; HD replay 800,008 B/8 slots/474 frames +
+quicksave load), `revc75-gate-garage` (27768, 73.1 s, 1,371,404 B
+`c052410e...d86705`; respray on player 2, froze player 2, released),
+`revc75-gate-hideout4` (4424, 145.1 s, 1,213,444 B `455a85ca...d46f7`;
+foot/car open + full branch/message), `revc75-gate-idx0` (39080, 65.6 s,
+1,123,336 B `df372614...e3ccbc`), `revc75-gate-idx3` (23168, 60.2 s,
+1,032,219 B `b7d6c771...458951`), `revc75-gate-idx6` (33804, 46.7 s,
+1,104,243 B `0916ba00...f62ef1`), `revc75-gate-koth` (19520, 78.6 s,
+1,726,555 B `46522bc4...7ef414`; player 1 +$1000, off over),
+`revc75-gate-toyrace` (24152, 146.9 s, 1,920,246 B `a72482d9...6dced`;
+nobody raced as baseline), `revc75-gate-toyrace-driven` (35912, 134.5 s,
+1,931,227 B `c3ece06f...c7aa37`; player 3 +$1000), `revc75-gate-danceoff`
+(23860, 92.0 s, 1,178,757 B `b7fae7cf...c90c`; 65 hits, player 1 +$1130),
+`revc75-gate-smuggling` (29528, 277.9 s, 2,975,380 B `a7d5b05f...ce43e`;
+off delivered), `revc75-gate-cnr` (10736, 95.3 s, 1,100,999 B
+`d6d9866e...3b0de`; case delivered by player 1), `revc75-gate-copshift`
+(16420, 139.2 s, 2,237,451 B `85135ad8...a0816`; clean spawn, case
+open/timeout, cop shift off session, wall back, no `-nan` or `player 1 was
+moved`).
+
+**SD restored/verified:** `/APPS/REVC/input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`;
+`/APPS/REVC/autotest.txt` 5 B
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+No Dolphin process remained; all 29 `dolphin-revc56-revc75-*.log` files
+(46,648,477 B) were removed after extracting `revc75-log-manifest.txt`
+(evidence lines in `revc75-evidence.txt`; small runner/gate/build/test files
+kept under Temp/opencode). Not covered: real Wii hardware/audio; property
+purchase / `CHANGE_GARAGE_TYPE` / `main.scm`; arbitrary off-map terrain;
+bike models other than PCJ600 in this unit; normal release `CBike`
+spawn/cheat surface (still no documented Wii route, harness-only); other
+garage types with a burning bike. Full details and all hashes in
+`docs/REVC-75-CBIKE-RELEASE-PATHS.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
