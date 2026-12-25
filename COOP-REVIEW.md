@@ -4808,6 +4808,116 @@ speaker, VRes/remote reconnection, four physical controllers); only free-roam
 indices 0, 3, 6 (plus 4 in REVC-67) were exercised, not the other free-roam
 garages or the `main.scm` property-purchase `CHANGE_GARAGE_TYPE` path.
 
+## REVC-69: Cop Shift menu-seat launch fixed, release rebuilt and re-rehearsed
+
+**One real defect found and fixed; not docs-only.** On the REVC-68 release the
+Cop Shift menu start launched the cruiser into the sky and left player 1 down
+(`session off: player 1 down`) in both pre-fix runs (`revc69-copshift.log`,
+`revc69-copshift2.log`, 0 fault markers). The first drive frame carried
+corrupted contact data (`WII drive
+geo ... colz=-15.45,-15.45,-15.45,-nan nz=0.00,0.00,0.00,-nan` at z=15.448),
+then z rose to 38.122/38.129, 83.473/103.803 and 106.749/139.998, all three
+partners logged `out (player 1 was moved)` and the mode ended `cop shift off
+(no crew)`. Temporary instrumentation (since reverted) showed menu seating left
+partners at their old positions, so `CVehicle::SetDriver`/`AddPassenger` fed an
+unbounded lever arm into `ApplyTurnForce` and produced a turn speed of
+`-2.998, 18.013, 0` rad/frame; first wheel contact ratios `1.00/0.07/1.00/0.06`
+plus suspension dampening injected 9.4758 speed on the next frame.
+
+**Fix `adf6544d`** (5 files, +238/-15): `src/core/SeatTorque.h` adds pure
+`SeatTorqueOffset` (reject ped offsets beyond 4 m or NaN); `Vehicle.cpp` skips
+the seat weight torque from all three seating entry points when rejected;
+`CoopModes.cpp` clears residual move/turn speed after menu seating;
+`Automobile.cpp` initializes `m_aWheelColPoints` in the constructor; new
+`tests/wii_seat_torque_test.cpp` pins the rule and call sites.
+
+**Fixed release**, rebuilt from committed tree
+`adf6544db583f76f266a212a250bb6b4f05d0be4` with `revc65-build.sh`
+(`REVC_WII_MEMSET_GUARD=OFF`): ELF `build-wii-release/src/reVC.elf`
+**37,515,832 B**, MD5 `4C00CA78C7BE343183C1F78AAFE465AA`, SHA256
+`aaf3da4f65158abc15ca118fc77dcfcd13b38e1877ce62bfa1d820ae38eec422`; DOL
+`build-wii-release/src/reVC.dol` **5,452,816 B**, MD5
+`12F6C4C37C35FFA2A88E67CE16C5A82C`, SHA256
+`7b6dd8fa206ebb8dc7482b3d54c2ab4633a4c0e865413eafea06b930cb3052a5`.
+Gate output `revc69-release-gate-fixed.txt`: loadable bytes 5,452,524, raw
+loadable SHA256 `c326fcc151dd0297c98e2d12ad83d1be60a37c554f214efc8add612c73be85a8`,
+stamp `'Dec 25 2026 08:13:38 UTC'`, git SHA
+`adf6544db583f76f266a212a250bb6b4f05d0be4`, normalized loadable SHA256
+`c509fe3da1fa4c59679c151d7b358ef97a52e20b67c56b9ada942abf66dc8124`,
+`__wrap_` symbols 0, memguard false. (Initial REVC-68 release: ELF 37,512,932 B
+MD5 `BA7F1BD8596580D17BE697A965CE626A`, DOL 5,452,432 B MD5
+`3A91A0F5704262B76F9CBFFA6770DCBD`, 0 fault markers in its KOTH/toy-race runs.)
+
+**Fix verified on the final release.** Every final Cop Shift run logs clean
+first-frame contacts and an on-ground settle: `WII drive geo ... z=15.448
+colz=-15.45,... nz=1.00,...` then `z=14.671` and `z=14.642`; no final log has
+`-nan` in drive geo or `out (player 1 was moved)`. Runs log `cop shift on`,
+`AIRPORT APRON venue at -1524 -1135`, `lobby armed for mode 0`, `case open`,
+`case lost (timeout/leash)` cycles, `cop shift off (siren off)`, 200 s autotest
+quit, shutdown. The `revc69-copshift-fixcheck` pre-commit build (PID 37600,
+75.4 s) had already shown the same on-ground settle.
+
+**Final-release rehearsals** (hidden muted Dolphin, profile
+`dolphin-profile-revc27`, fixed release ELF, `revc67-run.ps1`; every run
+`killed=False exitCode=0`, 0 fault markers; logs under
+`.../dolphin-profile-revc27/Logs/`):
+
+| Mode | Inputs (script / autotest SHA256) | PID, elapsed | Log bytes, lines, SHA256 |
+|---|---|---|---|
+| King of the Hill (7) | `input-script-koth.txt` `7ea6ace63465b778995cf13e304c1b0e7fb421bbe8b03d4275d911abb05d59a5` / `4 140` `20ad30b48bef5e8db16bb4de1d8a2d1e9dec869a5caa7d1c4a7fc56cc906b9f2` | 31904, 45.9 s | `...fixed-koth.log` 1,719,615, 18,564, `e1019a80dfe2cbe97071e60eb1c213412ad9051509ce8b3f055e1c2ce797249f` |
+| Toy race (3) | `input-script-rc-race.txt` `82dc9ac17c7b6ef22a13d6faea6626bd02f135e4434b9454e1d4e6641b548e27` / `4 200` `3659e0a6d8b265213310636a80a70ad613ff37fc3341b2d52c6ceac6d069918e` | 46344, 66.9 s | `...fixed-toyrace.log` 1,926,806, 20,903, `806c3e223e591fb80c72a30812fa7b24a611d2028769c3f23f14394767f0c5ea` |
+| Dance Off hits (4) | `input-script-dance-off-hits.txt` `b1cc33d024ac99a74e3f1faf22e75bdfe54e03ee62bd95a376e58fd2202fe829` / `4 140` `20ad30b48bef5e8db16bb4de1d8a2d1e9dec869a5caa7d1c4a7fc56cc906b9f2` | 26388, 50.9 s | `...fixed-danceoff.log` 1,183,902, 12,899, `2dbdbba01bbf46e4e1d9a0515e5785e70d13987790dd7837e7ae40c572cc8f35` |
+| Smuggling Run (1) 360 s | `input-script-smuggling-run-sail.txt` `c5c92572ec8cbf3dd095768285155d3c7b718be5d9ecb03158458cc34d0c2fdb` / `4 360` `2d3bd875f09d25f9fa01b390918415c85e452bf0dd269e034ff0778e3212d4f1` | 38832, 149 s | `...fixed-smuggling.log` 2,775,381, 30,448, `6780788057d675056a1c4006091074b1db2dcddc6e69a5f565906896bff566df` |
+| Smuggling Run (1) 480 s | same / `4 480` `5dd0a20002d860dee42b50948597329450e53474e72efc224a40fe978310e04a` | 49176, 177.6 s | `...fixed-smuggling-480.log` 3,143,264, 34,801, `958eeba308825bbd56ad1f5e0210c261216937dfb7329cbf27b5d29da3c87272` |
+| Cops & Robbers (5) | `input-script-cnr-play.txt` `febf15caf1a0676d90144a2db0650a3bd671adda0086678ead97aaaf9be883a1` / `4 100` `6610fac60a45216f0d8c007058cd777458c2e76973888974ba56ff6bb37661f7` | 43080, 40.6 s | `...fixed-cnr-play.log` 1,100,980, 11,892, `2f341e08770cdda733263e0a1e1cf61d6298a7822999b1c117c82f5eb13ffac4` |
+| Cop Shift (0), 3 repeats | `input-script-cop-shift-takedown.txt` `ac8e559bf0dd9496ddaf4228587143de7860f30ecb395d57e41b4d7d5533d52f` / `4 200` `3659e0a6d8b265213310636a80a70ad613ff37fc3341b2d52c6ceac6d069918e` | 17716 74.7 s; 45956 71.2 s; 48880 67.6 s | `...fixed-copshift1/2/3.log` 2,289,105/2,289,023/2,289,541 B, 24,583/24,583/24,585 lines, `9ae06698211e54e999ebe73cb685e8c454f8c417a3793614e0f443fe81694a77` / `aee868058996a45c6f8c1284c34812a911b542fbb46646548cac1632bc523310` / `e7918f739f2703088f64a8fc8bdf0bdcf71fee7dd658378135e7ef48ac179253` |
+| Cop Shift (0), v1-v4 timing variants | `revc69-copshift-takedown-v1..v4.txt` `640a8fb8ba2cdaf2f971c1ffb80621d7b727e8d659d284494fe8d3bfe1fb0713`, `11f875195a4c99bb16c8f923fa570d830d34e552206ff19de38ad001150846b4`, `88987aeda1a6c25845e833f24ca6a36f458a29d34cda07819c6d5186af9cf8c5`, `32d4d2ea7bba823d32a5c6f86ac820087c6de0ba1d26a4091a7de39af7a02e8f` / `4 200` same | 42196 84.8 s; 21044 68.3 s; 50720 69.3 s; 51400 62.9 s | `...fixed-copshift-v1..v4.log` 2,607,926/2,305,129/2,199,849/2,096,225 B, 27,964/24,763/23,647/22,555 lines, `1c3c7a2cd902b80fb2f2e31d212357ede26ffcf408dd78e38573af554f79a12f`, `d455a54675ca718853aece1be86d4ff25344253a133ef804ea165520c2568fa3`, `05ea9f211243dfae3fa1bf686ea26729d9dd5a96cfb6949367c9c9fea2aafe44`, `dfe69915b5ca9ee610b87c28f72484b5cfc6b71965c6021ea87a927ea316f8f1` |
+
+Key outcome
+lines: KOTH `king of the hill to player 1, +$1000 (89990 ms held)` and
+`the party wall is back`; toy race all four `seated in rc car`, `rc race on`,
+`rc race over on time, nobody raced`, all four `left rc car`, `rc race off
+(over)`, `the party wall is back` (same `nobody raced` outcome as the pre-fix
+`revc69-toyrace.log` baseline); Dance Off `dance-off, 65 hits`, `dance-off to
+player 1, +$1130`, `dance-off off (over)`; Smuggling Run `drop 1` and `drop 2`
+paid (9 crate pays, money $1200), two police boats sunk, `drop 3` spawned but
+neither 360 s nor 480 s reached `drop 3 of 3` or the cache; Cops & Robbers
+`case to player 1`, `case delivered by player 1`; Cop Shift on-ground launch
+fix as above.
+
+**Cop Shift takedown note.** No final-release chase logged a catch: cases were
+lost on timeout/leash (closest `d=2.9` at t=74055 with `suspect=0.28`; at
+t=75056 `d=8.6`, `suspect=0.16` while the player was stopped, then the suspect
+pulled away to 86.7 m). The catch rule (`kStopRange` 12 m, `kStopSpeed`
+5 m/s = 0.10 game speed, `kStopHoldMs` 1200) needs the suspect actually
+cornered; older exploratory debug/guard builds caught it only sporadically
+(`revc69-copshift-guard3.log`: `case closed (cornered), streak 1, pay +$100,
+money $100`, `case p1 caught 1 at t=92320`; `revc69-copshift-dbg.log` at
+t=63176). The law/streets slot is covered end to end on the final release by
+Cops & Robbers and Smuggling Run; the Cop Shift launch defect itself is fixed.
+
+**Host tests.** Final run (`revc69-tests-output.txt`, command
+`C:/devkitPro/msys2/usr/bin/bash.exe -lc /c/Users/sherv/AppData/Local/Temp/opencode/revc67-tests.sh`)
+all 23 exit 0, exact tail `wii_seat_torque_test : exit=0 : seat torque tests:
+all passed` ... `count 23 failed 0` (pre-commit run also 23/0 in
+`revc69-tests-precommit.txt`).
+
+**SD restore proof.** Originals restored with `revc45-sd.py put` from
+`revc67-sd-orig-input-script.bin` / `revc67-sd-orig-autotest.bin`;
+`revc58-check-sd.py` verified:
+
+```
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+A final `Get-Process Dolphin` check found no process. Not covered:
+hardware-only checks (real Wii frame cost, Wiimote speaker, VRes/remote
+reconnection, four physical controllers), a scripted Cop Shift takedown on the
+final release, real driving in the toy race (`nobody raced` before and after),
+the third Smuggling Run drop/cache payout, and Bloodring derby (toy race was
+the derby-or-toy-race rehearsal).
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
