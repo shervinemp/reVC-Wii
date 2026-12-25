@@ -2413,6 +2413,12 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // game (the same functions the weapon, music and phone code call):
 //   speaker <start_ms> shot|static|ring|wake
 //   speaker <start_ms> call <length_ms> <sample_rate>
+//
+// REVC-63 adds the replay form, which presses the replay key (F1, the
+// CPad::TempKeyState.F[0] edge that CReplay::Update tests) so an unattended
+// run can trigger and exit replay:
+//   replay <start_ms> <seconds>   press F1 at start_ms, again <seconds> later
+//   replay <start_ms> stop        press F1 once at start_ms
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2420,7 +2426,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER, SCRIPT_REPLAY };
 
 struct ScriptedStep
 {
@@ -2459,6 +2465,10 @@ struct ScriptedStep
 	int speakerKind;
 	u32 callLengthMs;
 	u32 callRate;
+	// REVC-63: whether the replay step's F1 press is held for this frame and
+	// whether its second (exit) press has been made.
+	bool replayKeyDown;
+	bool replaySecond;
 	// REVC-47: the seekrun step's last target, so a new crate or the drop
 	// ring re-arms the arrival latch instead of holding the old brake.
 	bool runHasTarget;
@@ -2938,6 +2948,9 @@ loadInputScript(void)
 		int speakerFields = 0;
 		char speakerName[32] = {0};
 		unsigned int callLengthMs = 0, callRate = 0;
+		int replayFields = 0;
+		char replayArg[32] = {0};
+		unsigned int replaySeconds = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2980,8 +2993,11 @@ loadInputScript(void)
 								hurtFields = std::sscanf(line, "hurt %u %d %u", &start, &player, &hurtAmount);
 								if(hurtFields < 3){
 									cheatFields = std::sscanf(line, "cheat %u %31s", &start, cheatName);
-									if(cheatFields != 2)
+									if(cheatFields != 2){
 										speakerFields = std::sscanf(line, "speaker %u %31s", &start, speakerName);
+										if(speakerFields != 2)
+											replayFields = std::sscanf(line, "replay %u %31s", &start, replayArg);
+									}
 								}
 							}
 						}
@@ -3128,6 +3144,15 @@ loadInputScript(void)
 			step.kind = SCRIPT_SPEAKER;
 			step.start = start;
 			step.player = 1;
+		}else if(replayFields == 2){
+			if(std::strcmp(replayArg, "stop") == 0)
+				replaySeconds = 0;
+			else if(std::sscanf(replayArg, "%u", &replaySeconds) != 1)
+				continue;
+			step.kind = SCRIPT_REPLAY;
+			step.start = start;
+			step.player = 1;
+			step.duration = replaySeconds * 1000;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3381,6 +3406,29 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				}
 				SYS_Report("WII input: step %d speaker %s at t=%u chan=%d probe=%d\n",
 				           i, name, t, (int)channel, (int)probe);
+			}
+			break;
+		case SCRIPT_REPLAY:
+			// REVC-63: press F1 for one frame (the edge CReplay::Update polls),
+			// and if the step has a duration press it again that many ms later
+			// to leave playback.  A frame with the key up in between keeps the
+			// second press a fresh just-down edge.
+			if(!step.applied){
+				step.applied = true;
+				CPad::TempKeyState.F[0] = 255;
+				step.replayKeyDown = true;
+				SYS_Report("WII input: step %d replay key F1 down at t=%u duration=%u\n",
+				           i, t, step.duration);
+			}else if(step.replayKeyDown){
+				CPad::TempKeyState.F[0] = 0;
+				step.replayKeyDown = false;
+			}else if(step.duration > 0 && !step.replaySecond &&
+			         t >= step.start + step.duration){
+				step.replaySecond = true;
+				step.replayKeyDown = true;
+				CPad::TempKeyState.F[0] = 255;
+				SYS_Report("WII input: step %d replay key F1 down (second) at t=%u\n",
+				           i, t);
 			}
 			break;
 		}

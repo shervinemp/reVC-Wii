@@ -1,0 +1,69 @@
+# REVC-63 runtime replay validation (coop-debug debug input script)
+# All four players move in free roam so the replay ring records a party,
+# then a replay is triggered at 70 s and exited 6 s later at 76 s.
+# replay <start_ms> <seconds>: press F1 at start_ms and again <seconds> later.
+3000 4000 1 a 0 -100
+4000 4000 2 a 0 -100
+5000 4000 3 a 0 -100
+6000 4000 4 a 0 -100
+12000 4000 1 a 60 60
+13000 4000 2 a -60 60
+14000 4000 3 a 60 -60
+15000 4000 4 a -60 -60
+22000 4000 1 a 0 100
+23000 4000 2 a 0 100
+30000 5000 1 0 0 -100
+31000 5000 2 0 0 -100
+38000 5000 3 0 0 -100
+39000 5000 4 0 0 -100
+50000 5000 1 a 0 -100
+52000 5000 2 a 0 -100
+replay 70000 6
+80000 6000 1 a 0 -100
+82000 6000 2 a 0 -100
+# pad 0
+# pad 1
+# pad 2
+# pad 3
+# pad 4
+# pad 5
+# pad 6
+# pad 7
+# pad 8
+# pad 9
+# pad 10
+# pad 11
+# pad 12
+# pad 13
+# pad 14
+# pad 15
+# pad 16
+# pad 17
+# pad 18
+# pad 19
+# pad 20
+# pad 21
+# pad 22
+# pad 23
+# pad 24
+# pad 25
+# pad 26
+# pad 27
+# pad 28
+# pad 29
+# pad 30
+# pad 31
+# pad 32
+# pad 33
+# pad 34
+# pad 35
+# pad 36
+# pad 37
+# pad 38
+# pad 39
+# pad 40
+# pad 41
+# pad 42
+# pad 43
+# pad 44
+ 

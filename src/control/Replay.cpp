@@ -56,6 +56,18 @@
 #include "PartyReplay.h"
 #include "PedType.h"
 
+// REVC-63: runtime replay trace for the hidden Dolphin check.
+#ifdef NINTENDO_WII
+#include "WiiTrace.h"
+#define REPLAY_LOG(...) WiiTraceReport(__VA_ARGS__)
+#else
+#define REPLAY_LOG(...) printf(__VA_ARGS__)
+#endif
+
+static int s_replayPlayerPeds;
+static int s_replayPartnerPeds;
+static uint32 s_replayPlaybackFrames;
+
 uint8 CReplay::Mode;
 CAddressInReplayBuffer CReplay::Record;
 CAddressInReplayBuffer CReplay::Playback;
@@ -408,6 +420,10 @@ void CReplay::RecordThisFrame(void)
 
 void CReplay::GoToNextBlock(void)
 {
+	// REVC-63: one line per filled replay block so a run shows recording
+	// advancing before a replay is triggered.
+	REPLAY_LOG("WII replay: record slot %d full frame=%u\n",
+	           (int)Record.m_bSlot, (unsigned)CTimer::GetFrameCounter());
 	Record.m_pBase[Record.m_nOffset] = REPLAYPACKET_END;
 	BufferStatus[Record.m_bSlot] = REPLAYBUFFER_PLAYBACK;
 	Record.m_bSlot = (Record.m_bSlot + 1) % NUM_REPLAYBUFFERS;
@@ -702,6 +718,7 @@ void CReplay::RetrieveDetailedPedAnimation(CPed *ped, CStoredDetailedAnimationSt
 
 void CReplay::PlaybackThisFrame(void)
 {
+	s_replayPlaybackFrames++;
 	static int FrameSloMo = 0;
 	CAddressInReplayBuffer buf = Playback;
 	if (PlayBackThisFrameInterpolation(&buf, 1.0f, nil)){
@@ -1063,6 +1080,21 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 						new_player->m_fearFlags = CPedType::GetThreats(new_player->m_nPedType);
 						new_p = new_player;
 					}
+					// REVC-63: name the class each ped header was built as, so the log
+					// proves a recorded partner goes through the CPlayerPed path.
+					if (PartyReplayPedTypeIsPlayer(ph->pedtype)) {
+						if ((ePedType)ph->pedtype != PEDTYPE_PLAYER1)
+							s_replayPartnerPeds++;
+						s_replayPlayerPeds++;
+						REPLAY_LOG("WII replay: partner peds=%d player peds=%d index=%d pedtype=%d class=CPlayerPed isplayer=%d\n",
+						           s_replayPartnerPeds, s_replayPlayerPeds,
+						           (int)ph->index, (int)ph->pedtype,
+						           new_p->IsPlayer() ? 1 : 0);
+					} else {
+						REPLAY_LOG("WII replay: ped index=%d pedtype=%d class=CCivilianPed isplayer=%d\n",
+						           (int)ph->index, (int)ph->pedtype,
+						           new_p->IsPlayer() ? 1 : 0);
+					}
 					new_p->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
 					new_p->GetMatrix().SetUnity();
 					CWorld::Add(new_p);
@@ -1199,6 +1231,9 @@ void CReplay::FinishPlayback(void)
 {
 	if (Mode != MODE_PLAYBACK)
 		return;
+	REPLAY_LOG("WII replay: ended frames=%u player_peds=%d partner_peds=%d\n",
+	           (unsigned)s_replayPlaybackFrames, s_replayPlayerPeds,
+	           s_replayPartnerPeds);
 	EmptyAllPools();
 	RestoreStuffFromMem();
 	Mode = MODE_RECORD;
@@ -1280,8 +1315,22 @@ extern CWeaponEffects gCrossHair;
 
 void CReplay::TriggerPlayback(uint8 cam_mode, float cam_x, float cam_y, float cam_z, bool load_scene)
 {
-	if (Mode != MODE_RECORD)
+	if (Mode != MODE_RECORD) {
+		REPLAY_LOG("WII replay: trigger ignored mode=%d\n", (int)Mode);
 		return;
+	}
+	s_replayPlayerPeds = 0;
+	s_replayPartnerPeds = 0;
+	s_replayPlaybackFrames = 0;
+	int partyPeds = 0;
+	int partnerPeds = 0;
+	for (int slot = 0; slot < NUMPLAYERS; slot++) {
+		if (CWorld::Players[slot].m_pPed != nil) {
+			partyPeds++;
+			if (slot > 0)
+				partnerPeds++;
+		}
+	}
 	// A replay snapshots the ped pool, empties it and copies the snapshot back,
 	// and what it puts right afterwards is one player: one wanted record, one
 	// CPlayerInfo.  Couch co-op's partner sits it out and rejoins when it ends.
@@ -1311,6 +1360,9 @@ void CReplay::TriggerPlayback(uint8 cam_mode, float cam_x, float cam_y, float ca
 	Playback.m_bSlot = first;
 	Playback.m_nOffset = 0;
 	Playback.m_pBase = Buffers[first];
+	REPLAY_LOG("WII replay: started mode=%d party_peds=%d partner_peds=%d from_slot=%d record_slot=%d record_offset=%u\n",
+	           (int)Mode, partyPeds, partnerPeds, first, current,
+	           (unsigned)Record.m_nOffset);
 	CObject::DeleteAllTempObjectsInArea(CVector(0.0f, 0.0f, 0.0f), 1000000.0f);
 	StoreStuffInMem();
 	EmptyPedsAndVehiclePools();
