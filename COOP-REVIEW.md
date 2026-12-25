@@ -2199,8 +2199,8 @@ With the final header it prints `party source tests: all passed` (exit 0).
    `FindPlayerPed()->m_fHealth = CWorld::Players[0].m_nMaxHealth` and repaired
    only `FindPlayerVehicle()`; `ArmourCheat` (old 560-564) did
    `FindPlayerPed()->m_fArmour = CWorld::Players[0].m_nMaxArmour`;
-   `KangarooCheat` (old 755-773) changed only `FindPlayerPed()`.  Yet
-   `CPad::DoCheats()` (`Pad.cpp:2227-2239`) runs every pad's own cheat string
+   `KangarooCheat` (old 716-734) changed only `FindPlayerPed()`.  Yet
+   `CPad::DoCheats()` (`Pad.cpp:2273-2285`, old 2227-2239) runs every pad's own cheat string
    and the Wii cheat page (`MenuScreensCustom.cpp:533-576`) follows whichever
    pad opened the menu.  So a partner entering Health or Armour healed/armoured
    player 1 and left themselves untouched.  **Fixed:** `HealthCheat`
@@ -2280,7 +2280,7 @@ With the final header it prints `party source tests: all passed` (exit 0).
    read `FindPlayerVehicle()`/`FindPlayerCoors()`/`FindPlayerSpeed()`, and
    `CPhysical::ApplyCollisionAlt` (old `Physical.cpp:952`) compared
    `B != FindPlayerPed()`.  `CPhysical::ProcessCollisionSectorList` (old
-   `Physical.cpp:1715`) also cleared stale `m_pCollidingEntity` only for
+   `Physical.cpp:1712`) also cleared stale `m_pCollidingEntity` only for
    player 1.  **Fixed:** `Object.cpp:163-224` uses `PartyNearestOnFootPlayer`,
    `PartyBeachballInReach` and `PartyBeachballCanBounce`, and logs
    `WII coop: beachball kicked by player=%d` (`Object.cpp:210`);
@@ -2479,6 +2479,217 @@ contains "WII memguard guard" etc: []
 Converted DOL `build-wii-release/src/reVC.dol`: 5,441,296 bytes, MD5
 `7A75206F005B68B90B988FAC68AB4365`, SHA256
 `4006352FE785E4A0597886D7BF5F8AAE8565888EB25784A625F1A1FD6C6FFC73`.
+
+## REVC-57: post-unit sweep over the REVC-56 party source/target rules
+
+REVC-57 is the standing post-unit sweep over the REVC-56 work and the
+REVC-52..56 party source/target area.  It re-ran the host tests, mutation-
+audited every pure decision in `src/core/PartySource.h` in a temporary copy of
+the worktree, cross-checked every numeric claim in the REVC-56 documentation
+and commit message against the current tree and fresh outputs, and reviewed the
+engine wiring and the items in the sweep brief.
+
+**Result:** no runtime defect was found in the REVC-56 code, so no runtime
+source was changed and the REVC-56 release ELF/DOL remain the current
+binaries.  Three documentation line-number claims were wrong and are fixed
+in the REVC-56 section above: `CPad::DoCheats` is at `Pad.cpp:2273-2285`
+(2227-2239 was the parent commit), `KangarooCheat`'s old range is
+`Pad.cpp:716-734` (not 755-773), and the old `ProcessCollisionSectorList`
+collision-clear line is `Physical.cpp:1712` (not 1715).  Sixteen helper-
+condition mutations passed the old 168-line test; `tests/wii_party_source_test.cpp`
+was strengthened (215 lines, 70 checks) to close every one of those gaps, and
+all 50 mutations now fail.
+
+### Mutation audit (temporary worktree copy)
+
+Temporary copy: `C:/Users/sherv/AppData/Local/Temp/opencode/revc57-mut`
+(copied `src/core`, `src/wii-port`, `tests`; the committed tree was never
+edited for a mutation and the copy was removed afterwards).  Compiler:
+`C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I <copy>/src/core <copy>/tests/wii_party_source_test.cpp -o <copy>/mut_test.exe`.
+Each row reverted one condition in only the copy's `src/core/PartySource.h`,
+rebuilt, and ran the test.  The old column is the committed 168-line
+`tests/wii_party_source_test.cpp` (51 `Check` calls), the new column the
+strengthened 215-line file (70 `Check` calls).  Exact program output lines are
+shown (separated by `<br>`); every non-zero exit is exit 1.
+
+| Helper | Condition reverted | Old test (168 lines, 51 checks) | Strengthened test (215 lines, 70 checks) |
+|---|---|---|---|
+| `PartyCheatApplies` | cheat_partner_slots_only: `slot >= 0 && slot < 4 && present` -> `slot == 0 && present` | exit=1 : FAIL: cheat: partner 2 present applies<br>FAIL: cheat: partner 3 present applies<br>FAIL: cheat: partner 4 present applies<br>FAIL: cheat: targets are exactly the players present<br>party source tests: 4 failure(s) | exit=1 : FAIL: cheat: partner 2 present applies<br>FAIL: cheat: partner 3 present applies<br>FAIL: cheat: partner 4 present applies<br>FAIL: cheat: targets are exactly the players present<br>party source tests: 4 failure(s) |
+| `PartyCheatApplies` | cheat_drop_present: drop `present` | exit=1 : FAIL: cheat: absent partner does not apply<br>FAIL: cheat: targets are exactly the players present<br>party source tests: 2 failure(s) | exit=1 : FAIL: cheat: absent partner does not apply<br>FAIL: cheat: targets are exactly the players present<br>party source tests: 2 failure(s) |
+| `PartyCheatApplies` | cheat_drop_lower_bound: drop `slot >= 0` | exit=1 : FAIL: cheat: slot -1 does not apply<br>party source tests: 1 failure(s) | exit=1 : FAIL: cheat: slot -1 does not apply<br>party source tests: 1 failure(s) |
+| `PartyCheatApplies` | cheat_drop_upper_bound: drop `slot < 4` | exit=1 : FAIL: cheat: slot 4 does not apply<br>party source tests: 1 failure(s) | exit=1 : FAIL: cheat: slot 4 does not apply<br>party source tests: 1 failure(s) |
+| `PartyProfile / PartyPartnerProfile` | profile_always_own: return `own` for every slot | exit=1 : FAIL: profile: player 1 keeps the lead's max health and armour<br>FAIL: profile: partner 2 shares max health and armour<br>FAIL: profile: partner 3 shares max health and armour<br>FAIL: profile: partner 4 shares max health and armour<br>FAIL: profile: partner 2 shares fireproof, fast reload, sprint and drive-by<br>party source tests: 5 failure(s) | exit=1 : FAIL: profile: player 1 keeps the lead's max health and armour<br>FAIL: profile: partner 2 shares max health and armour<br>FAIL: profile: partner 3 shares max health and armour<br>FAIL: profile: partner 4 shares max health and armour<br>FAIL: profile: partner 2 shares fireproof, fast reload, sprint and drive-by<br>party source tests: 5 failure(s) |
+| `PartyProfile / PartyPartnerProfile` | profile_drop_upper_bound: drop `slot >= 4` guard | exit=1 : FAIL: profile: a non-player slot keeps its own values<br>party source tests: 1 failure(s) | exit=1 : FAIL: profile: a non-player slot keeps its own values<br>party source tests: 1 failure(s) |
+| `PartyProfile / PartyPartnerProfile` | profile_drop_lower_bound: drop `slot < 0` guard | exit=0 : party source tests: all passed | exit=1 : FAIL: profile: a negative slot keeps its own values<br>party source tests: 1 failure(s) |
+| `PartyVehicleIsParty` | vehicle_no_partner: return only `isPlayer1Vehicle` | exit=1 : FAIL: vehicle: a partner's vehicle is the party's<br>party source tests: 1 failure(s) | exit=1 : FAIL: vehicle: a partner's vehicle is the party's<br>party source tests: 1 failure(s) |
+| `PartyVehicleIsParty` | vehicle_allow_player1_driver: return `driverIsPlayer` (drops `!driverIsPlayer1`) | exit=1 : FAIL: vehicle: player 1's vehicle is the party's<br>FAIL: vehicle: a player-1-driven vehicle not in focus is not a partner vehicle<br>party source tests: 2 failure(s) | exit=1 : FAIL: vehicle: player 1's vehicle is the party's<br>FAIL: vehicle: a player-1-driven vehicle not in focus is not a partner vehicle<br>party source tests: 2 failure(s) |
+| `PartyVehicleIsParty` | vehicle_no_player1: drop `isPlayer1Vehicle` early true | exit=1 : FAIL: vehicle: player 1's vehicle is the party's<br>FAIL: vehicle: player 1's vehicle is the party's with player 1 driving<br>party source tests: 2 failure(s) | exit=1 : FAIL: vehicle: player 1's vehicle is the party's<br>FAIL: vehicle: player 1's vehicle is the party's with player 1 driving<br>party source tests: 2 failure(s) |
+| `PartyVehicleIsParty` | vehicle_always_true: return `true` | exit=1 : FAIL: vehicle: a player-1-driven vehicle not in focus is not a partner vehicle<br>FAIL: vehicle: an NPC or driverless vehicle is not the party's<br>party source tests: 2 failure(s) | exit=1 : FAIL: vehicle: a player-1-driven vehicle not in focus is not a partner vehicle<br>FAIL: vehicle: an NPC or driverless vehicle is not the party's<br>FAIL: vehicle: a non-party vehicle with player 1 flagged is not the party's<br>party source tests: 3 failure(s) |
+| `PartyVehicleOperatorSlot` | operator_always_fallback: skip driver branch | exit=1 : FAIL: operator: partner 2 driving is the operator<br>FAIL: operator: partner 3 driving is the operator<br>FAIL: operator: a valid driver wins over a bad fallback<br>party source tests: 3 failure(s) | exit=1 : FAIL: operator: partner 2 driving is the operator<br>FAIL: operator: partner 3 driving is the operator<br>FAIL: operator: a valid driver wins over a bad fallback<br>party source tests: 3 failure(s) |
+| `PartyVehicleOperatorSlot` | operator_driver_no_upper_bound: drop `driverSlot < 4` | exit=0 : party source tests: all passed | exit=1 : FAIL: operator: a driver slot above the party uses the fallback<br>party source tests: 1 failure(s) |
+| `PartyVehicleOperatorSlot` | operator_driver_no_lower_bound: drop `driverSlot >= 0` | exit=0 : party source tests: all passed | exit=1 : FAIL: operator: an invalid player driver falls back to player 1<br>party source tests: 1 failure(s) |
+| `PartyVehicleOperatorSlot` | operator_fallback_no_lower_bound: drop `fallbackSlot >= 0` | exit=0 : party source tests: all passed | exit=1 : FAIL: operator: invalid driver and fallback default to player 1<br>party source tests: 1 failure(s) |
+| `PartyVehicleOperatorSlot` | operator_fallback_no_upper_bound: drop `fallbackSlot < 4` | exit=0 : party source tests: all passed | exit=1 : FAIL: operator: a fallback slot above the party defaults to player 1<br>party source tests: 1 failure(s) |
+| `PartyVehicleOperatorSlot` | operator_default_neg1: default returns `-1` instead of `0` | exit=0 : party source tests: all passed | exit=1 : FAIL: operator: a fallback slot above the party defaults to player 1<br>FAIL: operator: invalid driver and fallback default to player 1<br>party source tests: 2 failure(s) |
+| `PartyBombCulpritSlot` | bomb_driver_loses_to_rigger: driver branch skipped when rigger is a player | exit=1 : FAIL: bomb: a player 1 driver is the culprit<br>party source tests: 1 failure(s) | exit=1 : FAIL: bomb: a player 1 driver is the culprit<br>party source tests: 1 failure(s) |
+| `PartyBombCulpritSlot` | bomb_no_driver: skip driver branch | exit=1 : FAIL: bomb: a player 1 driver is the culprit<br>party source tests: 1 failure(s) | exit=1 : FAIL: bomb: a player 1 driver is the culprit<br>party source tests: 1 failure(s) |
+| `PartyBombCulpritSlot` | bomb_no_rigger: skip rigger branch | exit=1 : FAIL: bomb: a remote bomb credits the partner rigger<br>party source tests: 1 failure(s) | exit=1 : FAIL: bomb: a remote bomb credits the partner rigger<br>FAIL: bomb: an invalid player driver falls through to the rigger<br>FAIL: bomb: a driver slot above the party falls through to the rigger<br>party source tests: 3 failure(s) |
+| `PartyBombCulpritSlot` | bomb_driver_no_upper_bound: drop `driverSlot < 4` | exit=0 : party source tests: all passed | exit=1 : FAIL: bomb: a driver slot above the party falls through to the rigger<br>party source tests: 1 failure(s) |
+| `PartyBombCulpritSlot` | bomb_driver_no_lower_bound: drop `driverSlot >= 0` | exit=0 : party source tests: all passed | exit=1 : FAIL: bomb: an invalid player driver falls through to the rigger<br>party source tests: 1 failure(s) |
+| `PartyBombCulpritSlot` | bomb_rigger_no_upper_bound: drop `riggerSlot < 4` | exit=1 : FAIL: bomb: an invalid rigger falls back to player 1<br>party source tests: 1 failure(s) | exit=1 : FAIL: bomb: an invalid rigger falls back to player 1<br>party source tests: 1 failure(s) |
+| `PartyBombCulpritSlot` | bomb_rigger_no_lower_bound: drop `riggerSlot >= 0` | exit=0 : party source tests: all passed | exit=1 : FAIL: bomb: an invalid player rigger falls through to the fallback<br>party source tests: 1 failure(s) |
+| `PartyBombCulpritSlot` | bomb_no_fallback: replace fallback branch with `return 0` | exit=0 : party source tests: all passed | exit=1 : FAIL: bomb: an invalid player rigger falls through to the fallback<br>FAIL: bomb: no player driver or rigger uses the fallback slot<br>party source tests: 2 failure(s) |
+| `PartyBombCulpritSlot` | bomb_default_neg1: default returns `-1` instead of `0` | exit=0 : party source tests: all passed | exit=1 : FAIL: bomb: a fallback slot above the party defaults to player 1<br>party source tests: 1 failure(s) |
+| `PartyTearGasAffects` | teargas_skip_mission: return `!isMissionChar` (stock) | exit=1 : FAIL: tear gas: a partner (player + mission char) is affected<br>party source tests: 1 failure(s) | exit=1 : FAIL: tear gas: a partner (player + mission char) is affected<br>party source tests: 1 failure(s) |
+| `PartyTearGasAffects` | teargas_only_players: return `isPlayer` | exit=1 : FAIL: tear gas: an ordinary ped is affected<br>party source tests: 1 failure(s) | exit=1 : FAIL: tear gas: an ordinary ped is affected<br>party source tests: 1 failure(s) |
+| `PartyScriptFireFlees` | fire_player_flees: return `true` | exit=1 : FAIL: script fire: any player stays in control<br>party source tests: 1 failure(s) | exit=1 : FAIL: script fire: any player stays in control<br>party source tests: 1 failure(s) |
+| `PartyScriptFireFlees` | fire_npc_stays: return `false` | exit=1 : FAIL: script fire: an NPC gets the AI fire state<br>party source tests: 1 failure(s) | exit=1 : FAIL: script fire: an NPC gets the AI fire state<br>party source tests: 1 failure(s) |
+| `PartyBeachballInReach` | kick_allow_level: `dz > 0` -> `dz >= 0` | exit=1 : FAIL: beachball: a player level with the ball does not kick it<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a player level with the ball does not kick it<br>party source tests: 1 failure(s) |
+| `PartyBeachballInReach` | kick_allow_above: `dz < 1.5` -> `dz <= 1.5` | exit=1 : FAIL: beachball: a player above the kick height does not kick it<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a player above the kick height does not kick it<br>party source tests: 1 failure(s) |
+| `PartyBeachballInReach` | kick_allow_far: `dx*dx + dy*dy < 1.0` -> `<= 1.0` | exit=1 : FAIL: beachball: a player exactly a metre away is out of reach<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a player exactly a metre away is out of reach<br>party source tests: 1 failure(s) |
+| `PartyBeachballInReach` | kick_drop_dz_positive: drop `dz > 0` | exit=1 : FAIL: beachball: a player level with the ball does not kick it<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a player level with the ball does not kick it<br>FAIL: beachball: a player behind the ball does not kick it<br>party source tests: 2 failure(s) |
+| `PartyBeachballInReach` | kick_drop_radius: drop horizontal radius | exit=1 : FAIL: beachball: a player exactly a metre away is out of reach<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a player exactly a metre away is out of reach<br>party source tests: 1 failure(s) |
+| `PartyBeachballCanBounce` | bounce_ignore_moving_down: drop `movingDown` | exit=1 : FAIL: beachball: a rising ball does not bounce off a player<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a rising ball does not bounce off a player<br>party source tests: 1 failure(s) |
+| `PartyBeachballCanBounce` | bounce_allow_low_boundary: `dz > -1.05` -> `dz >= -1.05` | exit=0 : party source tests: all passed | exit=1 : FAIL: beachball: a ball at the bottom bounce limit does not bounce<br>party source tests: 1 failure(s) |
+| `PartyBeachballCanBounce` | bounce_allow_high_boundary: `dz < -0.6` -> `dz <= -0.6` | exit=0 : party source tests: all passed | exit=1 : FAIL: beachball: a ball at the top bounce limit does not bounce<br>party source tests: 1 failure(s) |
+| `PartyBeachballCanBounce` | bounce_drop_low_bound: drop `dz > -1.05` | exit=0 : party source tests: all passed | exit=1 : FAIL: beachball: a ball at the bottom bounce limit does not bounce<br>FAIL: beachball: a ball below the bounce range does not bounce<br>party source tests: 2 failure(s) |
+| `PartyBeachballCanBounce` | bounce_drop_high_bound: drop `dz < -0.6` | exit=1 : FAIL: beachball: a ball too low does not bounce<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a ball too low does not bounce<br>FAIL: beachball: a ball at the top bounce limit does not bounce<br>party source tests: 2 failure(s) |
+| `PartyBeachballCanBounce` | bounce_radius_1m: radius `0.9*0.9` -> `1.0` | exit=1 : FAIL: beachball: a ball too far to the side does not bounce<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a ball too far to the side does not bounce<br>party source tests: 1 failure(s) |
+| `PartyNearestOnFootPlayer` | nearest_ignore_present: drop `!present[slot]` | exit=1 : FAIL: beachball: the nearest on-foot player is chosen (partner 2)<br>FAIL: beachball: a partner in a vehicle is skipped<br>FAIL: beachball: an absent partner is skipped<br>FAIL: beachball: no on-foot player means no kicker<br>party source tests: 4 failure(s) | exit=1 : FAIL: beachball: the nearest on-foot player is chosen (partner 2)<br>FAIL: beachball: a partner in a vehicle is skipped<br>FAIL: beachball: an absent partner is skipped<br>FAIL: beachball: no on-foot player means no kicker<br>FAIL: beachball: partner 4 can be the nearest on-foot player<br>FAIL: beachball: a tie keeps the lower player slot<br>party source tests: 6 failure(s) |
+| `PartyNearestOnFootPlayer` | nearest_ignore_inVehicle: drop `inVehicle[slot]` | exit=1 : FAIL: beachball: a partner in a vehicle is skipped<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: a partner in a vehicle is skipped<br>party source tests: 1 failure(s) |
+| `PartyNearestOnFootPlayer` | nearest_first_not_nearest: pick first present instead of nearest | exit=1 : FAIL: beachball: the nearest on-foot player is chosen (partner 2)<br>party source tests: 1 failure(s) | exit=1 : FAIL: beachball: the nearest on-foot player is chosen (partner 2)<br>party source tests: 1 failure(s) |
+| `PartyNearestOnFootPlayer` | nearest_return_0_when_none: `best = 0` instead of `-1` | exit=1 : FAIL: beachball: the nearest on-foot player is chosen (partner 2)<br>FAIL: beachball: no on-foot player means no kicker<br>party source tests: 2 failure(s) | exit=1 : FAIL: beachball: the nearest on-foot player is chosen (partner 2)<br>FAIL: beachball: no on-foot player means no kicker<br>FAIL: beachball: partner 4 can be the nearest on-foot player<br>party source tests: 3 failure(s) |
+| `PartyNearestOnFootPlayer` | nearest_highest_on_tie: `dist < bestDist` -> `dist <= bestDist` | exit=0 : party source tests: all passed | exit=1 : FAIL: beachball: a tie keeps the lower player slot<br>party source tests: 1 failure(s) |
+| `PartyNearestOnFootPlayer` | nearest_skip_slot3: loop `slot < 3` | exit=0 : party source tests: all passed | exit=1 : FAIL: beachball: partner 4 can be the nearest on-foot player<br>party source tests: 1 failure(s) |
+| `PartyCollisionStateApplies` | collision_ignore_player: return `collidingEntityMatches` | exit=1 : FAIL: collision: an NPC is not treated as a player ped<br>party source tests: 1 failure(s) | exit=1 : FAIL: collision: an NPC is not treated as a player ped<br>party source tests: 1 failure(s) |
+| `PartyCollisionStateApplies` | collision_ignore_match: return `isAnyPlayer` | exit=1 : FAIL: collision: an unrelated colliding entity is not cleared<br>party source tests: 1 failure(s) | exit=1 : FAIL: collision: an unrelated colliding entity is not cleared<br>party source tests: 1 failure(s) |
+| `PartyCollisionStateApplies` | collision_always_true: return `true` | exit=1 : FAIL: collision: an NPC is not treated as a player ped<br>FAIL: collision: an unrelated colliding entity is not cleared<br>party source tests: 2 failure(s) | exit=1 : FAIL: collision: an NPC is not treated as a player ped<br>FAIL: collision: an unrelated colliding entity is not cleared<br>FAIL: collision: an NPC with no matching entity is not cleared<br>party source tests: 3 failure(s) |
+
+Engine wiring is not host-testable: the host test compiles only the pure
+header, never the engine.  The wiring of every helper was re-checked by source
+reference instead, and every call site passes the intended arguments:
+
+| Helper | Engine call sites (current tree) |
+|---|---|
+| `PartyCheatApplies` | `src/core/Pad.cpp:407` (HealthCheat), `:590` (ArmourCheat), `:774` (KangarooCheat) |
+| `PartyProfile` / `PartyPartnerProfile` | `src/core/Coop.cpp:636`, `:643` (lead/own profiles), `:646` (sync) |
+| `PartyVehicleIsParty` | `src/vehicles/Automobile.cpp:304`, `src/vehicles/Bike.cpp:2253`, `src/vehicles/Boat.cpp:61`, `src/entities/Physical.cpp:554` (wall-climb) |
+| `PartyVehicleOperatorSlot` | `src/weapons/Weapon.cpp:1138` (Hunter/Sea Sparrow/Sparrow pilot) |
+| `PartyBombCulpritSlot` | `src/vehicles/Vehicle.cpp:1515` (timed car bomb culprit) |
+| `PartyTearGasAffects` | `src/core/World.cpp:1871` (SetPedsChoking) |
+| `PartyScriptFireFlees` | `src/core/Fire.cpp:475` (StartScriptFire) |
+| `PartyNearestOnFootPlayer` | `src/objects/Object.cpp:181` |
+| `PartyBeachballInReach` | `src/objects/Object.cpp:185` |
+| `PartyBeachballCanBounce` | `src/objects/Object.cpp:214` |
+| `PartyCollisionStateApplies` | `src/entities/Physical.cpp:1729` (ProcessCollisionSectorList) |
+| `PartyFirstPlayerSlot` (`src/core/PartyPad.h:95`) | `src/peds/Ped.cpp:2926` (NPC boat boarder, new in REVC-56); helper tested in `tests/wii_party_pad_test.cpp:158-163` |
+
+### Test gaps found and closed
+
+Before the change the test had 51 checks and 16 of the 50 mutations escaped
+(`exit=0 : party source tests: all passed`):
+
+- `PartyPartnerProfile`: negative slot not tested (`profile_drop_lower_bound`).
+- `PartyVehicleOperatorSlot`: out-of-range driver slot, invalid fallback and
+  default `0` not tested (`operator_driver_no_upper_bound`,
+  `operator_driver_no_lower_bound`, `operator_fallback_no_lower_bound`,
+  `operator_fallback_no_upper_bound`, `operator_default_neg1`).
+- `PartyBombCulpritSlot`: out-of-range driver slot, negative rigger slot, valid
+  non-zero fallback and default `0` not tested (`bomb_driver_no_upper_bound`,
+  `bomb_driver_no_lower_bound`, `bomb_rigger_no_lower_bound`,
+  `bomb_no_fallback`, `bomb_default_neg1`).
+- `PartyBeachballCanBounce`: exact `-1.05` / `-0.6` limits and dropping the
+  lower bound not tested (`bounce_allow_low_boundary`,
+  `bounce_allow_high_boundary`, `bounce_drop_low_bound`).
+- `PartyNearestOnFootPlayer`: tie-breaking and slot 3 not tested
+  (`nearest_highest_on_tie`, `nearest_skip_slot3`).
+
+`tests/wii_party_source_test.cpp` now adds 19 checks (51 -> 70): negative
+profile slot, stray player-1 vehicle flag, operator invalid driver/fallback
+limits, bomb invalid driver/rigger/fallback limits, player behind the ball,
+bounce limits and below-range, partner 4 and tie-breaking nearest player, and
+NPC collision with no matching entity.  It still prints
+`party source tests: all passed` (exit 0).
+
+### Cross-check of REVC-56 claims
+
+| Claim | Checked against | Result |
+|---|---|---|
+| Enumeration: 104 files, 1,687 raw matches; per-file rows and column totals (FPe 428, FVe 342, FCo 185, FHe 5, PIF 237, P0 41, G0 436, Pd0 13) | Python recount of the eight raw patterns over `src/` compared with the table at lines 2039-2142 | **match**: 104 files, 0 mismatched rows, totals identical |
+| `PartySource.h` helper line table (20, 26-45, 52, 62, 74, 90, 100, 108, 116, 123, 145) | current `src/core/PartySource.h` | **match** |
+| New engine line cites: `Pad.cpp` 396-429, 582-603, 755-780, 422, 596; `Coop.cpp` 633-665, 660, 2877; `Weapon.cpp` 1126-1154, 1148; `Bike.cpp` 2248-2256, 2326, 2335-2349, 2344; `Boat.cpp` 56-64; `Automobile.cpp` 299-307, 921, 3363-3365; `Physical.cpp` 546-558, 968, 1729; `Vehicle.cpp` 1501-1528, 1525; `Fire.cpp` 475; `World.cpp` 1871; `Object.cpp` 163-224, 210; `Ped.cpp` 2917-2931; `WiiPad.cpp` 2417, 2964, 2966, 3073, 3077-3086, 3285, 3299 | current source lines | **match** |
+| "old" line cites: `HealthCheat` 395-407, `ArmourCheat` 560-564, `Weapon.cpp` 1128, `Bike.cpp` 2320/2329, `Vehicle.cpp` 1504, `Fire.cpp` 472, `World.cpp` 1865, `Object.cpp` 154-204, `Physical.cpp` 952 | parent commit `1be2690f` | **match** |
+| `CPad::DoCheats` at `Pad.cpp:2227-2239` | current `src/core/Pad.cpp` (2273-2285; parent 2227-2239) | **mismatch fixed**: now states both |
+| `KangarooCheat` old 755-773 | parent `Pad.cpp` 716-734; current 755-780 | **mismatch fixed** to old 716-734 |
+| `ProcessCollisionSectorList` old `Physical.cpp:1715` | parent `src/entities/Physical.cpp` 1712 (current 1728-1729) | **mismatch fixed** to old 1712 |
+| `input-script-coop-cheats.txt`: 1,088 bytes, SHA256 `c7373d77c7ae53b5f0a0a94323d1aa86838d3aa3b598dede3d6d5a89c084f5aa`, hurts 1 and 2 by 40 at 12 s, health at 14 s, armour at 18 s | fresh `Get-Item` / `Get-FileHash` / file contents | **match** |
+| Release identity: ELF 37,451,488 B raw SHA256 `ebd7deed...65af3`, loadable 5,440,996 B raw loadable SHA256 `4c3f80c7...1e56`, normalized loadable SHA256 `35028d07...6604`, DOL 5,441,296 B MD5 `7A75206F...4365` SHA256 `4006352F...C73` | fresh `revc44-release-gate.py` run and file hashes on `build-wii-release` | **match** (full gate output below) |
+| Hidden logs: 862,290 / 859,866 bytes; SHA256 `021476...2c60` / `87499a...9737`; 8,823 / 8,802 lines; 0 Invalid read, Invalid write, PANIC, CoreTiming.*assert, session off | direct file reads and Python `readlines()` | **match** |
+| SD restored: `input-script.txt` 1,088 B SHA256 `37f041c2...4f49`; `autotest.txt` 5 B `4 400` SHA256 `ba4d8182...ce1` | read-only FAT chain read of `F:/opencode_tmp/reVC-sd-39.img` | **match** |
+| All fourteen host tests exit 0 | fresh rebuild and run | **match** (output below) |
+| Commit message "21 failures against the pre-fix stub" | historical 168-line test file from `3b358f7a`/`1be2690f` | **historical, unchanged**: that was the 168-line test; the strengthened 215-line test has 70 checks.  The stub itself was not rerun. |
+
+### Items checked with nothing found
+
+- **WiiPad hurt/cheat steps** (`src/wii-port/WiiPad.cpp`): the `hurt %u %d %u` grammar validates player 1..4 and rejects amount 0, stored in `step.duration` (u32); `cheat %u %31s` accepts only `health`/`armour`; `step = ScriptedStep()` zero-initializes `cheatKind`; dispatch uses `CCoop::GetPlayerPed(step.player - 1)`, which validates 0..3 and therefore works for players 3 and 4; an absent player is a no-op; health is floored at 1, armour at 0; single-shot `step.applied` latch.  Negative amount is read by `%u` as a large unsigned (health -> 1, armour -> 0), debug-only.  **Nothing found**; no runtime change.
+- **SharePlayerProfile timing and health** (`src/core/Coop.cpp:632-665`, called at 2877 every `CCoop::Update` after the spawn loop): runs every frame, so mid-game script changes to player 1's max health/armour/upgrade flags (`Script7.cpp:1159`, 1166-1175; `Script4.cpp:272,279`; `Script7.cpp:635`) propagate to every present partner on the next frame.  It writes only `m_nMaxHealth`, `m_nMaxArmour`, `m_bFireproof`, `m_bFastReload`, `m_bInfiniteSprint`, `m_bDriveByAllowed`; it never writes `m_fHealth` or `m_fArmour`, so it cannot overwrite a partner's health/armour.  Absent slots (`m_pPed == nil`) are skipped; the log line runs only on a change.  **Nothing found**; no runtime change.
+- **PartyBombCulpritSlot invalid driver/rigger/-1** (`PartySource.h:74-84`, `Vehicle.cpp:1510-1523`): driver and rigger slots are range-checked 0..3, fallback is 0..3 else 0; `Vehicle.cpp` checks `m_pBombRigger->IsPed()`, cleans the previous `m_pBlowUpEntity` reference, falls back to `FindPlayerPed()` if the chosen slot's ped is nil, and registers the reference.  A -1 or out-of-range driver/rigger reaches the next valid source then player 1.  **Nothing found**; no runtime change.
+- **Tear gas vs mission chars** (`World.cpp:1863-1875`, `PartyTearGasAffects`): a partner (`isPlayer=true, isMissionChar=true`) is affected; player 1 is affected; a non-player `MISSION_CHAR` stays exempt; an ordinary ped is affected; dead/in-vehicle/on-fire/fireproof checks are unchanged.  **Nothing found**; no runtime change.
+- **Script fire vs partners on foot/in vehicles** (`Fire.cpp:470-478`): `PartyScriptFireFlees(ped->IsPlayer())` is false for any player (on foot or in a vehicle), so no `SetFlee`/`SetMoveAnim`; a non-player still flees.  `ProcessFire` was already any-player.  **Nothing found**; no runtime change.
+- **Beachball scoring/multi-player** (`Object.cpp:165-225`, `Physical.cpp:965-969`): nearest present on-foot player is selected in 2D (absent and in-vehicle skipped; tie keeps the lower slot; slots 0..3 all reachable); kick and bounce use the stock thresholds; bounces/score/`RegisterHighestScore` stay on the shared ball; the debug log names the kicker; `ApplyCollisionAlt` resets bounces only when `B` is not any player ped (`IsAnyPlayerPed(nil)` is false).  The "nearest player regardless of side" rule is the documented design at `PartySource.h:121-124`, not a defect.  **Nothing found**; no runtime change.
+- **Partner vehicle operator slot when shared/empty** (`PartySource.h:62-69`, `Weapon.cpp:1133-1141`): a player driver is recognized in any slot 0..3, a non-player/empty driver falls back to player 1; the selected pilot is nil-checked and falls back to `FindPlayerPed()`.  **Nothing found**; no runtime change.
+- **Automobile gear block and KeepAreaAroundPlayerClear** (`Automobile.cpp:921`, `3363-3365`): gear/bus-door/force uses `IsPartyVehicle(this)` (nil-safe, player-1 vehicle or partner-driven vehicle); controls-disabled clears around `pDriver` when it is a player, otherwise player 1, with a nil check.  **Nothing found**; no runtime change.
+- **Ped.cpp boat target selection** (`Ped.cpp:2917-2931`): scans all four present player peds for `m_pCurrentPhysSurface == m_pMyVehicle`; `PartyFirstPlayerSlot` returns the first matching slot or -1 (nil-checked, count clamped to 4); only a found boarder sets `OBJECTIVE_KILL_CHAR_ON_BOAT` and plays `SOUND_PED_CAR_JACKED`; the `CharCreatedBy != MISSION_CHAR || !bIsPlayerFriend` gate is unchanged.  **Nothing found**; no runtime change.
+- **Physical collision bookkeeping** (`Physical.cpp:1728-1729`, `967-968`): `Aped` is assigned `(CPed*)A` unconditionally at function entry, so evaluating `Aped->m_pCollidingEntity == B` is safe for non-ped `A`; `PartyCollisionStateApplies(IsAnyPlayerPed(A), ...)` requires both any-player and matching entity, otherwise leaves the pointer alone; `IsAnyPlayerPed(nil)` returns false.  **Nothing found**; no runtime change.
+- **Health/armour cheat when some slots are absent** (`Pad.cpp:396-429`, `582-603`): loops slots 0..3 with `PartyCheatApplies(slot, player != nil)`, so absent slots are skipped; `healed`/`armoured` bitmasks only mark present players; the log prints 0.0 for absent ones; `HealthCheat` repairs only vehicles actually occupied by present players.  **Nothing found**; no runtime change.
+- **`input-script-coop-cheats.txt` at the repo root**: 93 lines, 1,088 bytes, SHA256 `c7373d77...f5aa`; it contains the `hurt 12000 1 40`, `hurt 12000 2 40`, `cheat 14000 health`, `cheat 18000 armour` steps used for the REVC-56 evidence, so it is kept as evidence.  **Nothing found**.
+- **Adjacent pre-existing observation (not changed)**: `CVehicle::ActivateBombWhenEntered` (`Vehicle.cpp:1537-1551`) assigns `m_pBlowUpEntity = m_pBombRigger` without the `CleanUpOldReference` that REVC-56 added to `ActivateBomb` (`Vehicle.cpp:1517-1518`).  It is outside the REVC-56 diff and reachable only if `m_pBlowUpEntity` was already set on a still-live entity (the other setter, `Vehicle.cpp:1389-1393`, runs when a vehicle is destroyed by an explosion); recorded here for a future change, not fixed in this sweep.  No runtime change.
+
+### Host tests at REVC-57
+
+Fresh build with `C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I src/core` (plus `-I src/wii-port` for `wii_memguard_test`), 14 tests, all exit 0:
+
+```
+count 14
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_memguard_test : exit=0 :
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_party_source_test : exit=0 : party source tests: all passed
+wii_pedtype_test : exit=0 : pedtype tests: all passed
+wii_pitch_spot_test : exit=0 :
+wii_rc_result_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_venue_search_test : exit=0 :
+```
+
+### Runtime and release evidence at REVC-57
+
+No runtime source file changed in REVC-57 (only `tests/wii_party_source_test.cpp` and docs), so there is no new Dolphin run and no rebuild: the REVC-56 hidden muted Dolphin logs in `C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-before-cheats.log` and `dolphin-revc56-after-cheats.log` remain the runtime evidence, and the REVC-56 release ELF/DOL remain the current binaries.  Both log hashes, line counts, error counts and the restored SD image files were re-verified read-only above.  The release gate was re-run fresh on `build-wii-release/src/reVC.elf`:
+
+```
+file build-wii-release/src/reVC.elf bytes 37451488
+raw sha256 ebd7deed63c1974d35ba5cbb550ca230d040de5e382633f89711780d77165af3
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4679124 memsz=4679124 flags=5
+PT_LOAD[2] off=4695264 vaddr=0x8047a4e0 filesz=761872 memsz=761872 flags=6
+PT_LOAD[3] off=17648 vaddr=0x805344f0 filesz=0 memsz=3948480 flags=6
+loadable bytes 5440996
+raw loadable sha256 4c3f80c73f316f8cfdb247d2cc1abb1b6a3c419b2e6254582e2f7f4206691e56
+stamp 'Dec 24 2026 21:33:06 UTC' git sha '3b358f7ad86a814d489529af5339bf68cceee511'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 21:33:06 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '3b358f7ad86a814d489529af5339bf68cceee511' -> NUL bytes
+normalized loadable sha256 35028d0761a96af5b0e2abb5641435033285249cf09bf3963bc45ee8716a6604
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,441,296 bytes, MD5 `7A75206F005B68B90B988FAC68AB4365`, SHA256 `4006352FE785E4A0597886D7BF5F8AAE8565888EB25784A625F1A1FD6C6FFC73` (unchanged from REVC-56).
 
 ## Not covered
 

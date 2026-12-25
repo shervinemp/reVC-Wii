@@ -3154,6 +3154,22 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,441,296 bytes, MD5
 `7A75206F005B68B90B988FAC68AB4365`, SHA256
 `4006352FE785E4A0597886D7BF5F8AAE8565888EB25784A625F1A1FD6C6FFC73`.
 
+**REVC-57 sweep.**  No runtime source changed in REVC-57, so the REVC-56
+hidden muted Dolphin logs above remain the runtime evidence and the REVC-56
+release ELF/DOL remain current; no new Dolphin run was made.  The host test
+`tests/wii_party_source_test.cpp` was strengthened from 168 lines / 51 checks
+to 215 lines / 70 checks after a mutation audit of `src/core/PartySource.h`
+(50 single-condition mutations: 16 escaped the old test, 0 escape the new
+one).  Three REVC-56 documentation line-number claims (`Pad.cpp` `DoCheats`,
+`KangarooCheat` old range, old `ProcessCollisionSectorList` line) were
+corrected.  The SD image files were re-read read-only and still match the
+restored REVC-56 state: `input-script.txt` 1,088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt` 5 bytes `4 400` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+The full mutation table and sweep record are in `COOP-REVIEW.md`, section
+"REVC-57: post-unit sweep over the REVC-56 party source/target rules".
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end

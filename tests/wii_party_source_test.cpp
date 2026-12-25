@@ -63,6 +63,10 @@ main()
 	      "profile: partner 2 shares fireproof, fast reload, sprint and drive-by");
 	Check(bad.maxHealth == 100 && bad.maxArmour == 100 && bad.driveByAllowed,
 	      "profile: a non-player slot keeps its own values");
+	PartyProfile neg = PartyPartnerProfile(-1, lead, own);
+	Check(neg.maxHealth == 100 && neg.maxArmour == 100 && !neg.fireproof &&
+	      !neg.fastReload && !neg.infiniteSprint && neg.driveByAllowed,
+	      "profile: a negative slot keeps its own values");
 
 	// --- a vehicle of the party -------------------------------------------
 	Check(PartyVehicleIsParty(true, false, false),
@@ -75,6 +79,8 @@ main()
 	      "vehicle: a player-1-driven vehicle not in focus is not a partner vehicle");
 	Check(!PartyVehicleIsParty(false, false, false),
 	      "vehicle: an NPC or driverless vehicle is not the party's");
+	Check(!PartyVehicleIsParty(false, false, true),
+	      "vehicle: a non-party vehicle with player 1 flagged is not the party's");
 
 	// --- whose pad/ped is operating a vehicle -----------------------------
 	Check(PartyVehicleOperatorSlot(1, true, 0) == 1,
@@ -87,6 +93,16 @@ main()
 	      "operator: an NPC driver falls back to player 1");
 	Check(PartyVehicleOperatorSlot(3, true, -1) == 3,
 	      "operator: a valid driver wins over a bad fallback");
+	Check(PartyVehicleOperatorSlot(-1, true, 0) == 0,
+	      "operator: an invalid player driver falls back to player 1");
+	Check(PartyVehicleOperatorSlot(4, true, 2) == 2,
+	      "operator: a driver slot above the party uses the fallback");
+	Check(PartyVehicleOperatorSlot(-1, false, 2) == 2,
+	      "operator: an absent driver uses a valid fallback slot");
+	Check(PartyVehicleOperatorSlot(-1, false, 4) == 0,
+	      "operator: a fallback slot above the party defaults to player 1");
+	Check(PartyVehicleOperatorSlot(-1, false, -1) == 0,
+	      "operator: invalid driver and fallback default to player 1");
 
 	// --- who is the culprit of a car bomb blast ---------------------------
 	Check(PartyBombCulpritSlot(1, true, 1, true, 0) == 1,
@@ -99,6 +115,16 @@ main()
 	      "bomb: no player driver or rigger falls back to player 1");
 	Check(PartyBombCulpritSlot(-1, false, 4, true, 0) == 0,
 	      "bomb: an invalid rigger falls back to player 1");
+	Check(PartyBombCulpritSlot(-1, true, 2, true, 0) == 2,
+	      "bomb: an invalid player driver falls through to the rigger");
+	Check(PartyBombCulpritSlot(4, true, 1, true, 0) == 1,
+	      "bomb: a driver slot above the party falls through to the rigger");
+	Check(PartyBombCulpritSlot(-1, false, -1, true, 2) == 2,
+	      "bomb: an invalid player rigger falls through to the fallback");
+	Check(PartyBombCulpritSlot(-1, false, -1, false, 3) == 3,
+	      "bomb: no player driver or rigger uses the fallback slot");
+	Check(PartyBombCulpritSlot(-1, false, -1, false, 4) == 0,
+	      "bomb: a fallback slot above the party defaults to player 1");
 
 	// --- script fire: any player keeps control ----------------------------
 	Check(!PartyScriptFireFlees(true),
@@ -125,6 +151,8 @@ main()
 	      "beachball: a player above the kick height does not kick it");
 	Check(!PartyBeachballInReach(1.0f, 0.0f, 0.5f),
 	      "beachball: a player exactly a metre away is out of reach");
+	Check(!PartyBeachballInReach(0.5f, 0.5f, -0.1f),
+	      "beachball: a player behind the ball does not kick it");
 	Check(PartyBeachballCanBounce(0.5f, 0.0f, -0.8f, true),
 	      "beachball: a falling ball bounces off a player under it");
 	Check(!PartyBeachballCanBounce(0.5f, 0.0f, -0.8f, false),
@@ -133,6 +161,12 @@ main()
 	      "beachball: a ball too low does not bounce");
 	Check(!PartyBeachballCanBounce(0.95f, 0.0f, -0.8f, true),
 	      "beachball: a ball too far to the side does not bounce");
+	Check(!PartyBeachballCanBounce(0.0f, 0.0f, -1.05f, true),
+	      "beachball: a ball at the bottom bounce limit does not bounce");
+	Check(!PartyBeachballCanBounce(0.0f, 0.0f, -0.6f, true),
+	      "beachball: a ball at the top bounce limit does not bounce");
+	Check(!PartyBeachballCanBounce(0.0f, 0.0f, -1.2f, true),
+	      "beachball: a ball below the bounce range does not bounce");
 
 	bool onFoot[4] = { true, true, false, false };
 	bool inVehicle[4] = { false, false, false, false };
@@ -150,6 +184,17 @@ main()
 	onFoot[0] = false;
 	Check(PartyNearestOnFootPlayer(onFoot, inVehicle, dx, dy) == -1,
 	      "beachball: no on-foot player means no kicker");
+	bool noVehicle[4] = { false, false, false, false };
+	bool onlySlot3[4] = { false, false, false, true };
+	float dx3[4] = { 0.0f, 0.0f, 0.0f, 0.5f };
+	float dy3[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	Check(PartyNearestOnFootPlayer(onlySlot3, noVehicle, dx3, dy3) == 3,
+	      "beachball: partner 4 can be the nearest on-foot player");
+	bool tiePresent[4] = { true, true, false, false };
+	float tieDx[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
+	float tieDy[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	Check(PartyNearestOnFootPlayer(tiePresent, noVehicle, tieDx, tieDy) == 0,
+	      "beachball: a tie keeps the lower player slot");
 
 	// --- collision bookkeeping is for every player --------------------------
 	Check(PartyCollisionStateApplies(true, true),
@@ -158,6 +203,8 @@ main()
 	      "collision: an NPC is not treated as a player ped");
 	Check(!PartyCollisionStateApplies(true, false),
 	      "collision: an unrelated colliding entity is not cleared");
+	Check(!PartyCollisionStateApplies(false, false),
+	      "collision: an NPC with no matching entity is not cleared");
 
 	if(failures == 0){
 		std::printf("party source tests: all passed\n");
