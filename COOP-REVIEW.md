@@ -4918,6 +4918,94 @@ final release, real driving in the toy race (`nobody raced` before and after),
 the third Smuggling Run drop/cache payout, and Bloodring derby (toy race was
 the derby-or-toy-race rehearsal).
 
+## REVC-70: post-unit sweep of REVC-69 seat-torque fix, Bloodring derby, Smuggling drop 3 and Cop Shift takedown
+
+**Two real defects fixed; all remaining documented gaps covered on the rebuilt
+release.** Source fix commit `78418affea10203d5cb9c67054882c4b559ce931` (3 files,
++216/-21): (1) `SeatRcRacer` in `CoopModes.cpp` now clears the toy's move/turn
+speed after `WarpPedIntoCar`; the RC toy spawns 2.5 m ahead (inside the 4 m guard),
+so `SetDriver` still applied a small seat torque and the REVC-69 toy-race first
+frame turned at `turn=0.1311`; the new release's first frame reads `turn=0.0000`.
+(2) `CBike::CBike` now initialises its own separate `m_aWheelColPoints[4]` like
+`CAutomobile`; it derives from `CVehicle`, not `CAutomobile`, and left the array
+uninitialised for the first pre-collision frame. Test gaps fixed: the
+`SeatMenuDriver` slice matched the forward declaration (line 925) and pinned the
+whole 925-3200 region so a clear-before-warp mutant survived; it is now anchored
+on the definition. Added source pins for `Automobile.cpp`/`Bike.cpp` wheel-point
+init (REVC-69's doc claimed this pin but the test never opened those files),
+`SeatRcRacer` clearing, exact gated call-site blocks, negative-axis boundaries,
+diagonal circle-vs-square witnesses, car-NaN and infinities.
+
+**Mutation audit** (`revc70_mutate.py`, `revc70-mut\results.json`,
+`revc70-mut.log` 10,540 B SHA256
+`d5a4a65d7c14bed283096b45eba433588055f984f7e672a3ba60a27463b76a31`): 74
+single-condition mutants - **69 KILLED, 5 EQUIVALENT (proved), 0 survivors**.
+Header `SeatTorqueOffset`: 29 mutants, 24 killed, 5 equivalent (all NaN-guard
+rewrites; any NaN operand already makes `dx*dx+dy*dy <= limit` false, so the
+early-false guard is unobservable in IEEE arithmetic). Call sites: 45 mutants,
+45 killed. Call-site review: all three `CVehicle::SetDriver`/`AddPassenger`
+lever-arm call sites remain guarded with bounded offsets; bikes use lever-free
+`GetUp()/GetForward()`; `CTrain::AddPassenger` applies no torque; no clone path
+for either wheel array; `SeatMenuDriver`/`MenuSeatPassenger` clear after seating.
+
+**Rebuilt release** from clean committed tree `78418aff` (`revc70-build-final.log`,
+`REVC_WII_MEMSET_GUARD=OFF`, `WII_GAME_BOOT=ON`): ELF 37,516,480 B, MD5
+`BEE9B044FFE311C4765163331398829D`, SHA256
+`a4aa6356ed3fd9014c41a3198e47ec3bba30ce3f58a5114ecd090616c556060e`; DOL
+5,452,880 B, MD5 `30FEA44335B64D1960B8C84B5C9267F9`, SHA256
+`dc2861188bfbbc8979ccac0796229f5ff9b16525165172d0cb5465bf129aaa6b`. Gate
+(`revc70-release-gate-final.txt`): loadable bytes 5,452,608, raw loadable SHA256
+`f2c0debc3d71a3c5882364afaefbe0b1009594cda6c149b09838c9f22ff2a299`, stamp
+`'Dec 25 2026 08:51:32 UTC'`, git SHA `78418affea10203d5cb9c67054882c4b559ce931`,
+normalized loadable SHA256
+`1d0465722cd99cac81e5fa70b7e3b0c6cd22226d99587b017de4b4d5b250f50a`, `__wrap_`
+symbols 0, memguard false. Host tests: 23 exit 0, `count 23 failed 0`
+(`revc70-tests-output.txt`).
+
+**Dolphin rehearsals on the new final release** (hidden muted, profile
+`dolphin-profile-revc27`, 0 fault markers each, every run `killed=False
+exitCode=0`, logs under `.../dolphin-profile-revc27/Logs/`):
+
+| Mode | Inputs (SHA256) | PID, elapsed | Log bytes, lines, SHA256 |
+|---|---|---|---|
+| Toy race (3) | `input-script-rc-race.txt` `82dc9ac1...548e27` / `4 200` `3659e0a6...069918e` | 34148, 73.4 s | `...revc70-fixed-toyrace.log` 1,933,631, 20,973, `e84e5999b21aa3c8baaef17132488d4eebceb25a55c1c86bcbd90d781ae5b70f` |
+| Cop Shift (0) | `input-script-cop-shift-takedown.txt` `ac8e559b...533d52f` / `4 200` same | 21908, 84.8 s | `...revc70-fixed-copshift.log` 2,620,864, 28,132, `1f2e0fe023ac78e3f0879c3a5bdef7881e916d50c126fcfad351a4f4ea05fff8` |
+| Bloodring derby (2) | `revc70-derby-menu.txt` `d98464cc...b715439` (1088 B) / `4 360` `2d3bd875...212d4f1` | 25136, 118.2 s | `...revc70-derby-menu-360.log` 2,528,927, 27,688, `0fc8db1d525c12daab885a4eac0b9e6bc34cb7dccea4395ac04c68527d60edda` |
+| Smuggling Run (1), 900 s | `input-script-smuggling-run-sail.txt` `c5c92572...0c2fdb` / `4 900` `9b7fdb88...8e17e1` | 31944, 295.6 s | `...revc70-smuggling-900.log` 4,708,478, 53,171, `e97670b90b7943ad39fba367766df54a26d56e42dadf1cac26d7cd01c869cd21` |
+
+A 120 s derby probe (PID 11684, 44.6 s, `...revc70-derby-menu.log` 1,636,578 B,
+17,547 lines, SHA256 `1c350cd056906517571795a1616874e200f0ac5a84e70214bc1ddc90da75c391`,
+reached `derby round 1`, 0 faults) preceded the full 360 s run.
+
+**Key outcomes.** Toy race: first frame
+`WII drive geo: base=0.175 z=7.872 colz=-7.87,-7.87,-7.87,-7.87 nz=1.00,...`,
+`WII drive after: speed=0.0068 ... turn=0.0000` (REVC-69 was `turn=0.1311`), four
+seated, `rc race on`, `rc race over on time, nobody raced`, four left, `rc race
+off (over)`, party wall back. Cop Shift: clean on-ground spawn (`base=0.870
+z=15.448 ... z=14.675`, no `-nan`, no `player 1 was moved`) and **a scripted
+takedown was reached**: `WII seek: case p1 d=8.9 ahead=-7.8 suspect=0.01 ...
+at t=95660` (0.5 m/s under the 5 m/s cut, 8.9 m inside 12 m),
+`WII seek: case p1 caught 1 at t=96478`, `WII coop: case closed (cornered),
+streak 1, pay +$100, money $100`, later `cop shift off (siren off)`, party wall
+back. Bloodring derby: `menu minigame 2 armed`, `AIRPORT APRON venue at -1524
+-1135`, `lobby armed for mode 2`, `derby on`, arena before clear cars=14 peds=18
+with `arena cleared cars=0 peds=0`, rounds 1/2/3, `derby, nobody won a round`,
+`derby off (over)`, `arena at mode end cars=8 peds=4`, `arena refilled cars=8
+peds=4` (no driving input, all four parked, match ran to its 300 s cap).
+Smuggling Run 900 s: drops 1 and 2 paid 4 crates each, two police boats sunk
+(+$100 each), drop 3 four crates paid, **`smuggling cache +$300, money $1700`**,
+**`smuggling run off (delivered)`** - this covers the REVC-69 third drop/cache
+gap.
+
+**SD restored/verified:** `revc45-sd.py put` from `revc67-sd-orig-*`; check output
+`autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`,
+`input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`.
+No Dolphin process left running. Full mutation table and evidence in
+`docs/REVC-70-SWEEP.md`. Not covered: hardware-only checks; `CBike` wheel-point
+init is host-pinned but no scripted bike route exists to rehearse it in Dolphin;
+toy race/derby had no driving input (lifecycle only); Cop Shift takedown timing
+remains traffic-dependent.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
