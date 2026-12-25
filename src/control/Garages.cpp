@@ -41,18 +41,34 @@
 #define DEFAULT_DOOR_OPEN_SPEED (0.035f)
 #define DEFAULT_DOOR_CLOSE_SPEED (0.04f)
 
+// Couch co-op: the player slot at the wheel of this vehicle, else the first
+// present player riding in it, else -1 (REVC-61).  PedInCarToWorkOn used to
+// pick the first player in the car regardless of seat, so with a partner
+// driving and player 1 as passenger the garage froze player 1's controls and
+// blamed player 1 for the car bomb.
+static int
+PartyDriverSlotForVehicle(CVehicle *veh)
+{
+	if (veh == nil)
+		return -1;
+	GaragePartyDriver drivers[NUMPLAYERS];
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		drivers[i].present = ped != nil;
+		drivers[i].inVehicle = ped != nil && ped->bInVehicle && ped->m_pMyVehicle == veh;
+		drivers[i].isDriver = drivers[i].inVehicle && veh->pDriver == ped;
+	}
+	return GarageWorkingPlayerSlot(drivers, NUMPLAYERS);
+}
+
 // Couch co-op: whose car the garage is working on.  The respray and the bomb
 // shop used to be player 1's only, so a partner's own car standing in the
 // garage was not resprayed, not repaired and not even noticed.
 static int
 WhichPlayersCar(CVehicle *car)
 {
-	for (int i = 0; i < NUMPLAYERS; i++) {
-		CPlayerPed *ped = CWorld::Players[i].m_pPed;
-		if (ped != nil && ped->bInVehicle && ped->m_pMyVehicle == car)
-			return i + 1;
-	}
-	return 0;
+	int slot = PartyDriverSlotForVehicle(car);
+	return slot >= 0 ? slot + 1 : 0;
 }
 
 static int
@@ -91,6 +107,87 @@ PartyGaragePlaces(CGarage *garage, GaragePlayerPlace *places)
 		}
 	}
 	return count;
+}
+
+// One place per present player for the garage's radius tests (REVC-61):
+// their vehicle's position if they are in one, else their own position.
+static void
+PartyGarageMembers(CGarage *garage, GaragePartyMember *members, bool toCentre)
+{
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		members[i] = GaragePartyMember();
+		members[i].present = ped != nil;
+		if (ped == nil)
+			continue;
+		CVector pos;
+		if (ped->InVehicle() && ped->m_pMyVehicle != nil) {
+			members[i].inVehicle = true;
+			pos = ped->m_pMyVehicle->GetPosition();
+		} else {
+			pos = ped->GetPosition();
+		}
+		if (toCentre) {
+			float dx = Abs(pos.x - garage->GetGarageCenterX());
+			float dy = Abs(pos.y - garage->GetGarageCenterY());
+			float dist = dx > dy ? dx : dy;
+			members[i].distanceSq = dist * dist;
+		} else {
+			members[i].distanceSq = garage->CalcDistToGarageRectangleSquared(pos.x, pos.y);
+		}
+	}
+}
+
+// One place per present player's vehicle for the garage's vehicle tests.
+static void
+PartyGarageVehicles(CGarage *garage, GaragePartyVehicle *vehicles, bool toDoor)
+{
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		vehicles[i] = GaragePartyVehicle();
+		vehicles[i].present = ped != nil;
+		if (ped == nil || !ped->bInVehicle || ped->m_pMyVehicle == nil)
+			continue;
+		vehicles[i].inVehicle = true;
+		CVector pos = ped->m_pMyVehicle->GetPosition();
+		if (toDoor)
+			vehicles[i].distanceSq = garage->CalcSmallestDistToGarageDoorSquared(pos.x, pos.y);
+		else
+			vehicles[i].distanceSq = garage->CalcDistToGarageRectangleSquared(pos.x, pos.y);
+	}
+}
+
+// Whether any present player needs this rotating garage door non-solid.
+static bool
+PartyClearsDoor(CEntity *door)
+{
+	if (door == nil)
+		return false;
+	bool clearance[NUMPLAYERS];
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *player = CWorld::Players[i].m_pPed;
+		clearance[i] = player != nil && GaragePlayerClearsDoor(
+			player->m_pCurrentPhysSurface == door,
+			player->GetPedState() == PED_JUMP,
+			player->GetPedState() == PED_FALL,
+			player->bIsStanding);
+	}
+	return GaragePartyClearsDoor(clearance, NUMPLAYERS);
+}
+
+// Disable/enable the garage controls on every present player's own pad.
+static void
+SetPartyControlsDisabledForGarage(bool disabled)
+{
+	for (int i = 0; i < NUMPLAYERS; i++) {
+		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		if (ped == nil)
+			continue;
+		if (disabled)
+			GetPadFromPlayer(ped)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+		else
+			GetPadFromPlayer(ped)->SetEnablePlayerControls(PLAYERCONTROL_GARAGE);
+	}
 }
 
 // Couch co-op: whether any player is in this vehicle, or is on their way into
@@ -452,14 +549,12 @@ void CGarage::Update()
 		}
 #else
 		if (m_eGarageState == GS_OPENING || m_eGarageState == GS_OPENED) {
-			if (m_pDoor1) {
-				if (FindPlayerPed()->m_pCurrentPhysSurface == m_pDoor1 || FindPlayerPed()->GetPedState() == PED_JUMP || FindPlayerPed()->GetPedState() == PED_FALL || !FindPlayerPed()->bIsStanding)
-					m_pDoor1->bUsesCollision = false;
-			}
-			if (m_pDoor2) {
-				if (FindPlayerPed()->m_pCurrentPhysSurface == m_pDoor2 || FindPlayerPed()->GetPedState() == PED_JUMP || FindPlayerPed()->GetPedState() == PED_FALL || !FindPlayerPed()->bIsStanding)
-					m_pDoor2->bUsesCollision = false;
-			}
+			// Any present player, not only player 1 (REVC-61): a partner
+			// under the rotating door needs it non-solid too.
+			if (PartyClearsDoor(m_pDoor1))
+				m_pDoor1->bUsesCollision = false;
+			if (PartyClearsDoor(m_pDoor2))
+				m_pDoor2->bUsesCollision = false;
 		}
 		else {
 			if (m_pDoor1)
@@ -871,8 +966,11 @@ void CGarage::Update()
 					m_pTarget->RegisterReference((CEntity**)&m_pTarget);
 				}
 			}
-			if (Abs(FindPlayerCoors().x - GetGarageCenterX()) > DISTANCE_TO_CLOSE_COLLECTCARS_GARAGE ||
-				Abs(FindPlayerCoors().y - GetGarageCenterY()) > DISTANCE_TO_CLOSE_COLLECTCARS_GARAGE) {
+			GaragePartyMember collectorMembers[NUMPLAYERS];
+			PartyGarageMembers(this, collectorMembers, true);
+			if (!GaragePartyWithin(collectorMembers, NUMPLAYERS,
+					SQR(DISTANCE_TO_CLOSE_COLLECTCARS_GARAGE),
+					SQR(DISTANCE_TO_CLOSE_COLLECTCARS_GARAGE))) {
 				m_eGarageState = GS_CLOSING;
 				m_pTarget = nil;
 				break;
@@ -892,7 +990,7 @@ void CGarage::Update()
 					((CAutomobile*)(m_pTarget))->m_fFireBlowUpTimer == 0.0f) {
 #endif
 					if (m_pTarget->GetStatus() != STATUS_WRECKED) {
-						CPad::GetPad(0)->SetDisablePlayerControls(PLAYERCONTROL_GARAGE);
+						SetPartyControlsDisabledForGarage(true);
 						FindPlayerPed()->m_pWanted->m_bIgnoredByCops = true;
 						m_eGarageState = GS_CLOSING;
 						TheCamera.SetCameraDirectlyBehindForFollowPed_CamOnAString();
@@ -911,7 +1009,7 @@ void CGarage::Update()
 					MarkThisCarAsCollectedForCraig(m_pTarget->GetModelIndex());
 					DestroyVehicleAndDriverAndPassengers(m_pTarget);
 					m_pTarget = nil;
-					CPad::GetPad(0)->SetEnablePlayerControls(PLAYERCONTROL_GARAGE);
+					SetPartyControlsDisabledForGarage(false);
 					FindPlayerPed()->m_pWanted->m_bIgnoredByCops = false;
 				}
 			}
@@ -1123,19 +1221,32 @@ void CGarage::Update()
 		switch (m_eGarageState) {
 		case GS_OPENED:
 		{
-			float distance = CalcDistToGarageRectangleSquared(FindPlayerCoors().x, FindPlayerCoors().y);
-			// Close car doors either if player is far, or if he is in vehicle and garage is full,
-			// or if player is very very far so that we can remove whatever is blocking garage door without him noticing
-			if ((distance > SQR(DISTANCE_TO_CLOSE_HIDEOUT_GARAGE_IN_CAR) ||
-				!FindPlayerVehicle() && distance > SQR(DISTANCE_TO_CLOSE_HIDEOUT_GARAGE_ON_FOOT)) &&
+			// REVC-61: every present player counts, not only player 1.
+			GaragePartyMember hideoutMembers[NUMPLAYERS];
+			PartyGarageMembers(this, hideoutMembers, false);
+			GaragePartyVehicle hideoutVehicles[NUMPLAYERS];
+			PartyGarageVehicles(this, hideoutVehicles, false);
+			int vehSlot = GarageNearestVehicleSlot(hideoutVehicles, NUMPLAYERS);
+			if (vehSlot >= 0 && hideoutVehicles[vehSlot].distanceSq >
+					SQR(DISTANCE_TO_CLOSE_HIDEOUT_GARAGE_IN_CAR))
+				vehSlot = -1;
+			CVehicle *partyVeh = vehSlot >= 0 ? CWorld::Players[vehSlot].m_pPed->m_pMyVehicle : nil;
+			// Close car doors either if the party is far, or if someone is in a
+			// vehicle and the garage is full, or if everybody is very very far so
+			// that we can remove whatever is blocking the garage door unnoticed.
+			if (!GaragePartyWithin(hideoutMembers, NUMPLAYERS,
+					SQR(DISTANCE_TO_CLOSE_HIDEOUT_GARAGE_ON_FOOT),
+					SQR(DISTANCE_TO_CLOSE_HIDEOUT_GARAGE_IN_CAR)) &&
 				!IsAnyCarBlockingDoor())
 				m_eGarageState = GS_CLOSING;
-			else if (FindPlayerVehicle() &&
-				CountCarsWithCenterPointWithinGarage(FindPlayerVehicle()) >=
+			else if (partyVeh != nil &&
+				CountCarsWithCenterPointWithinGarage(partyVeh) >=
 				FindMaxNumStoredCarsForGarage()) {
 				m_eGarageState = GS_CLOSING;
 			}
-			else if (distance > SQR(DISTANCE_TO_FORCE_CLOSE_HIDEOUT_GARAGE)) {
+			else if (!GaragePartyWithin(hideoutMembers, NUMPLAYERS,
+					SQR(DISTANCE_TO_FORCE_CLOSE_HIDEOUT_GARAGE),
+					SQR(DISTANCE_TO_FORCE_CLOSE_HIDEOUT_GARAGE))) {
 				m_eGarageState = GS_CLOSING;
 				RemoveCarsBlockingDoorNotInside();
 			}
@@ -1154,14 +1265,28 @@ void CGarage::Update()
 			break;
 		case GS_FULLYCLOSED:
 		{
-			float distance = CalcDistToGarageRectangleSquared(FindPlayerCoors().x, FindPlayerCoors().y);
-			if (distance < SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_ON_FOOT) ||
-				distance < SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_IN_CAR) && FindPlayerVehicle()) {
-				if (FindPlayerVehicle() && CGarages::CountCarsInHideoutGarage(m_eGarageType) >= FindMaxNumStoredCarsForGarage()) {
+			GaragePartyMember hideoutMembers[NUMPLAYERS];
+			PartyGarageMembers(this, hideoutMembers, false);
+			if (GaragePartyWithin(hideoutMembers, NUMPLAYERS,
+					SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_ON_FOOT),
+					SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_IN_CAR))) {
+				// A player on foot at the door always opens the garage (to take a
+				// car out); the "no room" message is only for a player driving up
+				// when nobody is on foot at the door.
+				bool onFootAtDoor = GaragePartyWithin(hideoutMembers, NUMPLAYERS,
+					SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_ON_FOOT), -1.0f);
+				GaragePartyVehicle hideoutVehicles[NUMPLAYERS];
+				PartyGarageVehicles(this, hideoutVehicles, true);
+				int vehSlot = GarageNearestVehicleSlot(hideoutVehicles, NUMPLAYERS);
+				if (vehSlot >= 0 && hideoutVehicles[vehSlot].distanceSq >
+						SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_IN_CAR))
+					vehSlot = -1;
+				CVehicle *partyVeh = vehSlot >= 0 ? CWorld::Players[vehSlot].m_pPed->m_pMyVehicle : nil;
+				if (!onFootAtDoor && partyVeh != nil && CGarages::CountCarsInHideoutGarage(m_eGarageType) >= FindMaxNumStoredCarsForGarage()) {
 					if (m_pDoor1) {
-						if (((CVector2D)FindPlayerVehicle()->GetPosition() - (CVector2D)m_pDoor1->GetPosition()).MagnitudeSqr() < SQR(DISTANCE_TO_SHOW_HIDEOUT_MESSAGE) &&
+						if (((CVector2D)partyVeh->GetPosition() - (CVector2D)m_pDoor1->GetPosition()).MagnitudeSqr() < SQR(DISTANCE_TO_SHOW_HIDEOUT_MESSAGE) &&
 							CTimer::GetTimeInMilliseconds() - CGarages::LastTimeHelpMessage > TIME_BETWEEN_HIDEOUT_MESSAGES) {
-							if (FindPlayerVehicle()->GetVehicleAppearance() != VEHICLE_APPEARANCE_HELI && FindPlayerVehicle()->GetVehicleAppearance() != VEHICLE_APPEARANCE_PLANE) {
+							if (partyVeh->GetVehicleAppearance() != VEHICLE_APPEARANCE_HELI && partyVeh->GetVehicleAppearance() != VEHICLE_APPEARANCE_PLANE) {
 								CHud::SetHelpMessage(TheText.Get("GA_21"), false); // You cannot store any more cars in this garage.
 								CGarages::LastTimeHelpMessage = CTimer::GetTimeInMilliseconds();
 							}
@@ -1335,17 +1460,17 @@ CVehicle* CGarage::CarToWorkOn()
 // Couch co-op: the player sitting in the car the garage is working on.  The
 // wanted level stays player 1's -- the heat is the party's, and the law reads
 // player 1's -- but the car and the person in it are the ones the garage is
-// about.
+// about.  REVC-61: the driver first, then any rider -- the old loop returned
+// the first player in the car, so player 1 as passenger took partner 2's
+// frozen controls and bomb blame.
 CPed* CGarage::PedInCarToWorkOn()
 {
 	CVehicle *veh = CarToWorkOn();
 	if (veh == nil)
 		return FindPlayerPed();
-	for (int i = 0; i < NUMPLAYERS; i++) {
-		CPlayerPed *ped = CWorld::Players[i].m_pPed;
-		if (ped != nil && ped->bInVehicle && ped->m_pMyVehicle == veh)
-			return ped;
-	}
+	int slot = PartyDriverSlotForVehicle(veh);
+	if (slot >= 0)
+		return CWorld::Players[slot].m_pPed;
 	return FindPlayerPed();
 }
 
@@ -1491,20 +1616,27 @@ bool CGarage::IsAnyOtherCarTouchingGarage(CVehicle * pException)
 	return false;
 }
 
-// Couch co-op: the party's car at the collector's door, player 1's first.
-// The collector only ever asked for player 1's car, so a collectible one
-// the partner drove in was not handed in at all.
+// Couch co-op: the party's car at the collector's door -- the nearest present
+// player's vehicle, not always player 1's (REVC-61).  The collector only ever
+// asked for player 1's car, so a collectible one the partner drove in was not
+// handed in at all; returning player 1's vehicle first also ignored the
+// partner's car when player 1 was driving somewhere else.
 CVehicle* CGarage::CarAtTheDoor()
 {
-	CVehicle *veh = FindPlayerVehicle();
-	if (veh != nil)
-		return veh;
-	for (int i = 1; i < NUMPLAYERS; i++) {
+	GaragePartyVehicle vehicles[NUMPLAYERS];
+	for (int i = 0; i < NUMPLAYERS; i++) {
 		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		vehicles[i] = GaragePartyVehicle();
+		vehicles[i].present = ped != nil;
 		if (ped == nil || !ped->bInVehicle || ped->m_pMyVehicle == nil)
 			continue;
-		return ped->m_pMyVehicle;
+		vehicles[i].inVehicle = true;
+		CVector pos = ped->m_pMyVehicle->GetPosition();
+		vehicles[i].distanceSq = CalcSmallestDistToGarageDoorSquared(pos.x, pos.y);
 	}
+	int slot = GarageNearestVehicleSlot(vehicles, NUMPLAYERS);
+	if (slot >= 0)
+		return CWorld::Players[slot].m_pPed->m_pMyVehicle;
 	return nil;
 }
 

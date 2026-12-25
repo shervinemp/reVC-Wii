@@ -95,4 +95,126 @@ GarageFrozenPadSlot(int driverSlot)
 	return 0;
 }
 
+// One present player's place in the garage's working vehicle (REVC-61).
+// `inVehicle` means this player is sitting in the vehicle being worked on;
+// `isDriver` means they are the one at its wheel.
+struct GaragePartyDriver
+{
+	bool present;
+	bool inVehicle;
+	bool isDriver;
+};
+
+// Which present player the garage is working for: the player driving the
+// working vehicle, else the first present player riding in it, else -1 (the
+// caller falls back to player 1).  The old PedInCarToWorkOn returned the first
+// player in the car, so with a partner driving and player 1 beside them it
+// froze player 1's controls and blamed player 1 for the car bomb.
+inline int
+GarageWorkingPlayerSlot(const GaragePartyDriver *drivers, int count)
+{
+	if(drivers == 0 || count <= 0)
+		return -1;
+	if(count > 4)
+		count = 4;
+	for(int i = 0; i < count; i++){
+		if(drivers[i].present && drivers[i].inVehicle && drivers[i].isDriver)
+			return i;
+	}
+	for(int i = 0; i < count; i++){
+		if(drivers[i].present && drivers[i].inVehicle)
+			return i;
+	}
+	return -1;
+}
+
+// One present player's vehicle, and how close it is to the garage.
+struct GaragePartyVehicle
+{
+	bool present;
+	bool inVehicle;
+	float distanceSq;
+};
+
+// The present player's vehicle nearest to the garage, or -1 if nobody is in
+// a vehicle.  CarAtTheDoor used to hand back player 1's vehicle first, even
+// when it was across the city, so a partner's car at the collector's door
+// was ignored.
+inline int
+GarageNearestVehicleSlot(const GaragePartyVehicle *vehicles, int count)
+{
+	if(vehicles == 0 || count <= 0)
+		return -1;
+	if(count > 4)
+		count = 4;
+	int best = -1;
+	float bestDist = 0.0f;
+	for(int i = 0; i < count; i++){
+		if(!vehicles[i].present || !vehicles[i].inVehicle)
+			continue;
+		if(vehicles[i].distanceSq < 0.0f)
+			continue;
+		if(best < 0 || vehicles[i].distanceSq < bestDist){
+			best = i;
+			bestDist = vehicles[i].distanceSq;
+		}
+	}
+	return best;
+}
+
+// One present player's distance from a garage.
+struct GaragePartyMember
+{
+	bool present;
+	bool inVehicle;
+	float distanceSq;
+};
+
+// Whether any present player is within the garage's radius: in a vehicle the
+// in-car radius applies, on foot the on-foot radius.  Inclusive, matching the
+// stock `distance > SQR(radius)` close tests.  Negative radii or negative
+// squared distances are ignored rather than treated as a match.
+inline bool
+GaragePartyWithin(const GaragePartyMember *members, int count,
+                   float onFootRadiusSq, float inCarRadiusSq)
+{
+	if(members == 0 || count <= 0)
+		return false;
+	if(count > 4)
+		count = 4;
+	for(int i = 0; i < count; i++){
+		if(!members[i].present || members[i].distanceSq < 0.0f)
+			continue;
+		const float radiusSq = members[i].inVehicle ? inCarRadiusSq : onFootRadiusSq;
+		if(radiusSq >= 0.0f && members[i].distanceSq <= radiusSq)
+			return true;
+	}
+	return false;
+}
+
+// Whether a player needs the rotating garage door non-solid: standing on the
+// door, jumping, falling, or not standing.
+inline bool
+GaragePlayerClearsDoor(bool onDoor, bool jumping, bool falling, bool standing)
+{
+	return onDoor || jumping || falling || !standing;
+}
+
+// Whether any present player needs the door non-solid.  The garage used to
+// check only player 1, so a partner under the door was not let through; one
+// entry per player slot, count clamped to the four slots.
+inline bool
+GaragePartyClearsDoor(const bool *clearance, int count)
+{
+	if(clearance == 0 || count <= 0)
+		return false;
+	if(count > 4)
+		count = 4;
+	for(int i = 0; i < count; i++){
+		if(clearance[i])
+			return true;
+	}
+	return false;
+}
+
 #endif

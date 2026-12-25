@@ -32,6 +32,8 @@
 #include "Coop.h"
 #include "CoopModes.h"
 #include "PartyPad.h"
+#include "PartyPed.h"
+#include "PlayerInfo.h"
 #include "PlayerPed.h"
 #ifdef NINTENDO_WII
 #include "wii-port/WiiTrace.h"
@@ -56,6 +58,29 @@ AnyPlayerWantsCar(CVehicle *veh)
 		wants[i] = player != nil && player->m_carInObjective == veh;
 	}
 	return PartyFirstPlayerSlot(wants, NUMPLAYERS) >= 0;
+}
+
+// The player slot behind an attack: a player ped's own slot, or the first
+// player riding in an attacking vehicle; -1 for an NPC.  REVC-61: this is
+// the party-wide replacement for `attacker == FindPlayerPed() ||
+// attacker == FindPlayerVehicle()` in RegisterThreatWithGangPeds.
+int
+PartyAttackPlayerSlot(CEntity *attacker)
+{
+	if (attacker == nil)
+		return -1;
+	if (attacker->IsPed())
+		return ((CPed*)attacker)->IsPlayer() ? CCoop::GetPlayerIndex(attacker) : -1;
+	if (attacker->IsVehicle()) {
+		CVehicle *veh = (CVehicle*)attacker;
+		if (veh->pDriver != nil && veh->pDriver->IsPlayer())
+			return CCoop::GetPlayerIndex(veh->pDriver);
+		for (int i = 0; i < veh->m_nNumMaxPassengers; i++) {
+			if (veh->pPassengers[i] != nil && veh->pPassengers[i]->IsPlayer())
+				return CCoop::GetPlayerIndex(veh->pPassengers[i]);
+		}
+	}
+	return -1;
 }
 }
 
@@ -2192,7 +2217,9 @@ CPed::ReactToPointGun(CEntity *entWithGun)
 		return;
 
 	if (m_leader) {
-		if (FindPlayerPed() == m_leader)
+		// Any human player leading this ped, not only player 1: a
+		// partner-led ped used to treat their leader like an NPC.
+		if (PartyLeaderIsPlayer(CCoop::GetPlayerIndex(m_leader)))
 			return;
 
 		ClearLeader();
@@ -2292,7 +2319,7 @@ CPed::ReactToAttack(CEntity *attacker)
 		}
 
 	} else if ((IsPedInControl() || m_nPedState == PED_DRIVING) && (CharCreatedBy != MISSION_CHAR || bRespondsToThreats)) {
-		if (m_leader != attacker && (!m_leader || FindPlayerPed() != m_leader) && attacker->IsPed()) {
+		if (m_leader != attacker && !(m_leader != nil && PartyLeaderIsPlayer(CCoop::GetPlayerIndex(m_leader))) && attacker->IsPed()) {
 
 			CPed *attackerPed = (CPed*)attacker; 
 			if (bNotAllowedToDuck) {
@@ -5465,9 +5492,12 @@ void
 CPed::RegisterThreatWithGangPeds(CEntity *attacker)
 {
 	CPed *attackerPed = nil;
-	if ((CharCreatedBy == MISSION_CHAR && bIsPlayerFriend && (attacker == FindPlayerPed() || attacker == FindPlayerVehicle()))
-		|| (attacker && m_leader == attacker)
-		|| (m_nPedType == PEDTYPE_GANG7 && attacker == FindPlayerPed()))
+	int attackerSlot = PartyAttackPlayerSlot(attacker);
+	if (PartyThreatIgnored(CharCreatedBy == MISSION_CHAR, bIsPlayerFriend,
+	        m_nPedType == PEDTYPE_GANG7,
+	        attackerSlot,
+	        attacker != nil && attacker->IsPed() && PartyLeaderIsPlayer(attackerSlot),
+	        attacker != nil && m_leader == attacker))
 		return;
 
 	if (attacker) {
