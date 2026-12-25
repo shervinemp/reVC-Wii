@@ -29,6 +29,7 @@
 #include "Shadows.h"
 #include "Wanted.h"
 #include "SaveBuf.h"
+#include "PartySource.h"
 
 #define INVALID_ORIENTATION (-9999.99f)
 
@@ -54,10 +55,12 @@ CBoat *CBoat::apFrameWakeGeneratingBoats[4];
 static bool
 IsPartyVehicle(CVehicle *vehicle)
 {
-	if(vehicle == FindPlayerVehicle())
-		return true;
+	if(vehicle == nil)
+		return false;
 	CPed *driver = vehicle->pDriver;
-	return driver != nil && driver != FindPlayerPed() && driver->IsPlayer();
+	return PartyVehicleIsParty(vehicle == FindPlayerVehicle(),
+	                            driver != nil && driver->IsPlayer(),
+	                            driver == (CPed*)FindPlayerPed());
 }
 
 const uint32 CBoat::nSaveStructSize =

@@ -25,6 +25,7 @@
 #include "Camera.h"
 #ifdef NINTENDO_WII
 #include "WiiPointerAim.h"
+#include "WiiTrace.h"
 #endif
 #include "Stats.h"
 #include "Garages.h"
@@ -37,6 +38,7 @@
 #include "Coronas.h"
 #include "SaveBuf.h"
 #include "Coop.h"
+#include "PartySource.h"
 
 bool CVehicle::bWheelsOnlyCheat;
 bool CVehicle::bAllDodosCheat;
@@ -1501,7 +1503,27 @@ CVehicle::ActivateBomb(void)
 	if(m_bombType == CARBOMB_TIMED){
 		m_bombType = CARBOMB_TIMEDACTIVE;
 		m_nBombTimer = 7000;
-		m_pBlowUpEntity = FindPlayerPed();
+		// REVC-56: the bomb belongs to whoever is arming it, or to the
+		// player who rigged it at the bomb shop, not always player 1.
+		// The old FindPlayerPed() also skipped RegisterReference, leaving
+		// m_pBlowUpEntity dangling if that partner left before the blast.
+		const bool driverIsPlayer = pDriver != nil && pDriver->IsPlayer();
+		const int driverSlot = driverIsPlayer ? CCoop::GetPlayerIndex(pDriver) : -1;
+		const bool riggerIsPlayer = m_pBombRigger != nil && m_pBombRigger->IsPed() &&
+			((CPed*)m_pBombRigger)->IsPlayer();
+		const int riggerSlot = riggerIsPlayer ? CCoop::GetPlayerIndex(m_pBombRigger) : -1;
+		const int culpritSlot = PartyBombCulpritSlot(driverSlot, driverIsPlayer,
+		                                              riggerSlot, riggerIsPlayer, 0);
+		if(m_pBlowUpEntity != nil)
+			m_pBlowUpEntity->CleanUpOldReference((CEntity**)&m_pBlowUpEntity);
+		m_pBlowUpEntity = CWorld::Players[culpritSlot].m_pPed;
+		if(m_pBlowUpEntity == nil)
+			m_pBlowUpEntity = FindPlayerPed();
+		if(m_pBlowUpEntity != nil)
+			m_pBlowUpEntity->RegisterReference((CEntity**)&m_pBlowUpEntity);
+#ifdef NINTENDO_WII
+		WiiTraceReport("WII coop: car bomb armed by player=%d\n", culpritSlot + 1);
+#endif
 		CGarages::TriggerMessage("GA_12", -1, 3000, -1);
 		DMAudio.PlayOneShot(m_audioEntityId, SOUND_BOMB_TIMED_ACTIVATED, 1.0f);
 	}else if(m_bombType == CARBOMB_ONIGNITION){

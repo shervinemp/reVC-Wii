@@ -32,7 +32,11 @@
 #include "Ped.h"
 #include "PlayerPed.h"
 #include "Coop.h"
+#include "PartySource.h"
 #include "DamageManager.h"
+#ifdef NINTENDO_WII
+#include "WiiTrace.h"
+#endif
 #include "Vehicle.h"
 #include "Automobile.h"
 #include "Bike.h"
@@ -2243,10 +2247,12 @@ CBike::DoDriveByShootings(void)
 static bool
 IsPartyVehicle(CVehicle *vehicle)
 {
-	if(vehicle == FindPlayerVehicle())
-		return true;
+	if(vehicle == nil)
+		return false;
 	CPed *driver = vehicle->pDriver;
-	return driver != nil && driver != FindPlayerPed() && driver->IsPlayer();
+	return PartyVehicleIsParty(vehicle == FindPlayerVehicle(),
+	                            driver != nil && driver->IsPlayer(),
+	                            driver == (CPed*)FindPlayerPed());
 }
 
 void
@@ -2317,7 +2323,7 @@ CBike::VehicleDamage(void)
 			if(damage > 5.0f &&
 			   pDriver &&
 			   m_pDamageEntity && m_pDamageEntity->IsVehicle() &&
-			   (this != FindPlayerVehicle() || ((CVehicle*)m_pDamageEntity)->VehicleCreatedBy == MISSION_VEHICLE) &&
+			   (!IsPartyVehicle(this) || ((CVehicle*)m_pDamageEntity)->VehicleCreatedBy == MISSION_VEHICLE) &&
 			   ((CVehicle*)m_pDamageEntity)->pDriver)
 					pDriver->Say(SOUND_PED_CRASH_VEHICLE);
 
@@ -2326,9 +2332,20 @@ CBike::VehicleDamage(void)
 				m_fHealth -= bTakeLessDamage ? damage/6.0f : damage/2.0f;
 			else if(bTakeLessDamage)
 				m_fHealth -= damage/12.0f;
-			else if(m_pDamageEntity && m_pDamageEntity == FindPlayerVehicle())
+			else if(m_pDamageEntity && m_pDamageEntity->IsVehicle() &&
+			        (m_pDamageEntity == FindPlayerVehicle() || IsPartyVehicle((CVehicle*)m_pDamageEntity))){
 				m_fHealth -= damage/1.5f;
-			else
+#ifdef NINTENDO_WII
+				if(m_pDamageEntity != FindPlayerVehicle()){
+					static uint32 lastPartyRamLog;
+					const uint32 now = CTimer::GetTimeInMilliseconds();
+					if(now - lastPartyRamLog >= 1000){
+						lastPartyRamLog = now;
+						WiiTraceReport("WII coop: partner vehicle ram bonus\n");
+					}
+				}
+#endif
+			}else
 				m_fHealth -= damage/4.0f;
 			if(m_fHealth <= 0.0f && oldHealth > 0)
 				m_fHealth = 1.0f;

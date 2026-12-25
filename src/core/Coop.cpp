@@ -13,6 +13,7 @@
 #include "ModelIndices.h"
 #include "ModelInfo.h"
 #include "Pad.h"
+#include "PartySource.h"
 #include "PedIK.h"
 #include "PedPlacement.h"
 #include "PedType.h"
@@ -617,6 +618,49 @@ ShareWantedLevel(void)
 		CPlayerPed *ped = CWorld::Players[i].m_pPed;
 		if(ped != nil && ped->m_pWanted != nil)
 			s_wanted[i] = ped->m_pWanted->GetWantedLevel();
+	}
+}
+
+// The profile values a partner shares with player 1 (REVC-56).  Every player
+// slot is Clear()ed at load, so a partner's CPlayerInfo starts at the defaults
+// (100 max health/armour, no fireproof, no fast reload, no infinite sprint).
+// The engine's pickups and vehicle bonuses read the collector's own
+// CWorld::Players[slot] max health/armour, while the HUD reads slot 0's: a
+// party where player 1 finished the Paramedic or Vigilante reward was
+// therefore capped at 100 for every partner, and a partner at 120 health
+// could not even touch a health pickup.
+void
+SharePlayerProfile(void)
+{
+	CPlayerInfo &lead = CWorld::Players[LEAD];
+	PartyProfile leadProfile = { lead.m_nMaxHealth, lead.m_nMaxArmour,
+		lead.m_bFireproof, lead.m_bFastReload, lead.m_bInfiniteSprint,
+		lead.m_bDriveByAllowed };
+	for(int i = 1; i < NUMPLAYERS; i++){
+		if(CWorld::Players[i].m_pPed == nil)
+			continue;
+		CPlayerInfo &info = CWorld::Players[i];
+		PartyProfile own = { info.m_nMaxHealth, info.m_nMaxArmour,
+			info.m_bFireproof, info.m_bFastReload, info.m_bInfiniteSprint,
+			info.m_bDriveByAllowed };
+		PartyProfile synced = PartyPartnerProfile(i, leadProfile, own);
+		if(synced.maxHealth == info.m_nMaxHealth &&
+		   synced.maxArmour == info.m_nMaxArmour &&
+		   synced.fireproof == info.m_bFireproof &&
+		   synced.fastReload == info.m_bFastReload &&
+		   synced.infiniteSprint == info.m_bInfiniteSprint &&
+		   synced.driveByAllowed == info.m_bDriveByAllowed)
+			continue;
+		info.m_nMaxHealth = (uint8)synced.maxHealth;
+		info.m_nMaxArmour = (uint8)synced.maxArmour;
+		info.m_bFireproof = synced.fireproof;
+		info.m_bFastReload = synced.fastReload;
+		info.m_bInfiniteSprint = synced.infiniteSprint;
+		info.m_bDriveByAllowed = synced.driveByAllowed;
+		COOP_LOG("WII coop: player %d profile maxhealth=%d maxarmour=%d fireproof=%d fastreload=%d infinitesprint=%d driveby=%d\n",
+		         i + 1, (int)info.m_nMaxHealth, (int)info.m_nMaxArmour,
+		         info.m_bFireproof ? 1 : 0, info.m_bFastReload ? 1 : 0,
+		         info.m_bInfiniteSprint ? 1 : 0, info.m_bDriveByAllowed ? 1 : 0);
 	}
 }
 
@@ -2830,6 +2874,7 @@ CCoop::Update(void)
 			s_spawnTime[player] = now + kRetryMs;
 	}
 
+	SharePlayerProfile();
 	for(int i = 0; i < NUMPLAYERS; i++)
 		UpdateAim(i);
 }

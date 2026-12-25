@@ -2915,10 +2915,19 @@ CPed::ProcessControl(void)
 					}
 					
 					if (!IsPlayer() && m_pMyVehicle->IsBoat()
-						&& FindPlayerPed()->m_pCurrentPhysSurface == m_pMyVehicle
 						&& (CharCreatedBy != MISSION_CHAR || !bIsPlayerFriend)) {
-						SetObjective(OBJECTIVE_KILL_CHAR_ON_BOAT, FindPlayerPed());
-						Say(SOUND_PED_CAR_JACKED);
+						// REVC-56: a partner standing on the boat is as much
+						// of a boarder as player 1.
+						bool onBoat[NUMPLAYERS];
+						for (int i = 0; i < NUMPLAYERS; i++) {
+							CPlayerPed *player = CWorld::Players[i].m_pPed;
+							onBoat[i] = player != nil && player->m_pCurrentPhysSurface == m_pMyVehicle;
+						}
+						int boarder = PartyFirstPlayerSlot(onBoat, NUMPLAYERS);
+						if (boarder >= 0) {
+							SetObjective(OBJECTIVE_KILL_CHAR_ON_BOAT, CWorld::Players[boarder].m_pPed);
+							Say(SOUND_PED_CAR_JACKED);
+						}
 					}
 
 					break;

@@ -16,6 +16,11 @@
 #include "Timecycle.h"
 #include "Stats.h"
 #include "SpecialFX.h"
+#include "PlayerPed.h"
+#include "PartySource.h"
+#ifdef NINTENDO_WII
+#include "WiiTrace.h"
+#endif
 
 #define BEACHBALL_MAX_SCORE 250
 // the proportion of the ball speed compared to the player speed when it hits the player
@@ -157,13 +162,28 @@ CObject::ProcessControl(void)
 		m_vecMoveSpeed.x *= fTimeStep;
 		m_vecMoveSpeed.y *= fTimeStep;
 		m_vecMoveSpeed.z += fPreviousVecSpeedMag - m_vecMoveSpeed.Magnitude2D();
-		if (!FindPlayerVehicle()) {
-			CVector distance;
-			distance.x = FindPlayerCoors().x - GetPosition().x;
-			distance.y = FindPlayerCoors().y - GetPosition().y;
-			distance.z = FindPlayerCoors().z - GetPosition().z;
-			if (distance.z > 0.0 && distance.z < 1.5f && distance.Magnitude2D() < 1.0f) {
-				CVector playerSpeed = FindPlayerSpeed();
+		// REVC-56: the beachball interacts with every present player on foot,
+		// not only FindPlayerPed().  The nearest on-foot player is the one it
+		// reads its kick from; a player in a vehicle is skipped.
+		bool present[4], inVehicle[4];
+		float dx[4], dy[4];
+		for (int slot = 0; slot < 4; slot++) {
+			CPlayerPed *player = slot < NUMPLAYERS ? CWorld::Players[slot].m_pPed : nil;
+			present[slot] = player != nil;
+			inVehicle[slot] = present[slot] && player->InVehicle();
+			if (present[slot]) {
+				dx[slot] = player->GetPosition().x - GetPosition().x;
+				dy[slot] = player->GetPosition().y - GetPosition().y;
+			} else {
+				dx[slot] = dy[slot] = 0.0f;
+			}
+		}
+		int kicker = PartyNearestOnFootPlayer(present, inVehicle, dx, dy);
+		if (kicker >= 0) {
+			CPlayerPed *player = CWorld::Players[kicker].m_pPed;
+			CVector distance = player->GetPosition() - GetPosition();
+			if (PartyBeachballInReach(distance.x, distance.y, distance.z)) {
+				CVector playerSpeed = player->m_vecMoveSpeed;
 				if (fPreviousVecSpeedMag < 0.05f && playerSpeed.Magnitude() > 0.1f) {
 					playerSpeed.z = 0.0f;
 					playerSpeed.Normalise();
@@ -186,9 +206,12 @@ CObject::ProcessControl(void)
 						CMoneyMessages::RegisterOne(GetPosition(), gString, 255, 50, 0, 0.6f, 0.5f);
 						CStats::RegisterHighestScore(3, m_nBeachballBounces);
 					}
+#ifdef NINTENDO_WII
+					WiiTraceReport("WII coop: beachball kicked by player=%d\n", kicker + 1);
+#endif
 				}
 			}
-			if (distance.z > -1.05 && distance.z < -0.6 && m_vecMoveSpeed.z < 0.0f && distance.Magnitude2D() < 0.9f) {
+			if (PartyBeachballCanBounce(distance.x, distance.y, distance.z, m_vecMoveSpeed.z < 0.0f)) {
 				m_vecMoveSpeed.x += (CGeneral::GetRandomNumber() % 8 - 3) / 100.0f;
 				m_vecMoveSpeed.y += (CGeneral::GetRandomNumber() % 8 - 3) / 100.0f;
 				m_vecMoveSpeed.z = Max(m_vecMoveSpeed.z + 0.3f, 0.2f);

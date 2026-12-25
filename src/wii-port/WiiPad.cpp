@@ -2401,7 +2401,12 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // run can pay for a respray.  The down form (REVC-54) kills a player once
 // through the engine's own SetDie, and the arrest form puts them in
 // PED_ARRESTED once, so the co-op death/arrest flow can be exercised without
-// waiting for the police or a crash.
+// waiting for the police or a crash.  The hurt form (REVC-56) lowers one
+// player's health and armour (never below 1 health) and the cheat form calls
+// HealthCheat or ArmourCheat, so the party-wide cheat targeting can be checked
+// without typing a PS2 button sequence:
+//   hurt <start_ms> <player> <amount>
+//   cheat <start_ms> health|armour
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2409,7 +2414,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT };
 
 struct ScriptedStep
 {
@@ -2439,6 +2444,8 @@ struct ScriptedStep
 	// REVC-49: seekcase stops chasing once the shift's streak reaches this
 	// many caught cases (0: never stops early).
 	int catches;
+	// REVC-56: which cheat a SCRIPT_CHEAT step invokes (0 health, 1 armour).
+	int cheatKind;
 	// REVC-47: the seekrun step's last target, so a new crate or the drop
 	// ring re-arms the arrival latch instead of holding the old brake.
 	bool runHasTarget;
@@ -2911,6 +2918,10 @@ loadInputScript(void)
 		int downFields = 0;
 		int arrestFields = 0;
 		int attacksFields = 0;
+		int hurtFields = 0;
+		unsigned int hurtAmount = 0;
+		int cheatFields = 0;
+		char cheatName[32] = {0};
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2947,8 +2958,14 @@ loadInputScript(void)
 					downFields = std::sscanf(line, "down %u %d", &start, &player);
 					if(downFields < 2){
 						arrestFields = std::sscanf(line, "arrest %u %d", &start, &player);
-						if(arrestFields < 2)
+						if(arrestFields < 2){
 							attacksFields = std::sscanf(line, "attacks %u", &start);
+							if(attacksFields != 1){
+								hurtFields = std::sscanf(line, "hurt %u %d %u", &start, &player, &hurtAmount);
+								if(hurtFields < 3)
+									cheatFields = std::sscanf(line, "cheat %u %31s", &start, cheatName);
+							}
+						}
 					}
 				}
 			}
@@ -3050,6 +3067,23 @@ loadInputScript(void)
 		}else if(attacksFields == 1){
 			step.kind = SCRIPT_ATTACKS;
 			step.start = start;
+		}else if(hurtFields == 3){
+			if(player < 1 || player > 4 || hurtAmount == 0)
+				continue;
+			step.kind = SCRIPT_HURT;
+			step.start = start;
+			step.player = player;
+			step.duration = hurtAmount;
+		}else if(cheatFields == 2){
+			if(std::strcmp(cheatName, "health") == 0)
+				step.cheatKind = 0;
+			else if(std::strcmp(cheatName, "armour") == 0)
+				step.cheatKind = 1;
+			else
+				continue;
+			step.kind = SCRIPT_CHEAT;
+			step.start = start;
+			step.player = 1;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3246,6 +3280,31 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				step.applied = true;
 				EverybodyAttacksPlayerCheat();
 				SYS_Report("WII input: step %d attacks at t=%u\n", i, t);
+			}
+			break;
+		case SCRIPT_HURT:
+			if(!step.applied){
+				step.applied = true;
+				CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+				if(ped != nullptr){
+					ped->m_fHealth = ped->m_fHealth > (float)step.duration + 1.0f
+						? ped->m_fHealth - (float)step.duration : 1.0f;
+					ped->m_fArmour = ped->m_fArmour > (float)step.duration
+						? ped->m_fArmour - (float)step.duration : 0.0f;
+					SYS_Report("WII input: step %d (player %d) hurt %u -> health=%.0f armour=%.0f at t=%u\n",
+					           i, step.player, step.duration, ped->m_fHealth, ped->m_fArmour, t);
+				}
+			}
+			break;
+		case SCRIPT_CHEAT:
+			if(!step.applied){
+				step.applied = true;
+				if(step.cheatKind == 0)
+					HealthCheat();
+				else
+					ArmourCheat();
+				SYS_Report("WII input: step %d cheat %s at t=%u\n",
+				           i, step.cheatKind == 0 ? "health" : "armour", t);
 			}
 			break;
 		}

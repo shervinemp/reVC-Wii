@@ -17,6 +17,7 @@
 #include "Fire.h"
 #include "GameLogic.h"
 #include "CarAI.h"
+#include "PartySource.h"
 
 CFireManager gFireManager;
 
@@ -469,7 +470,9 @@ CFireManager::StartScriptFire(const CVector &pos, CEntity *target, float strengt
 	if (target) {
 		if (target->IsPed()) {
 			ped->m_pFire = fire;
-			if (target != FindPlayerPed()) {
+			// REVC-56: any player stays in control on a script fire, not
+			// only FindPlayerPed(); partners are players too.
+			if (PartyScriptFireFlees(ped->IsPlayer())) {
 				CVector2D pos = target->GetPosition();
 				ped->SetFlee(pos, 10000);
 				ped->SetMoveAnim();

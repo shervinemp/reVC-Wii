@@ -41,6 +41,7 @@
 #include "Garages.h"
 #include "Coop.h"
 #include "CoopModes.h"
+#include "PartySource.h"
 #include "PathFind.h"
 #include "Replay.h"
 #include "AnimManager.h"
@@ -297,10 +298,12 @@ SpecialColModelOwner(CAutomobile *car)
 static bool
 IsPartyVehicle(CVehicle *vehicle)
 {
-	if(vehicle == FindPlayerVehicle())
-		return true;
+	if(vehicle == nil)
+		return false;
 	CPed *driver = vehicle->pDriver;
-	return driver != nil && driver != FindPlayerPed() && driver->IsPlayer();
+	return PartyVehicleIsParty(vehicle == FindPlayerVehicle(),
+	                            driver != nil && driver->IsPlayer(),
+	                            driver == (CPed*)FindPlayerPed());
 }
 
 #pragma optimize("", off) // a workaround for another compiler bug
@@ -915,7 +918,7 @@ CAutomobile::ProcessControl(void)
 			acceleration = 0.0f;
 
 		if(bAudioChangingGear && m_fGasPedal > 0.4f && m_fBrakePedal < 0.1f && fwdSpeed > 0.15f &&
-		   this == FindPlayerVehicle() && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_1STPERSON){
+		   IsPartyVehicle(this) && TheCamera.Cams[TheCamera.ActiveCam].Mode != CCam::MODE_1STPERSON){
 			if(GetStatus() == STATUS_PLAYER && !(pHandling->Flags & HANDLING_IS_BUS)){
 				if(m_nBusDoorTimerEnd == 0)
 					m_nBusDoorTimerEnd = 1000;
@@ -3357,7 +3360,9 @@ CAutomobile::ProcessControlInputs(uint8 pad)
 		bIsHandbrakeOn = true;
 		m_fGasPedal = 0.0f;
 
-		FindPlayerPed()->KeepAreaAroundPlayerClear();
+		CPlayerPed *keepClearPed = (pDriver != nil && pDriver->IsPlayer()) ? (CPlayerPed*)pDriver : FindPlayerPed();
+		if (keepClearPed != nil)
+			keepClearPed->KeepAreaAroundPlayerClear();
 
 		// slow down car immediately
 		speed = m_vecMoveSpeed.Magnitude();

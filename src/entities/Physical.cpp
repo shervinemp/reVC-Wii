@@ -20,6 +20,8 @@
 #include "Bike.h"
 #include "Pickups.h"
 #include "Physical.h"
+#include "PlayerInfo.h"
+#include "PartySource.h"
 
 // Debug-only: what the collision phase does to the player's car speed
 // (REVC-29).  Same switch as the drive-path lines in Automobile.cpp.
@@ -541,7 +543,19 @@ CPhysical::ApplyGravity(void)
 	if (!bAffectedByGravity)
 		return;
 #ifdef WALLCLIMB_CHEAT
-	if (gGravityCheat && this == FindPlayerVehicle()) {
+	// REVC-56: the wall-climb cheat is the party's too -- any vehicle with a
+	// player at the wheel, not only FindPlayerVehicle().
+	bool cheatVehicle = false;
+	if (this == (CPhysical*)FindPlayerVehicle())
+		cheatVehicle = true;
+	else if (IsVehicle()) {
+		CVehicle *veh = (CVehicle*)this;
+		CPed *driver = veh->pDriver;
+		cheatVehicle = PartyVehicleIsParty(false,
+			driver != nil && driver->IsPlayer(),
+			driver == (CPed*)FindPlayerPed());
+	}
+	if (gGravityCheat && cheatVehicle) {
 		static CVector gravityUp(0.0f, 0.0f, 1.0f), surfaceUp(0.0f, 0.0f, 1.0f);
 		CVector belowCar = GetPosition() - 2.0f*GetUp();
 		CColPoint point;
@@ -949,7 +963,9 @@ CPhysical::ApplyCollisionAlt(CEntity *B, CColPoint &colpoint, float &impulse, CV
 	CVector speed;
 	CVector vImpulse;
 
-	if(GetModelIndex() == MI_BEACHBALL && B != (CEntity*)FindPlayerPed())
+	// REVC-56: touching the ball is not a miss just because a partner is the
+	// one who touched it.
+	if(GetModelIndex() == MI_BEACHBALL && !IsAnyPlayerPed(B))
 		((CObject*)this)->m_nBeachballBounces = 0;
 
 	if(bPedPhysics){
@@ -1709,7 +1725,8 @@ CPhysical::ProcessCollisionSectorList(CPtrList *lists)
 				numCollisions = A->ProcessEntityCollision(B, aColPoints);
 				if(A->bJustCheckCollision && numCollisions > 0)
 					return true;
-				if(numCollisions == 0 && A == (CEntity*)FindPlayerPed() && Aped->m_pCollidingEntity == B)
+				if(numCollisions == 0 &&
+				   PartyCollisionStateApplies(IsAnyPlayerPed(A), Aped->m_pCollidingEntity == B))
 					Aped->m_pCollidingEntity = nil;
 			}else if(B->IsBuilding() || B->bIsStuck || B->m_phy_flagA08 || altcollision){
 				// This is the case where B doesn't move

@@ -23,6 +23,7 @@
 #include "TempColModels.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "PartySource.h"
 
 #define OBJECT_REPOSITION_OFFSET_Z 2.0f
 
@@ -1862,7 +1863,12 @@ CWorld::SetPedsChoking(float x, float y, float z, float radius, CEntity* reason)
 	for (int32 i = poolSize - 1; i >= 0; i--) {
 		CPed* pPed = CPools::GetPedPool()->GetSlot(i);
 		// suspicious copypaste
-		if (pPed && pPed->m_nPedState != PED_DEAD && !pPed->bInVehicle && !pPed->m_pFire && !pPed->bFireProof && pPed->CharCreatedBy != MISSION_CHAR) {
+		// REVC-56: partners are MISSION_CHAR too (Coop.cpp sets it so the
+		// population manager keeps them), but they are players and must be
+		// affected by tear gas like player 1.  The old test skipped every
+		// MISSION_CHAR, so a partner stood in tear gas unharmed.
+		if (pPed && pPed->m_nPedState != PED_DEAD && !pPed->bInVehicle && !pPed->m_pFire && !pPed->bFireProof &&
+		    PartyTearGasAffects(pPed->IsPlayer(), pPed->CharCreatedBy == MISSION_CHAR)) {
 			if (Abs(pPed->GetPosition().z - z) < 5.0f && Abs(pPed->GetPosition().x - x) < radius &&
 				Abs(pPed->GetPosition().y - y) < radius) {
 				if (!pPed->IsPlayer())

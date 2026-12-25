@@ -39,10 +39,12 @@
 #include "AimAssist.h"
 #include "PlayerPed.h"
 #include "Coop.h"
+#include "PartySource.h"
 #ifdef NINTENDO_WII
 #include "WiiSpeaker.h"
 #include "WiiPointerAim.h"
 #include "WiiPad.h"
+#include "WiiTrace.h"
 #endif
 
 // How far from where the gun already points a drive-by shot may be bent towards
@@ -1123,9 +1125,33 @@ CWeapon::FireInstantHit(CEntity *shooter, CVector *fireSource)
 			target = shooter->GetForward();
 			if (shooter->GetStatus() == STATUS_PLAYER)
 			{
+				// REVC-56: the mounted gun belongs to whoever is flying.
+				// This used to pass FindPlayerPed() as the operator, so a
+				// partner's Hunter/Sea Sparrow/Sparrow auto-aimed with
+				// player 1's ped as the "driver": player 1 was excluded
+				// from the victims instead of the pilot.
+				CVehicle *shooterVehicle = (CVehicle*)shooter;
+				const bool driverIsPlayer = shooterVehicle->pDriver != nil &&
+					shooterVehicle->pDriver->IsPlayer();
+				const int driverSlot = driverIsPlayer
+					? CCoop::GetPlayerIndex(shooterVehicle->pDriver) : -1;
+				const int pilotSlot = PartyVehicleOperatorSlot(driverSlot, driverIsPlayer, 0);
+				CPlayerPed *pilot = CWorld::Players[pilotSlot].m_pPed;
+				if (pilot == nil)
+					pilot = FindPlayerPed();
+#ifdef NINTENDO_WII
+				if (pilotSlot != 0) {
+					static uint32 lastHeliAimLog;
+					const uint32 now = CTimer::GetTimeInMilliseconds();
+					if (now - lastHeliAimLog >= 1000) {
+						lastHeliAimLog = now;
+						WiiTraceReport("WII coop: heli autoaim pilot=%d\n", pilotSlot + 1);
+					}
+				}
+#endif
 				target *= info->m_fRange;
 				target += *fireSource;
-				CWeapon::DoDriveByAutoAiming(FindPlayerPed(), (CVehicle*)shooter, fireSource, &target);
+				CWeapon::DoDriveByAutoAiming(pilot, shooterVehicle, fireSource, &target);
 				target -= *fireSource;
 				target.Normalise();
 				if (model == MI_SEASPAR || model == MI_SPARROW)

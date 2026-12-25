@@ -48,6 +48,7 @@
 #endif
 
 #include "PedTypeMask.h"
+#include "PartySource.h"
 
 #ifdef NINTENDO_WII
 #include "Coop.h"
@@ -395,15 +396,36 @@ void WeaponCheat3()
 void HealthCheat()
 {
 	CHud::SetHelpMessage(TheText.Get("CHEAT3"), true);
-	FindPlayerPed()->m_fHealth = CWorld::Players[0].m_nMaxHealth;
-	if (FindPlayerVehicle()) {
-		FindPlayerVehicle()->m_fHealth = 1000.0f;
-		if (FindPlayerVehicle()->m_vehType == VEHICLE_TYPE_CAR) {
-			((CAutomobile*)FindPlayerVehicle())->Damage.SetEngineStatus(0);
-			for (int32 i = 0; i < 4; i++)
-				((CAutomobile*)FindPlayerVehicle())->Damage.SetWheelStatus(i, WHEEL_STATUS_OK);
+	// REVC-56: every pad can enter the cheat string (CPad::DoCheats),
+	// so the health cheat is the party's: every present player is healed
+	// to their own maximum, and the vehicle each of them is in is repaired.
+	// It used to heal only FindPlayerPed() and FindPlayerVehicle(), so a
+	// partner entering it healed player 1 and left themselves hurt.
+	uint32 healed = 0;
+	for (int slot = 0; slot < NUMPLAYERS; slot++) {
+		CPlayerPed *player = CWorld::Players[slot].m_pPed;
+		if (!PartyCheatApplies(slot, player != nil))
+			continue;
+		player->m_fHealth = CWorld::Players[slot].m_nMaxHealth;
+		healed |= 1u << slot;
+		if (player->InVehicle() && player->m_pMyVehicle != nil) {
+			CVehicle *veh = player->m_pMyVehicle;
+			veh->m_fHealth = 1000.0f;
+			if (veh->m_vehType == VEHICLE_TYPE_CAR) {
+				((CAutomobile*)veh)->Damage.SetEngineStatus(0);
+				for (int32 i = 0; i < 4; i++)
+					((CAutomobile*)veh)->Damage.SetWheelStatus(i, WHEEL_STATUS_OK);
+			}
 		}
 	}
+#ifdef NINTENDO_WII
+	WiiTraceReport("WII coop: health cheat healed=0x%x health=%.0f,%.0f,%.0f,%.0f\n",
+	                healed,
+	                CWorld::Players[0].m_pPed != nil ? CWorld::Players[0].m_pPed->m_fHealth : 0.0f,
+	                CWorld::Players[1].m_pPed != nil ? CWorld::Players[1].m_pPed->m_fHealth : 0.0f,
+	                CWorld::Players[2].m_pPed != nil ? CWorld::Players[2].m_pPed->m_fHealth : 0.0f,
+	                CWorld::Players[3].m_pPed != nil ? CWorld::Players[3].m_pPed->m_fHealth : 0.0f);
+#endif
 }
 
 // TODO(Miami): this is HELLA different on mobile, although it mostly has debug oriented things like player exiting it's current car and enters spawned one etc.
@@ -560,7 +582,24 @@ void MoneyCheat()
 void ArmourCheat()
 {
 	CHud::SetHelpMessage(TheText.Get("CHEAT4"), true);
-	FindPlayerPed()->m_fArmour = CWorld::Players[0].m_nMaxArmour;
+	// REVC-56: the armour cheat is the party's too -- every present player
+	// is given their own maximum armour instead of only player 1.
+	uint32 armoured = 0;
+	for (int slot = 0; slot < NUMPLAYERS; slot++) {
+		CPlayerPed *player = CWorld::Players[slot].m_pPed;
+		if (!PartyCheatApplies(slot, player != nil))
+			continue;
+		player->m_fArmour = CWorld::Players[slot].m_nMaxArmour;
+		armoured |= 1u << slot;
+	}
+#ifdef NINTENDO_WII
+	WiiTraceReport("WII coop: armour cheat armoured=0x%x armour=%.0f,%.0f,%.0f,%.0f\n",
+	                armoured,
+	                CWorld::Players[0].m_pPed != nil ? CWorld::Players[0].m_pPed->m_fArmour : 0.0f,
+	                CWorld::Players[1].m_pPed != nil ? CWorld::Players[1].m_pPed->m_fArmour : 0.0f,
+	                CWorld::Players[2].m_pPed != nil ? CWorld::Players[2].m_pPed->m_fArmour : 0.0f,
+	                CWorld::Players[3].m_pPed != nil ? CWorld::Players[3].m_pPed->m_fArmour : 0.0f);
+#endif
 }
 
 void WantedLevelUpCheat()
@@ -727,10 +766,17 @@ void KangarooCheat()
 		m_fMass = 15.0f;
 	}
 	CHud::SetHelpMessage(string, true);
-	playerPed->m_ped_flagI80 = !playerPed->m_ped_flagI80;
-
-	playerPed->m_fMass = m_fMass;
-	playerPed->m_fAirResistance = 0.4f / m_fMass;
+	// REVC-56: the cheat menu is reachable from every pad, so the light-body
+	// cheat applies to every present player, not only player 1.
+	const bool enable = !playerPed->m_ped_flagI80;
+	for (int slot = 0; slot < NUMPLAYERS; slot++) {
+		CPed *ped = CWorld::Players[slot].m_pPed;
+		if (!PartyCheatApplies(slot, ped != nil))
+			continue;
+		ped->m_ped_flagI80 = enable;
+		ped->m_fMass = m_fMass;
+		ped->m_fAirResistance = 0.4f / m_fMass;
+	}
 }
 #endif
 
