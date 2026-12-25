@@ -5171,6 +5171,125 @@ the temp diagnostic harness on PCJ600 at the airport apron (other bike models,
 ramps/stairs/off-road, and the release's unreachable normal bike spawn remain
 untested). Full details in `docs/REVC-72-CBIKE-GARAGES.md`.
 
+## REVC-73: remaining free-roam garages and broader `CBike` model/terrain diagnostics
+
+**No game defect found; release unchanged; docs/evidence only.** HEAD before
+this docs commit is `0f3a8945eb587008e7dae59bc6a1447276660170`. The release
+ELF/DOL still match REVC-70/71/72: `build-wii-release/src/reVC.elf`
+**37,516,480 B** MD5 `BEE9B044FFE311C4765163331398829D` SHA256
+`a4aa6356ed3fd9014c41a3198e47ec3bba30ce3f58a5114ecd090616c556060e`; DOL
+**5,452,880 B** MD5 `30FEA44335B64D1960B8C84B5C9267F9` SHA256
+`dc2861188bfbbc8979ccac0796229f5ff9b16525165172d0cb5465bf129aaa6b`;
+`revc73-release-gate.txt` SHA256
+`97ab46c11a8f2900fdda64023de811c22581529f79c891190737acc051a5cb19`,
+byte-identical to `revc72-release-gate.txt` (stamp
+`'Dec 25 2026 08:51:32 UTC'`, git SHA
+`78418affea10203d5cb9c67054882c4b559ce931`, normalized loadable SHA256
+`1d0465722cd99cac81e5fa70b7e3b0c6cd22226d99587b017de4b4d5b250f50a`).
+Host tests re-run: `revc73-tests-output.txt` 2,650 B SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f` (identical
+to REVC-72), 23 tests exit 0, `count 23 failed 0`.
+
+**`CBike` diagnostic (temp-only, not committed).** The out-of-tree diagnostic
+source `revc72-diag-src/` / build `revc72-diag-build/` was extended from HEAD
+`0f3a8945`; diagnostic ELF **37,546,856 B** SHA256
+`247e7223a642968095d296ac1c2e8ca09b237396b8bb23de19b4b4f4771039ec`.
+Local edits only: 2 files, 143 insertions, 2 deletions (`WiiPad.cpp` +95/-2
+adds optional `[model] [yaw]` to `bike` and supports `MI_PCJ600`/`MI_FAGGIO`/
+`MI_FREEWAY`/`MI_SANCHEZ`/`MI_PIZZABOY`; `Bike.cpp` +48/-0 extends the
+once-per-second trace to all four wheel collision points `colx/coly/colz`,
+normals `nx/ny/nz`, `prev`, spring/line lengths, `up` and surface IDs).
+`prev` is the computed per-frame suspension ratio (`ratio` is reset to 1.000
+by `Bike.cpp:1203-1204` before the trace); when a wheel timer is 0 its
+collision point keeps the last contact world point, so relative offsets grow
+during the brief lift and re-track on contact. Each run used the 60 s autotest
+(`4 060`, SHA256
+`e2111cc5e754f1ccd2097804310d8e7196dedbbc9733692e26fbcf9c062e64e8`), hidden
+muted profile `dolphin-profile-revc27`, SD `F:/opencode_tmp/reVC-sd-39.img`.
+
+| Run | Model (ID) | Script SHA256 (1,088 B) | PID / elapsed | Log bytes / lines / SHA256 | Samples; peak speed |
+|---|---|---|---|---|---:|---:|
+| `revc73-cbike-pcj600-apron` | PCJ600 (191) | `c397a48202e0844353921a7929f9cf327db7fbe26effc6894484931161682b1a` | 31876 / 64.6 s | 1,228,108 / 12,915 / `11643a906e9cce065e456eb505196e4e358c0e98fc94ae9e34f72683e2437d07` | 44; 0.7573 |
+| `revc73-cbike-faggio-apron` | Faggio (192) | `38ddec288cacc13caa5045130680c2169e3a586713fa643c3a73061779b39ff1` | 16208 / 76 s | 1,220,220 / 12,828 / `92e387e9fa319d0cf40fd51686dd9edce63c456fa26ad53b9fa067b7e522989f` | 44; 0.5207 |
+| `revc73-cbike-freeway-apron` | Freeway (193) | `183e76897b86d93a0328c137a6824bd665e139addc34344da99cbdd2a26bf868` | 42420 / 74.1 s | 1,227,419 / 12,901 / `5be02191ac490a7eab2d1e45cd3b1cce89241da43f4a2cb211303c2f62fe9bd7` | 44; 0.6605 |
+| `revc73-cbike-sanchez-apron` | Sanchez (198) | `838f982ee4138a87a7494e9e909f9ca439b351d2d883c56c6403dc1c94c0ebdf` | 8596 / 75.5 s | 1,233,720 / 12,972 / `9c872940325edf3e6a498d902c0d76e52495643d18b5b2cfad48679c9dc852f4` | 44; 0.7327 |
+| `revc73-cbike-pizzaboy-apron` | Pizzaboy (178) | `4cb4f889117911f8d1abb93fa0c61d4ea70cf5cef396e9c4764f9d2cec8ddab3` | 39000 / 72.6 s | 1,218,587 / 12,808 / `0d5bc88617a7f2b39f06b63a74bcd823b2d09c640d311d1d7c82a0bba768fe95` | 44; 0.5207 |
+| `revc73-cbike-sanchez-sand` | Sanchez (198) | `6a343936e830cba63ae24a7411277b98c5fb8c78275df81c0d68de102dcc0861` | 39920 / 41.6 s | 1,044,702 / 10,974 / `ef75fde163f0ee13335ecd073fd55811d75163860ed41a075a4a7740ff8b17f8` | 44; 0.4048 |
+
+All six runner outputs `killed=False exitCode=0`; all logs 0 fault markers
+(`Invalid read/write`, `VK_ERROR_DEVICE_LOST`, `PANIC`, `CoreTiming.*assert`,
+`-nan`), 0 bad drive lines, 0 zero normals, `Shutdown complete`. Apron runs
+start at `-1524,-1135` yaw `PI`, gas 4.5 s then brake 4 s, and each produced
+44 one-second samples spanning 43.0 s: after the initial pre-settle sample
+(`wheels=0`), normals stayed `nz=1.000`, body `z` stayed within 14.336-14.791
+with `up.z` 0.989-1.000, surfaces were 0/1/2, and the `prev` spring ratio
+ranged 0.114-1.000 (PCJ600 0.246-1.000; Faggio 0.417-1.000; Freeway
+0.114-1.000; Sanchez 0.278-1.000; Pizzaboy 0.416-1.000). PCJ600/Faggio/
+Sanchez/Pizzaboy showed a transient 3-wheel sample while braking (wheel timer
+0) and returned to `wheels=4 timers=4.0,...`; Freeway kept four wheels (min
+timer 3.2). Faggio and Pizzaboy produced identical observed geometry/speed
+(base 0.670, spring 0.310, line 0.640, speed 0.5207), consistent with their
+shared scooter size/handling. Sanchez on beach sand (`480,-1560` yaw 0, gas
+3.5 s then brake 4 s) stayed on `surf=18` (SAND), body `z` 8.863-12.215,
+`prev` 0.351-1.000, `up.z` down to 0.975, normals `0.985-1.000`, `wheels=4
+timers=4.0` throughout after settle, final rest at t=54075. No wheel-contact,
+suspension or normals defect was exposed. Exploratory runs that drove off the
+apron edge or into the sea/void were placement issues and were discarded.
+
+**Remaining 13 free-roam garage indices on the release ELF.** Indices 2, 7
+and 10-20 (13 of 21) were exercised in fresh 60 s autotest sessions with the
+debug `gset`/`glog`/`hcar` flow; all 13 passed and all 21 indices 0-20 / all
+12 hideout types 16-18, 24-32 are now covered. Scripts are 1,088 B; every
+runner output `killed=False exitCode=0`; every log has 0 fault markers,
+`WII autotest: 60 s played, quitting` and `Shutdown complete`.
+
+| Run | Orig -> tested hideout (slot) | Script SHA256 | PID / elapsed | Log bytes / lines / SHA256 |
+|---|---|---|---|---:|---|
+| `revc73-wider-idx2` | 5 -> 29 NINE (slot 8) | `1a9af91d30dabe4dea32c107d44ae513a864613017932d19b7c0b0fdfc01c5dd` | 35580 / 79.7 s | 1,146,237 / 12,189 / `d8ed575b5147eed0aff5a81ed704111664e3092390d4d1aab9036a9ba1067817` |
+| `revc73-wider-idx7` | 1 -> 30 TEN (slot 9) | `e65c25e4b364d58d6c79645fd5f1abb9950865f279e88a988d16d0d7c848a939` | 40936 / 136.6 s | 1,177,778 / 12,451 / `841eeb8680fd5b95347a3d1ab23faf23f5571d46b542454186414b5648f07510` |
+| `revc73-wider-idx10` | 1 -> 31 ELEVEN (slot 10) | `8666f8e682aded056a69f659ea3648fb7d09a9cf47d03e6bbbb0c04d03525457` | 23444 / 59.6 s | 1,068,245 / 11,380 / `2a49c66877a2df366d468d4e988aa0cf15118286688887b2e813631dc0ecde72` |
+| `revc73-wider-idx11` | 1 -> 32 TWELVE (slot 11) | `550747f91e31487dac7866cdb6e07c1f8c37747013ef125940bd7371d23aaf45` | 29200 / 39.1 s | 1,038,956 / 11,078 / `492939137d226911563a915903e31bcfb730f1e33b3ed970ff56f2d057b9aca9` |
+| `revc73-wider-idx12` | 1 -> 16 ONE (slot 0) | `74990706ed047ac2a91740844ab3cda824dc83518babc0f61adfa5dc2e04a193` | 34444 / 43.8 s | 1,052,417 / 11,207 / `af6399d8e2da2d530ca059a3ce03d9c3501e4b910aba03325cadad71b509695e` |
+| `revc73-wider-idx13` | 1 -> 17 TWO (slot 1) | `fde8671bc5ac924ad7ac8b428ad4e9ee5c9856c4948ad17aa73a2dadcaf01764` | 8536 / 30.2 s | 1,060,567 / 11,301 / `369f2f8ffd86a2e9871a5695b4d8bcd87efedff3a843cbdb985122f2a9bbda4d` |
+| `revc73-wider-idx14` | 1 -> 18 THREE (slot 2) | `6908e9f05aa8ae086ccf2e4f21bbf72f203ea0c2f9c8b0ec64fef092f23d4ef7` | 41636 / 86 s | 1,075,402 / 11,448 / `9c253be72696baba5114726a252f4fd88aff4f3cffbb816cf6a64c6094cd8b28` |
+| `revc73-wider-idx15` | 1 -> 24 FOUR (slot 3) | `d2ea5a857863bf475c605dc2aebd1be5279376ee0a536542ad9446a7024edcce` | 26908 / 47.2 s | 1,050,961 / 11,202 / `d71a139a701574637a34d9830028729108c043c30001d3495e56c8940a6cc5f2` |
+| `revc73-wider-idx16` | 1 -> 25 FIVE (slot 4) | `c37b4c7c0fedf268fd7d98b53b6f2cc2341b974e6a29f7c54430005547d645cf` | 26860 / 41.6 s | 1,172,768 / 12,421 / `f0cb5ced1273f8079f45ca30fa47743eb721d33eff15c1ee0f68bd4861c8bc44` |
+| `revc73-wider-idx17` | 1 -> 26 SIX (slot 5) | `12bdc5f06173bc091483c02971fbe41c39a7bc5f841317283e12be1fbd349bbd` | 34568 / 60.4 s | 1,172,063 / 12,477 / `3f0b6a588dd3468c5999b70c51a830cfc8c4f94f5544ec8f50e0a8040b87a29d` |
+| `revc73-wider-idx18` | 1 -> 27 SEVEN (slot 6) | `961c20ec3cd4d7e0cfd7da5f3b38e3b3295d30de86bdc9927c0e63fac718bf01` | 31256 / 38.7 s | 1,141,197 / 12,148 / `8cd5a5abef955512cc0bba64089c3f67809b63b07c1edbc5f273898fae4ce7de` |
+| `revc73-wider-idx19` | 1 -> 28 EIGHT (slot 7) | `a152c1fc3a27ee5db7f7e5f3b225e5e4768848b756ef596fe068b74aa8cfc1e0` | 4616 / 38.1 s | 1,173,520 / 12,498 / `bb25e300d8c926dccc4ce254544a7732fbea3466840a342e737deb940c759088` |
+| `revc73-wider-idx20` | 1 -> 29 NINE (slot 8) | `f07b2f5494585cbc488ec8c1224ee86f602cd7368442b32415c97920381f7036` | 28788 / 68.5 s | 1,046,410 / 11,120 / `0d8664e30351d1adb3cf74c00b739b64503a4a90f8707c7921ee1404554c2ad0` |
+
+All 13 follow the same observed pattern: two foot-outside samples
+`distSq=7.84027/7.84010 strict=0 onFootDoor=0`; foot-inside
+`distSq=7.78398/7.78415/7.78432 strict=1 onFootDoor=1` and
+`WII hideout: garage type=<type> open foot=1 car=0 stored=0 max=4 state=3`;
+car exact `distSq=100 strict=0` twice; car-inside
+`distSq=98.0104828/98.0098801 strict=1` and `open foot=0 car=1 stored=0
+max=4 state=3`; 4 stored cars produce `full branch stored=4 max=4 door=1
+nearDoor=1` and `full message GA_21 ...`; the spawned `MI_CHEETAH` sits at
+`distSq=1` near the door and `GA_21` repeats 17.9-18.0 s later. Index 14's
+second stored-car sample settled to `pos=24.809467,-1482.388184
+distSq=0.991716444` (ordinary 2.3 cm car settling, still `nearDoor=1`;
+repeat `GA_21` at t=39513). Indices 10-13 and 18 used probe-chosen grounded
+park points (10 east, 11 south, 12 east, 13 east, 18 south) after the
+original 20 m park points let player 1 be moved/co-op rejoin fail; the final
+runs all show player 2 at the expected points and player 1/others parked.
+Exact bounds, doors and per-index timings are tabulated in
+`docs/REVC-73-GARAGES-TERRAIN.md`.
+
+**SD restored/verified:** PyFatFS `writebytes` to uppercase
+`/APPS/REVC/input-script.txt` and `/APPS/REVC/autotest.txt` from
+`revc67-sd-orig-*`; read-only check output `input-script.txt 1088
+37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+No Dolphin process remained on `dolphin-profile-revc27`. Not covered:
+hardware-only checks; property purchase/`CHANGE_GARAGE_TYPE`/`main.scm`
+(unchanged from REVC-72); natural story ownership of the 21 garage indices;
+and `CBike` outside the temp diagnostic harness under the 60 s autotest
+(stairs, stunt ramps/jump landings, curb/water entry, longer soaks and the
+release's unreachable normal bike spawn remain untested). Full details in
+`docs/REVC-73-GARAGES-TERRAIN.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
