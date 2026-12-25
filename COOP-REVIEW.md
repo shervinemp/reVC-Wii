@@ -5006,6 +5006,78 @@ init is host-pinned but no scripted bike route exists to rehearse it in Dolphin;
 toy race/derby had no driving input (lifecycle only); Cop Shift takedown timing
 remains traffic-dependent.
 
+## REVC-71: revalidation of REVC-68/69 rehearsals on the REVC-70 release ELF
+
+**No defect found; docs-only; release identity unchanged.** Re-verified
+`build-wii-release/src/reVC.elf` **37,516,480 B** MD5
+`BEE9B044FFE311C4765163331398829D` SHA256
+`a4aa6356ed3fd9014c41a3198e47ec3bba30ce3f58a5114ecd090616c556060e`; DOL
+**5,452,880 B** MD5 `30FEA44335B64D1960B8C84B5C9267F9` SHA256
+`dc2861188bfbbc8979ccac0796229f5ff9b16525165172d0cb5465bf129aaa6b`; gate
+`revc71-release-gate.txt` identical to REVC-70 (stamp
+`'Dec 25 2026 08:51:32 UTC'`, git SHA
+`78418affea10203d5cb9c67054882c4b559ce931`, normalized loadable SHA256
+`1d0465722cd99cac81e5fa70b7e3b0c6cd22226d99587b017de4b4d5b250f50a`). Host tests:
+23 exit 0, `count 23 failed 0` (`revc71-tests-output.txt`, 2,650 B SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f`). Every cited
+hidden-muted Dolphin run on profile `dolphin-profile-revc27`, SD
+`F:/opencode_tmp/reVC-sd-39.img`: `killed=False exitCode=0`, 0 fault markers.
+
+| Rehearsal | Inputs (SHA256) | PID / elapsed | Log bytes, lines, SHA256 |
+|---|---|---|---|
+| HD replay + co-op quicksave/load | `revc64-input-script.txt` `b23831e3...8c4664d` / `4 150` `d140d842...e8df414c` | 26504, 76.4 s | `...revc71-revc64-hd-quicksave.log` 1,480,123, 16,112, `0f980d83...32f912` |
+| Pay'n'Spray partner respray | `revc61-garage-passenger.txt` `b8c2ac16...8752e1c6` / `4 120` `e1535c1a...9d81992ac` | 50752, 55.1 s | `...revc71-revc65-garage-passenger.log` 1,366,456, 14,673, `15ea30b0...44f28b0d` |
+| Hideout index 4 boundary/full | `revc67-input-script.txt` `aac6d169...77fb67fd` / `4 120` same | 5400, 59.6 s | `...revc71-revc67-hideout-index4.log` 1,201,455, 13,046, `0cce6613...01373fd` |
+| Wider garage 0 (type 17) | `revc68-wider-idx0.txt` `629495cd...2c8948f8` / `4 060` `e2111cc5...062e64e8` | 22840, 34.7 s | `...revc71-wider-idx0.log` 1,119,094, 11,915, `42d73253...8f71c9b0` |
+| Wider garage 3 (type 18) | `revc68-wider-idx3.txt` `a3a1ab50...942587a3cb` / same | 29536, 39.4 s | `...revc71-wider-idx3.log` 1,030,511, 10,986, `16e6c90b...180b872` |
+| Wider garage 6 (type 25) | `revc68-wider-idx6.txt` `afe61475...b47719ac` / same | 43276, 36.9 s | `...revc71-wider-idx6.log` 1,102,017, 11,741, `dfd60a18...45eccab15` |
+| Driven Toy Race (mode 3) | reconstructed `revc71-rc-drive.txt` `f0926101...d1a0fb3c` / `4 200` `3659e0a6...069918e` | 34164, 66.3 s | `...revc71-toyrace-driven.log` 1,884,042, 20,461, `31c3c8fe...685234a3` |
+| Cop Shift run 1 | `input-script-cop-shift-takedown.txt` `ac8e559b...533d52f` / `4 200` same | 43308, 71.9 s | `...revc71-copshift.log` 2,220,152, 23,949, `1c139100...0e15077fe` |
+| Cop Shift run 2 | same | 46292, 58.4 s | `...revc71-copshift2.log` 2,134,066, 22,976, `cfb70e2d...5b3a779a16b` |
+
+The existing rehearsal scripts/autotests were reused unchanged from
+Temp/opencode (hashes match REVC-68); only the driven toy race was
+reconstructed: the committed `input-script-rc-race.txt` menu route plus 23
+`seek` steps for player 3 targeting the STADIUM CAR PARK gates (radius 16 m:
+(-1120,1246), (-1104,1230), (-1120,1214), (-1136,1230)) and integer midpoints
+for three laps.
+
+**Outcomes.** HD/quicksave repeats REVC-64/68: replay save 800,008 B, load all
+8 slots, `started mode=1 party_peds=4 partner_peds=3`, `ended frames=474`;
+quicksave `GenericSave OK totalSize=201728`, load valid, partners rejoin.
+Garage repeats REVC-65/68: `respray on player 2's car`, `respray froze player
+2's controls`, `garage released controls`. Hideout index 4 and wider garages
+0/3/6 repeat exact boundary/full semantics: exact 2.8 m foot (`strict=0`) and
+exact 10.0 m car (`distSq=100`, `strict=0`) stay closed; 2.79 m and 9.9 m open
+(`state=3`); index 3 foot corner is exact equality
+`distSq=7.83999968 == footRadiusSq`; 4 stored cars give `full branch/message
+GA_21 ... nearDoor=1` and repeat every ~18 s. Driven Toy Race: **23/23 seek
+arrivals**, `rc race on`, **`rc race to player 3, +$1000`**, four left, `rc
+race off (over)`, `the party wall is back`; no `nobody raced`, no `rc race over
+on time`, 0 faults. Cop Shift run 1 had clean spawn (`z=15.448` -> `14.671`, no
+`-nan`, no `player 1 was moved`), `case open`/`lost (timeout)`/`open`, then
+`session off: player 1 down`/`cop shift off (session)` and wall back, no
+takedown. Cop Shift run 2 had the same clean spawn and **reproduced the
+takedown**: `WII seek: case p1 ... suspect=0.07 speed=0.01 at t=89704`,
+`WII coop: case closed (cornered), streak 1, pay +$100, money $100`,
+`WII seek: case p1 caught 1 at t=90472`, then `case open`/`lost (leash)`/
+`open`, `cop shift off (siren off)`, wall back.
+
+**`CBike` remains blocked.** No Wii debug/cheat/script path spawns or seats a
+bike: `DEBUGMENU` is undefined under `NINTENDO_WII` (`src/core/config.h:302-307`)
+so the `Spawn PCJ 600/Faggio/Freeway` debug commands in `re3.cpp:1071-1073` are
+compiled out; `hcar` hardcodes `MI_CHEETAH`/`new CAutomobile` (`WiiPad.cpp:3456`);
+the Wii cheat vehicle rows (`MenuScreensCustom.cpp:560-569`) expose only
+Rhino/Bloodra/Romero/Lovefist/Trash/Bloodrb/Sabretur/Caddy/Hotrina/Hotrinb; no
+script step creates a `CBike`. `CBike::CBike` wheel-point init is fixed and
+host-pinned (`wii_seat_torque_test`) but not rehearsed in Dolphin.
+
+**SD restored/verified:** `revc45-sd.py put` from `revc67-sd-orig-*`; check
+output `autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`,
+`input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`.
+No Dolphin process remained after the runs. Full logs, line numbers and
+outcome lines in `docs/REVC-71-REVALIDATION.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
