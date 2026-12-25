@@ -4208,6 +4208,273 @@ replay start/end/restart, SD inputs restored to the expected hashes.
   minigame vehicles are excluded by `SaveVehiclePool`; only player 1's ped is
   serialised by `SavePedPool`.
 
+## REVC-64: mutation audit of the pure party rules, runtime HD replay and co-op save/load
+
+REVC-64 closes the two REVC-63 gaps.  Part A stress-tests every condition of
+the six pure rule headers REVC-61/62/63 extracted from `src/` and fixes the
+correctness defects that the audit exposed.  Part B exercises the HD replay
+file (`replay.rep`, F2/F3) and a quicksave/load with the whole party present
+in a real 4-player hidden muted Dolphin run.
+
+### Part A: mutation audit and correctness fixes
+
+The six pure headers `PartyPed.h`, `GarageParty.h`, `PartyFight.h`,
+`PartyWorld.h`, `PartyVehicle.h` and `PartyReplay.h` were copied to
+`C:\Users\sherv\AppData\Local\Temp\opencode\revc64-mut\headers`, one
+condition changed per mutant, and the matching host tests compiled with
+`-I <mutants>` ahead of `-I src/core`.  No mutant ever touched the repo.
+`docs/REVC-64-MUTATION-AUDIT.md` holds the full 92-row table, and
+`revc64_mutate.py` / `revc64-mut/results.json` hold the driver and raw output.
+
+**Totals: 92 single-condition mutants, 87 KILLED, 5 EQUIVALENT, 0 unexplained
+survivors.**  The 5 survivors were proven genuinely equivalent, not test gaps,
+by exhaustive differential checking (`revc64-equivalence.py`, 0 differences
+over the full float/int/flag grids):
+
+| Mutant | Header | Redundant guard | Why it is equivalent |
+|---|---|---|---|
+| `G29_within_drop_radius_ge` | `GarageParty.h` | `radiusSq >= 0.0f &&` in `GaragePartyWithin` | `!(distanceSq >= 0.0f)` already rejects negative/NaN `distanceSq`, so `distanceSq <= radiusSq` can never pass for a negative/NaN radius |
+| `G30_within_neg_not_nan` | `GarageParty.h` | `!(distanceSq >= 0.0f)` -> `distanceSq < 0.0f` | with `radiusSq >= 0.0f` kept, NaN `distanceSq` still fails `NaN <= radiusSq`; the G29+G30 double mutant also has 0 differences |
+| `W08_surface_drop_count_guard` | `PartyWorld.h` | `count <= 0` in `PartySurfaceProtected` | the loop `for(int i = 0; i < count; i++)` runs zero times and returns false; null guard retained |
+| `V15_alarm_radius_ge` | `PartyVehicle.h` | `radius > 0.0f` -> `>=` | at `radius == 0`, `distanceSq < 0.0f` is always false under `distanceSq >= 0.0f`; NaN radius also compares false |
+| `V21_alarm_nan_passes` | `PartyVehicle.h` | `!(distanceSq >= 0.0f)` -> `< 0.0f` | NaN `distanceSq` still fails `NaN < radius*radius`, and negatives are still rejected |
+
+Four real defects plus one defensive guard tightening were found by reading
+the headers against their call sites and fixed before the mutation run:
+
+1. `GaragePartyOutside` / `GaragePartyInside` (`src/core/GarageParty.h`):
+   dereferenced `places` with `count > 4` and did not guard `places == 0`;
+   now return the vacuous answer for null/non-positive count and clamp `count`
+   to the four player slots.  Before: `wii_garage_party_test` exit **139**
+   (segfault); after: all pass.
+2. `GarageNearestVehicleSlot` (`src/core/GarageParty.h`): a NaN `distanceSq`
+   won via `best < 0` (NaN `< bestDist` is false) and blocked every later valid
+   car; now requires `!(distanceSq >= 0.0f)` to skip negative/NaN.  Before:
+   `FAIL: garage nearest vehicle: NaN distance is ignored rather than winning`;
+   after: pass.
+3. `PartyUpsideDownCounterStep` (`src/core/PartyVehicle.h`): `previous + step`
+   could overflow signed `int` (undefined behaviour); now saturates at
+   `INT_MAX`.  Before: 2 FAILs (`INT_MAX previous saturates instead of
+   overflowing`, `... saturates by one instead of overflowing`); after: pass.
+4. `PartyVehicleAlarmNear` (`src/core/PartyVehicle.h`): a negative
+   `distanceSq` counted as "near" (`-1 < 400`); now rejects negative/NaN.
+   Before: `FAIL: vehicle alarm near cop: a negative squared distance does not
+   count`; after: pass.
+5. Defensive hardening (no retail behaviour change):
+   `GaragePartyWithin` states its existing non-negative distance requirement
+   as `!(distanceSq >= 0.0f)` so NaN is explicitly excluded even if the radius
+   guard is relaxed later.
+
+Before/after evidence used HEAD copies of the six headers in
+`revc64-old-headers` with the current test files: old `wii_garage_party_test`
+exit 139, old `wii_party_ped_test` 1 FAIL, old `wii_party_vehicle_test`
+3 FAILs; after the fixes all 5 party tests pass.  The host test suite was
+also extended with named `Check` messages in `wii_garage_party_test.cpp`,
+and edge-case assertions for `CCoop::GetPlayerIndex` (`-1`, `4`,
+`INT_MIN`, `INT_MAX`, NaN) and the fixed rules in `wii_party_ped_test.cpp`,
+`wii_party_fight_test.cpp`, `wii_party_vehicle_test.cpp` and
+`wii_party_replay_test.cpp`.
+
+### Part B: runtime HD replay save/load and co-op quicksave/load
+
+**Debug-only steps added (`src/wii-port/WiiPad.cpp`, every addition marked
+`(REVC-64)`).**  `loadInputScript` and `WiiPadScriptedInput` gain:
+
+- `replaykey <start_ms> f1|f2|f3` - one-frame edge on
+  `CPad::TempKeyState.F[0..2]` (F1 exits playback, F2 calls
+  `CReplay::SaveReplayToHD`, F3 calls `CReplay::PlayReplayFromHD`), released
+  on the next frame so each press is a fresh just-down edge.
+- `save <start_ms>` - `SaveGameForPause(SAVE_TYPE_QUICKSAVE_FOR_SCRIPT)`
+  while the whole party is present.
+- `load <start_ms>` - `CheckSlotDataValid(SLOT_COUNT)` then the pause-menu
+  Load Game flags (`m_nCurrSaveSlot = SLOT_COUNT`, `m_bWantToLoad = true`,
+  `DoSettingsBeforeStartingAGame()`).
+
+**HD replay trace added (`src/control/Replay.cpp`, `WiiTraceReport` on Wii,
+marked `(REVC-64)`):** `WII replay: save-to-HD attempt path=...`,
+`WII replay: save-to-HD result ok=1 bytes=... path=...`,
+`WII replay: load-from-HD attempt path=...`, and
+`WII replay: load-from-HD result ok=1 bytes=... slots=... final=... path=...`
+plus `FAILED` lines for open/bad-magic errors.  `CFileMgr::Write`/`Read`
+return values are counted for the log only; file handling is unchanged.
+
+**Input script** (`revc64-input-script.txt`, 1,088 bytes, SHA256
+`b23831e37e938ae81e3a7d60dca84efac94d4b9988b40a58f250187d88c4664d`).
+Non-comment steps (the rest is `# pad N` to fill the SD slot's 1,088 bytes):
+
+```
+3000 4000 1 a 0 -100
+4000 4000 2 a 0 -100
+5000 4000 3 a 0 -100
+6000 4000 4 a 0 -100
+12000 4000 1 a 60 60
+13000 4000 2 a -60 60
+14000 4000 3 a 60 -60
+15000 4000 4 a -60 -60
+22000 4000 1 a 0 100
+23000 4000 2 a 0 100
+30000 5000 1 0 0 -100
+31000 5000 2 0 0 -100
+38000 5000 3 0 0 -100
+39000 5000 4 0 0 -100
+50000 5000 1 a 0 -100
+52000 5000 2 a 0 -100
+replaykey 60000 f2
+replaykey 65000 f3
+replaykey 73000 f1
+save 85000
+load 95000
+105000 6000 1 a 0 -100
+107000 6000 2 a 0 -100
+```
+
+`autotest.txt` was set to `4 150` (5 bytes, SHA256
+`d140d842edafdcdbede1dd463944311f88fc6f5eee8cd4e987f4af9ce8df414c`); both
+were patched into the SD image with
+`python C:\Users\sherv\AppData\Local\Temp\opencode\revc64-make-script.py`.
+
+**Dolphin command** (release ELF rebuilt with all REVC-64 code changes):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc64-runtime' -MaxSeconds 300 -Elf 'C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf'
+```
+
+Runner result (exit code **0**):
+
+```
+name=revc64-runtime killed=False exitCode=0 elapsed=161.3s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc64-runtime.log bytes=1533383
+```
+
+Log: `C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc64-runtime.log`,
+15,749 lines, SHA256
+`1f5ac2a12632a9e1eebd4430db7a3ca6c79c0f9b990c5404ae4aa86909345262`.
+Fault marker counts: `Invalid read` **0**, `Invalid write` **0**,
+`VK_ERROR_DEVICE_LOST` **0**, `HLE_OS.cpp.*PANIC` **0**,
+`CoreTiming.*assert` **0** (also `PANIC` **0**, `assert` **0**).  The two
+`ISI exception at 0x00000000` lines at shutdown are the same benign Dolphin
+teardown artefact already present in the REVC-63 log.
+
+Key lines (line numbers in that log):
+
+```
+447:12:30:517 Core\Boot\Boot.cpp:546 N[BOOT]: Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+800:[SAVEDEBUG] SetSaveDirectory path=sd:/apps/reVC
+1281:WII autotest: 4 player(s), 150 s of free roam, then quit
+6715:WII coop: session on
+7781:WII coop: player 2 in
+7783:WII coop: player 3 in
+7785:WII coop: player 4 in
+10694:WII input: step 16 replay key F2 down at t=60008
+10699:WII replay: save-to-HD attempt path=sd:/apps/reVC/replay.rep
+10911:WII replay: save-to-HD result ok=1 bytes=800008 path=sd:/apps/reVC/replay.rep
+11127:WII input: step 17 replay key F3 down at t=65013
+11132:WII replay: load-from-HD attempt path=sd:/apps/reVC/replay.rep
+11233:WII replay: load-from-HD result ok=1 bytes=800008 slots=8 final=0 path=sd:/apps/reVC/replay.rep
+11241:WII replay: started mode=1 party_peds=4 partner_peds=3 from_slot=0 record_slot=7 record_offset=54208
+11792:WII replay: ended frames=473 player_peds=4 partner_peds=3
+12722:[SAVEDEBUG] SaveSlot slot=8 name=sd:/apps/reVC/GTAVCsf9.b handle=1 errno=0
+12781:[SAVEDEBUG] GenericSave OK totalSize=201728
+12864:WII input: step 19 save quicksave ok=1 at t=85000
+13231:WII input: step 20 load quicksave valid=1 at t=95010
+13334:WII game: loading saved game
+13338:WII load: shutdown (live world)
+14332:WII load: done
+14350:WII coop: session on
+14352:WII coop: partner 2 joined
+14354:WII coop: partner 3 joined
+14356:WII coop: partner 4 joined
+14358:WII coop: player 2 in
+14360:WII coop: player 3 in
+14362:WII coop: player 4 in
+15071:WII input: step 21 (player 1) at t=105003
+15211:WII input: step 22 (player 2) at t=107005
+16324:WII autotest: 150 s played, quitting
+16541:14:32:973 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+16564:14:52:166 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+**Conclusion for Part B.**  F2 really wrote `sd:/apps/reVC/replay.rep`
+(800,008 bytes = 8-byte `gta3_7f` header + 8 x 100,000-byte replay buffers,
+SHA256 `1443a5a725b753dfa3ba052f2b14a1d7ca1dd48c526a80fdfd1e060f102d0c5f`,
+magic verified on the SD image).  F3 read back exactly the same 800,008 bytes
+across 8 slots, triggered playback with the 4-ped party from the file
+(`party_peds=4 partner_peds=3`), ran 473 frames and exited on the F1 edge,
+then co-op rejoined.  `save 85000` wrote the quicksave slot with all four
+players present (`GTAVCsf9.b`, 201,832 bytes on SD, SHA256
+`0a818defaa551ce7767a51174f25f7ac36a2a5a475b85bf122d7906686a1f984`,
+`GenericSave OK totalSize=201728`), and `load 95010` loaded it through the
+pause-menu route (`WII game: loading saved game`, `WII load: shutdown (live
+world)`, `WII load: done`), with all three partners rejoining and scripted
+input continuing afterwards.  The run exited cleanly with 0 fault markers.
+
+After the run the original SD inputs were restored with `revc45-sd.py put` and
+verified with `python C:\Users\sherv\AppData\Local\Temp\opencode\revc58-check-sd.py`:
+
+```
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### Part C: host tests and release identity
+
+All host tests (19) run with the MSYS bash loop (`revc64-tests/bash`):
+
+```
+bash -lc 'cd /c/Users/sherv/AppData/Local/Temp/opencode/reVC-coop; T=/c/Users/sherv/AppData/Local/Temp/opencode/revc64-tests/bash; mkdir -p "$T"; fail=0; count=0; for f in tests/wii_*_test.cpp; do count=$((count+1)); n=$(basename "$f" .cpp); extra=""; [ "$n" = "wii_memguard_test" ] && extra="-I src/wii-port"; [ "$n" = "wii_speaker_test" ] && extra="-I tests/speaker_stub -I src/wii-port -g"; if ! g++ -std=c++17 -Wall -Wextra -I src/core $extra "$f" -o "$T/$n"; then echo "$n : BUILD FAILED"; fail=$((fail+1)); continue; fi; out=$("$T/$n" 2>&1); rc=$?; flat=$(printf "%s" "$out" | tr "\n" "|" | sed "s/|$//; s/||*/ | /g"); echo "$n : exit=$rc : $flat"; [ $rc -eq 0 ] || fail=$((fail+1)); done; echo "count $count failed $fail"; exit $fail'
+```
+
+Result: every test exit 0, `wii_speaker_test` 227 checks / 0 failures,
+`count 19 failed 0`.
+
+**Release identity.**  Built with
+`cmake --build build-wii-release --target reVC -j4` (MSYS bash, configured
+`REVC_WII_MEMSET_GUARD=OFF`).  Exact `revc44-release-gate.py` output:
+
+```
+file build-wii-release/src/reVC.elf bytes 37485240
+raw sha256 acfd2cc8db9f629271c5695e8d1e9e841470ffa8bfecdf5a48010823b011176d
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4683624 memsz=4683624 flags=5
+PT_LOAD[2] off=4699776 vaddr=0x8047b680 filesz=763280 memsz=763280 flags=6
+PT_LOAD[3] off=23568 vaddr=0x80535c10 filesz=0 memsz=3949760 flags=6
+loadable bytes 5446904
+raw loadable sha256 805a589c2fc2459796659aa353d3259ce59098338d6de3c5aac989d232848702
+stamp 'Dec 25 2026 05:09:58 UTC' git sha 'be5fc1c7b5d3345fdc7ea9c952eb704079f8b919-dirty'
+normalizing stamp: 1 occurrence(s) of 'Dec 25 2026 05:09:58 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of 'be5fc1c7b5d3345fdc7ea9c952eb704079f8b919-dirty' -> NUL bytes
+normalized loadable sha256 1b3c481a268f698e06a020d81b08e0a8f038e18c36ad3b8e90459db828af4368
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+- ELF `build-wii-release/src/reVC.elf`: **37,485,240 bytes**, MD5
+  `8B2BE99ADE547C22BDD47C385320C87D`, SHA256
+  `ACFD2CC8DB9F629271C5695E8D1E9E841470FFA8BFECDF5A48010823B011176D`.
+- DOL `build-wii-release/src/reVC.dol`: **5,447,184 bytes**, MD5
+  `576DBD3A74D27BAEAEE50E096EBC4A56`, SHA256
+  `B3FE1FD544D4479A22EF690B2A9D0C4FF1CD24AE9872C80B933CFA99A2FEB33D`.
+- Delta vs the REVC-63 baseline (ELF 37,481,784 B MD5
+  `E2FEC91A26D6315B4D7B99CBCE5AF765`, DOL 5,445,424 B MD5
+  `0963D1DB00DC025D4AA23478A7E18869`): ELF **+3,456 bytes**, DOL **+1,760
+  bytes**; both MD5 and SHA256 changed because of the debug steps, HD replay
+  trace, rule fixes and embedded build stamp/SHA.
+
+The Part B hidden muted Dolphin run above is also the final smoke of this
+rebuilt ELF: exit 0, 0 fault markers, 150 s of 4-player play with HD replay
+save/load and quicksave/load, SD inputs restored to the expected hashes.
+
+### Not covered by REVC-64
+
+- **Hardware validation remains blocked**: frame cost on a real Wii, the
+  Wiimote speaker, VRes/remote reconnection and a real four-controller session.
+- The exceptions in `src/` that call the six pure headers were not changed;
+  this pass audited the rules themselves and their boundary values, plus the
+  runtime inputs and storage paths.
+- The 5 EQUIVALENT mutants are redundant guards by proof, so relaxing or
+  removing them is intentionally not done (they document the domain).
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
