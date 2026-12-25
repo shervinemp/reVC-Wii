@@ -81,7 +81,7 @@ main()
 
 	// Hideout GS_FULLYCLOSED: strict opening test and strict onFootAtDoor.
 	const std::string fullyclosed = Slice(src, "// The stock opening test is",
-	                                      "else if (RestoreCarsForThisHideout",
+	                                      "if (RestoreCarsForThisHideout",
 	                                      "hideout GS_FULLYCLOSED");
 	Check(fullyclosed.find("GaragePartyStrictlyWithin(hideoutMembers, NUMPLAYERS") !=
 	      std::string::npos,
@@ -97,6 +97,14 @@ main()
 	Check(fullyclosed.find("PartyGarageVehicles(this, hideoutVehicles,") ==
 	      std::string::npos,
 	      "GS_FULLYCLOSED passes no extra metric flag");
+
+	// REVC-67: the hideout open/full-message branches stay observable.
+	Check(fullyclosed.find("full branch stored=%d max=%d") != std::string::npos,
+	      "GS_FULLYCLOSED logs the full-garage branch");
+	Check(fullyclosed.find("full message GA_21") != std::string::npos,
+	      "GS_FULLYCLOSED logs the full-garage GA_21 message branch");
+	Check(src.find("WII hideout: garage type=%d open") != std::string::npos,
+	      "GS_FULLYCLOSED logs the hideout open branch");
 
 	// CarAtTheDoor still looks at the collector's door, not the rectangle.
 	const std::string atdoor = Slice(src, "CVehicle* CGarage::CarAtTheDoor()",

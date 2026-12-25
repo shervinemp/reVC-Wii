@@ -1283,19 +1283,48 @@ void CGarage::Update()
 						SQR(DISTANCE_TO_OPEN_HIDEOUT_GARAGE_IN_CAR))
 					vehSlot = -1;
 				CVehicle *partyVeh = vehSlot >= 0 ? CWorld::Players[vehSlot].m_pPed->m_pMyVehicle : nil;
+				const int garageIdx = (int)(this - CGarages::aGarages);
+				static bool fullBranchLogged[NUM_GARAGES];
 				if (!onFootAtDoor && partyVeh != nil && CGarages::CountCarsInHideoutGarage(m_eGarageType) >= FindMaxNumStoredCarsForGarage()) {
+					const int storedCars = CGarages::CountCarsInHideoutGarage(m_eGarageType);
+					const bool nearDoor = m_pDoor1 != nil &&
+						((CVector2D)partyVeh->GetPosition() - (CVector2D)m_pDoor1->GetPosition()).MagnitudeSqr() <
+						SQR(DISTANCE_TO_SHOW_HIDEOUT_MESSAGE);
+					if (garageIdx >= 0 && garageIdx < NUM_GARAGES && !fullBranchLogged[garageIdx]) {
+						fullBranchLogged[garageIdx] = true;
+						GARAGE_LOG("WII hideout: garage type=%d full branch stored=%d max=%d door=%d nearDoor=%d at t=%u\n",
+						           m_eGarageType, storedCars, FindMaxNumStoredCarsForGarage(),
+						           m_pDoor1 != nil ? 1 : 0, nearDoor ? 1 : 0,
+						           CTimer::GetTimeInMilliseconds());
+					}
 					if (m_pDoor1) {
-						if (((CVector2D)partyVeh->GetPosition() - (CVector2D)m_pDoor1->GetPosition()).MagnitudeSqr() < SQR(DISTANCE_TO_SHOW_HIDEOUT_MESSAGE) &&
+						if (nearDoor &&
 							CTimer::GetTimeInMilliseconds() - CGarages::LastTimeHelpMessage > TIME_BETWEEN_HIDEOUT_MESSAGES) {
 							if (partyVeh->GetVehicleAppearance() != VEHICLE_APPEARANCE_HELI && partyVeh->GetVehicleAppearance() != VEHICLE_APPEARANCE_PLANE) {
 								CHud::SetHelpMessage(TheText.Get("GA_21"), false); // You cannot store any more cars in this garage.
 								CGarages::LastTimeHelpMessage = CTimer::GetTimeInMilliseconds();
+								// REVC-67: observable full-garage message branch.
+								GARAGE_LOG("WII hideout: garage type=%d full message GA_21 stored=%d max=%d door=%d nearDoor=%d at t=%u\n",
+								           m_eGarageType, storedCars, FindMaxNumStoredCarsForGarage(),
+								           m_pDoor1 != nil ? 1 : 0, nearDoor ? 1 : 0,
+								           CTimer::GetTimeInMilliseconds());
 							}
 						}
 					}
 				}
-				else if (RestoreCarsForThisHideout(CGarages::aCarsInSafeHouses[CGarages::FindSafeHouseIndexForGarageType(m_eGarageType)]))
-					m_eGarageState = GS_OPENING;
+				else {
+					if (garageIdx >= 0 && garageIdx < NUM_GARAGES)
+						fullBranchLogged[garageIdx] = false;
+					if (RestoreCarsForThisHideout(CGarages::aCarsInSafeHouses[CGarages::FindSafeHouseIndexForGarageType(m_eGarageType)])) {
+						m_eGarageState = GS_OPENING;
+						// REVC-67: observable hideout open branch.
+						GARAGE_LOG("WII hideout: garage type=%d open foot=%d car=%d stored=%d max=%d state=%d at t=%u\n",
+						           m_eGarageType, onFootAtDoor ? 1 : 0, partyVeh != nil ? 1 : 0,
+						           CGarages::CountCarsInHideoutGarage(m_eGarageType),
+						           FindMaxNumStoredCarsForGarage(), m_eGarageState,
+						           CTimer::GetTimeInMilliseconds());
+					}
+				}
 			}
 			break;
 		}

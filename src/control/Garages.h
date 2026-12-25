@@ -84,6 +84,20 @@ class CStoredCar
 public:
 	void Init() { m_nModelIndex = 0; }
 	void Clear() { m_nModelIndex = 0; }
+	// REVC-67: debug-only stored-car seeding for the hideout rehearsal.
+	void SetModelForDebug(int32 model)
+	{
+		m_nModelIndex = model;
+		m_vecPos = CVector(0.0f, 0.0f, 0.0f);
+		m_vecAngle = CVector(0.0f, 1.0f, 0.0f);
+		m_nFlags = 0;
+		m_nPrimaryColor = 0;
+		m_nSecondaryColor = 0;
+		m_nRadioStation = 0;
+		m_nVariationA = 0;
+		m_nVariationB = 0;
+		m_nCarBombType = 0;
+	}
 	bool HasCar() { return m_nModelIndex != 0; }
 	const CStoredCar &operator=(const CStoredCar& other);
 	void StoreCar(CVehicle*);

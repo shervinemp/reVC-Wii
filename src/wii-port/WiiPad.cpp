@@ -23,6 +23,9 @@
 #include "Timer.h"
 #include "Vehicle.h"
 #include "Automobile.h"
+#include "Garages.h"
+#include "GarageParty.h"
+#include "Streaming.h"
 #include "WiiPad.h"
 #include "SeekMath.h"
 #include "WiiPointerAim.h"
@@ -2429,6 +2432,16 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 //                                   while the whole party is present
 //   load <start_ms>                 load that quicksave through the same flags
 //                                   the pause-menu Load Game option sets
+//
+// (REVC-67) adds debug-only steps for the hideout garage rehearsal:
+//   gset <start_ms> <garage> <type> [max_stored] [stored_cars]
+//                                   turn an existing garage into a hideout type
+//                                   in GS_FULLYCLOSED and seed its stored cars
+//   glog <start_ms> <garage>        log the garage state, bounds, stored count
+//                                   and each player's rectangle distance
+//   hcar <start_ms> <player> <x> <y>
+//                                   spawn a parked Cheetah and seat that player
+//                                   as its driver (for the in-car boundary)
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2436,7 +2449,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER, SCRIPT_REPLAY, SCRIPT_REPLAYKEY, SCRIPT_SAVE, SCRIPT_LOAD };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER, SCRIPT_REPLAY, SCRIPT_REPLAYKEY, SCRIPT_SAVE, SCRIPT_LOAD, SCRIPT_GSET, SCRIPT_GLOG, SCRIPT_HCAR };
 
 struct ScriptedStep
 {
@@ -2486,6 +2499,11 @@ struct ScriptedStep
 	bool runHasTarget;
 	float runTargetX;
 	float runTargetY;
+	// REVC-67: hideout garage rehearsal step fields.
+	int garageIndex;
+	int garageType;
+	int maxStored;
+	int storedCars;
 };
 
 constexpr int kMaxScriptSteps = 64;
@@ -2968,6 +2986,12 @@ loadInputScript(void)
 		char replayKeyName[32] = {0};
 		int saveFields = 0;
 		int loadFields = 0;
+		// (REVC-67) hideout garage rehearsal steps.
+		int gsetFields = 0;
+		int glogFields = 0;
+		int hcarFields = 0;
+		int garageIndex = 0, garageType = 0, maxStored = 4, storedCars = 0;
+		float carX = 0.0f, carY = 0.0f;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -3019,8 +3043,22 @@ loadInputScript(void)
 												replayKeyFields = std::sscanf(line, "replaykey %u %31s", &start, replayKeyName);
 												if(replayKeyFields != 2){
 													saveFields = std::sscanf(line, "save %u", &start);
-													if(saveFields != 1)
+													if(saveFields != 1){
 														loadFields = std::sscanf(line, "load %u", &start);
+														if(loadFields != 1){
+															// (REVC-67)
+															gsetFields = std::sscanf(line, "gset %u %d %d %d %d",
+															                         &start, &garageIndex, &garageType,
+															                         &maxStored, &storedCars);
+															if(gsetFields < 3){
+																glogFields = std::sscanf(line, "glog %u %d",
+																                         &start, &garageIndex);
+																if(glogFields != 2)
+																	hcarFields = std::sscanf(line, "hcar %u %d %f %f",
+																	                         &start, &player, &carX, &carY);
+															}
+														}
+													}
 												}
 											}
 										}
@@ -3203,6 +3241,36 @@ loadInputScript(void)
 			step.kind = SCRIPT_LOAD;
 			step.start = start;
 			step.player = 1;
+		}else if(gsetFields >= 3){
+			// (REVC-67) convert a garage into a hideout type in GS_FULLYCLOSED
+			// and seed its stored-car slots.  Without a gset line this table
+			// is never touched.
+			if(garageIndex < 0 || garageIndex >= NUM_GARAGES || garageType < 0 ||
+			   garageType > 255 || maxStored < 0 || maxStored > 255 ||
+			   storedCars < 0 || storedCars > NUM_GARAGE_STORED_CARS)
+				continue;
+			step.kind = SCRIPT_GSET;
+			step.start = start;
+			step.player = 1;
+			step.garageIndex = garageIndex;
+			step.garageType = garageType;
+			step.maxStored = maxStored;
+			step.storedCars = storedCars;
+		}else if(glogFields == 2){
+			if(garageIndex < 0 || garageIndex >= NUM_GARAGES)
+				continue;
+			step.kind = SCRIPT_GLOG;
+			step.start = start;
+			step.player = 1;
+			step.garageIndex = garageIndex;
+		}else if(hcarFields >= 4){
+			if(player < 1 || player > 4)
+				continue;
+			step.kind = SCRIPT_HCAR;
+			step.start = start;
+			step.player = player;
+			step.targetX = carX;
+			step.targetY = carY;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3276,6 +3344,150 @@ ApplyWarp(const ScriptedStep &step)
 		ped->Teleport(target);
 	}
 	CCoop::ClearTeleportWatch();
+}
+
+// REVC-67: debug-only hideout garage setup for the Dolphin rehearsal.  Turns
+// one of the free-roam script's garages into a hideout type, leaves it in
+// GS_FULLYCLOSED and seeds (or clears) that hideout's four stored-car slots.
+// Nothing here runs unless the input script has a `gset` step.
+void
+ApplyGarageSet(const ScriptedStep &step, int stepIndex, u32 t)
+{
+	if(step.garageIndex < 0 || step.garageIndex >= NUM_GARAGES)
+		return;
+	CGarage &garage = CGarages::aGarages[step.garageIndex];
+	const uint8 type = (uint8)step.garageType;
+	garage.m_eGarageType = type;
+	garage.m_eGarageState = GS_FULLYCLOSED;
+	garage.m_fDoorPos = 0.0f;
+	garage.m_bDeactivated = false;
+	garage.m_nMaxStoredCars = (uint8)step.maxStored;
+	garage.UpdateDoorsHeight();
+	const int safeIdx = CGarages::FindSafeHouseIndexForGarageType(type);
+	if(safeIdx >= 0){
+		for(int i = 0; i < NUM_GARAGE_STORED_CARS; i++){
+			if(i < step.storedCars){
+				CGarages::aCarsInSafeHouses[safeIdx][i].Init();
+				CGarages::aCarsInSafeHouses[safeIdx][i].SetModelForDebug(MI_CHEETAH);
+			}else{
+				CGarages::aCarsInSafeHouses[safeIdx][i].Clear();
+			}
+		}
+	}
+	const int stored = safeIdx >= 0 ? CGarages::CountCarsInHideoutGarage(type) : -1;
+	SYS_Report("WII input: step %d gset garage=%d type=%d state=%d max=%d stored=%d bounds=%.6f,%.6f..%.6f,%.6f door1=%d door2=%d at t=%u\n",
+	           stepIndex, step.garageIndex, (int)type, (int)garage.m_eGarageState,
+	           (int)garage.m_nMaxStoredCars, stored,
+	           garage.m_fInfX, garage.m_fInfY, garage.m_fSupX, garage.m_fSupY,
+	           garage.m_pDoor1 != nullptr ? 1 : 0, garage.m_pDoor2 != nullptr ? 1 : 0, t);
+}
+
+// REVC-67: one-shot observable snapshot of a garage and every player's
+// rectangle distance.  It calls the same strict rule the hideout branch uses,
+// so the log shows equality at the radius as strict=0.
+void
+ApplyGarageLog(const ScriptedStep &step, int stepIndex, u32 t)
+{
+	if(step.garageIndex < 0 || step.garageIndex >= NUM_GARAGES)
+		return;
+	CGarage &garage = CGarages::aGarages[step.garageIndex];
+	const int stored = CGarages::IsThisGarageTypeSafehouse(garage.m_eGarageType) ?
+		CGarages::CountCarsInHideoutGarage(garage.m_eGarageType) : -1;
+	const float doorX = garage.m_pDoor1 ? garage.m_pDoor1->GetPosition().x : 0.0f;
+	const float doorY = garage.m_pDoor1 ? garage.m_pDoor1->GetPosition().y : 0.0f;
+	SYS_Report("WII input: step %d glog garage=%d type=%d state=%d max=%d stored=%d bounds=%.6f,%.6f..%.6f,%.6f door1=%d door2=%d doorpos=%.6f,%.6f at t=%u\n",
+	           stepIndex, step.garageIndex, (int)garage.m_eGarageType,
+	           (int)garage.m_eGarageState, (int)garage.m_nMaxStoredCars, stored,
+	           garage.m_fInfX, garage.m_fInfY, garage.m_fSupX, garage.m_fSupY,
+	           garage.m_pDoor1 != nullptr ? 1 : 0, garage.m_pDoor2 != nullptr ? 1 : 0,
+	           doorX, doorY, t);
+	GaragePartyMember members[NUMPLAYERS];
+	for(int i = 0; i < NUMPLAYERS; i++){
+		CPlayerPed *ped = CWorld::Players[i].m_pPed;
+		members[i] = GaragePartyMember();
+		members[i].present = ped != nullptr;
+		CVector pos(0.0f, 0.0f, 0.0f);
+		if(ped != nullptr){
+			if(ped->InVehicle() && ped->m_pMyVehicle != nullptr){
+				members[i].inVehicle = true;
+				pos = ped->m_pMyVehicle->GetPosition();
+			}else{
+				pos = ped->GetPosition();
+			}
+			members[i].distanceSq = garage.CalcDistToGarageRectangleSquared(pos.x, pos.y);
+		}
+		SYS_Report("WII input:   glog p%d present=%d veh=%d pos=%.6f,%.6f distSq=%.9g\n",
+		           i + 1, members[i].present ? 1 : 0, members[i].inVehicle ? 1 : 0,
+		           pos.x, pos.y, members[i].distanceSq);
+	}
+	const float footSq = 2.8f * 2.8f;
+	const float carSq = 10.0f * 10.0f;
+	const bool strict = GaragePartyStrictlyWithin(members, NUMPLAYERS, footSq, carSq);
+	const bool onFootDoor = GaragePartyStrictlyWithin(members, NUMPLAYERS, footSq, -1.0f);
+	SYS_Report("WII input:   glog strict=%d onFootDoor=%d footRadiusSq=%.9g carRadiusSq=%.9g at t=%u\n",
+	           strict ? 1 : 0, onFootDoor ? 1 : 0, footSq, carSq, t);
+}
+
+// REVC-67: spawn a parked test car at a ground point and seat a player at its
+// wheel, mirroring the engine's own create-car + warp-player-into-car pair.
+// Debug-only; only called from an `hcar` input-script step.
+void
+ApplyHcar(const ScriptedStep &step, int stepIndex, u32 t)
+{
+	CPlayerPed *ped = CCoop::GetPlayerPed(step.player - 1);
+	if(ped == nullptr || ped->bInVehicle){
+		SYS_Report("WII input: step %d hcar skipped player=%d present=%d veh=%d at t=%u\n",
+		           stepIndex, step.player, ped != nullptr ? 1 : 0,
+		           ped != nullptr && ped->bInVehicle ? 1 : 0, t);
+		return;
+	}
+	if(!CStreaming::HasModelLoaded(MI_CHEETAH)){
+		CStreaming::RequestModel(MI_CHEETAH, STREAMFLAGS_DEPENDENCY);
+		CStreaming::LoadAllRequestedModels(false);
+	}
+	if(!CStreaming::HasModelLoaded(MI_CHEETAH)){
+		SYS_Report("WII input: step %d hcar model not loaded at t=%u\n", stepIndex, t);
+		return;
+	}
+	bool found = false;
+	const float ground = CWorld::FindGroundZFor3DCoord(step.targetX, step.targetY,
+	                                                   ped->GetPosition().z + 5.0f, &found);
+	CVector pos(step.targetX, step.targetY, found ? ground : ped->GetPosition().z);
+	CAutomobile *car = new CAutomobile(MI_CHEETAH, MISSION_VEHICLE);
+	if(car == nullptr)
+		return;
+	pos.z += car->GetDistanceFromCentreOfMassToBaseOfModel() + 0.20f;
+	car->SetPosition(pos);
+	car->SetOrientation(0.0f, 0.0f, 0.0f);
+	car->GetMatrix().UpdateRW();
+	car->UpdateRwFrame();
+	car->SetStatus(STATUS_ABANDONED);
+	car->AutoPilot.m_nCarMission = MISSION_NONE;
+	car->AutoPilot.m_nTempAction = TEMPACT_NONE;
+	car->bEngineOn = false;
+	car->bIsHandbrakeOn = true;
+	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	// Keep the test car exactly where it was put: a moving car settles on
+	// its suspension and drifts a few millimetres, which would turn an exact
+	// radius position into a point just inside it.
+	car->SetIsStatic(true);
+	CWorld::Add(car);
+	ped->SetPedState(PED_IDLE);
+	ped->SetMoveState(PEDMOVE_STILL);
+	ped->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	ped->SetObjective(OBJECTIVE_ENTER_CAR_AS_DRIVER, car);
+	bool seated = false;
+	if(ped->m_objective == OBJECTIVE_ENTER_CAR_AS_DRIVER){
+		ped->WarpPedIntoCar(car);
+		ped->SetObjective(OBJECTIVE_NONE);
+		seated = ped->bInVehicle && car->pDriver == ped;
+	}
+	car->SetIsStatic(true);
+	car->bIsHandbrakeOn = true;
+	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	SYS_Report("WII input: step %d (player %d) hcar model=%d pos=%.6f,%.6f seated=%d inVeh=%d at t=%u\n",
+	           stepIndex, step.player, (int)MI_CHEETAH, pos.x, pos.y,
+	           seated ? 1 : 0, ped->bInVehicle ? 1 : 0, t);
 }
 
 } // namespace
@@ -3518,6 +3730,27 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 					FrontEndMenuManager.m_bWantToLoad = true;
 					FrontEndMenuManager.DoSettingsBeforeStartingAGame();
 				}
+			}
+			break;
+		case SCRIPT_GSET:
+			// (REVC-67) debug-only garage conversion/stored-car setup.
+			if(!step.applied){
+				step.applied = true;
+				ApplyGarageSet(step, i, t);
+			}
+			break;
+		case SCRIPT_GLOG:
+			// (REVC-67) one-shot observable garage/party boundary snapshot.
+			if(!step.applied){
+				step.applied = true;
+				ApplyGarageLog(step, i, t);
+			}
+			break;
+		case SCRIPT_HCAR:
+			// (REVC-67) debug-only test car spawn and driver seat.
+			if(!step.applied){
+				step.applied = true;
+				ApplyHcar(step, i, t);
 			}
 			break;
 		}
