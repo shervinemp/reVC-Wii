@@ -42,6 +42,7 @@
 #include "Coop.h"
 #include "CoopModes.h"
 #include "PartySource.h"
+#include "PartyVehicle.h"
 #include "PathFind.h"
 #include "Replay.h"
 #include "AnimManager.h"
@@ -4479,12 +4480,22 @@ CAutomobile::VehicleDamage(float impulse, uint16 damagedPiece)
 
 	float minImpulse = GetModelIndex() == MI_RCRAIDER || GetModelIndex() == MI_RCGOBLIN ? 1.0f : 25.0f;
 	if(impulse > minImpulse && GetStatus() != STATUS_WRECKED){
-		if(bIsLawEnforcer &&
-		   FindPlayerVehicle() && FindPlayerVehicle() == m_pDamageEntity &&
-		   GetStatus() != STATUS_ABANDONED &&
-		   FindPlayerVehicle()->m_vecMoveSpeed.Magnitude() >= m_vecMoveSpeed.Magnitude() &&
-		   FindPlayerVehicle()->m_vecMoveSpeed.Magnitude() > 0.1f)
-			FindPlayerPed()->SetWantedLevelNoDrop(1);
+		// REVC-62: any party vehicle ramming a law-enforcement vehicle raises the
+		// party's wanted level, not only player 1's FindPlayerVehicle().
+		if(m_pDamageEntity != nil && m_pDamageEntity->IsVehicle()){
+			CVehicle *attacker = (CVehicle*)m_pDamageEntity;
+			int attackerSlot = -1;
+			if(attacker == FindPlayerVehicle())
+				attackerSlot = CWorld::PlayerInFocus;
+			else if(attacker->pDriver != nil && attacker->pDriver->IsPlayer())
+				attackerSlot = CCoop::GetPlayerIndex(attacker->pDriver);
+			const float attackerSpeed = attacker->m_vecMoveSpeed.Magnitude();
+			if(PartyLawRamRaisesWanted(bIsLawEnforcer, attackerSlot,
+			                            GetStatus() != STATUS_ABANDONED,
+			                            attackerSpeed >= m_vecMoveSpeed.Magnitude(),
+			                            attackerSpeed > 0.1f))
+				FindPlayerPed()->SetWantedLevelNoDrop(1);
+		}
 
 		if(GetStatus() == STATUS_PLAYER && impulse > 50.0f){
 			uint8 freq = Min(0.4f*impulse*2000.0f/m_fMass + 100.0f, 250.0f);
@@ -5465,11 +5476,19 @@ CAutomobile::SetupSuspensionLines(void)
 void
 CAutomobile::ScanForCrimes(void)
 {
-	if(FindPlayerVehicle() && FindPlayerVehicle()->IsCar())
-		if(FindPlayerVehicle()->IsAlarmOn())
-			// if player's alarm is on, increase wanted level
-			if((FindPlayerVehicle()->GetPosition() - GetPosition()).MagnitudeSqr() < sq(20.0f))
-				CWorld::Players[CWorld::PlayerInFocus].m_pPed->SetWantedLevelNoDrop(1);
+	// REVC-62: any party member's car alarm counts, not only player 1's.
+	for (int slot = 0; slot < NUMPLAYERS; slot++) {
+		CPlayerPed *player = CWorld::Players[slot].m_pPed;
+		if (player == nil || !player->bInVehicle || player->m_pMyVehicle == nil)
+			continue;
+		CVehicle *veh = player->m_pMyVehicle;
+		const float distanceSq = (veh->GetPosition() - GetPosition()).MagnitudeSqr();
+		if (PartyVehicleAlarmNear(slot, veh->IsCar(), veh->IsAlarmOn(),
+		                            distanceSq, 20.0f)) {
+			CWorld::Players[CWorld::PlayerInFocus].m_pPed->SetWantedLevelNoDrop(1);
+			break;
+		}
+	}
 }
 
 void

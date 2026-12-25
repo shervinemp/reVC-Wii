@@ -53,6 +53,8 @@
 #include "Fluff.h"
 #include "WaterCreatures.h"
 #include "Coop.h"
+#include "PartyReplay.h"
+#include "PedType.h"
 
 uint8 CReplay::Mode;
 CAddressInReplayBuffer CReplay::Record;
@@ -584,11 +586,12 @@ void CReplay::ProcessPedUpdate(CPed *ped, float interpolation, CAddressInReplayB
 	}
 	if (pp->assoc_group_id != ped->m_animGroup) {
 		ped->m_animGroup = (AssocGroupId)pp->assoc_group_id;
-		if (ped == FindPlayerPed())
+		// REVC-62: every recorded player ped is a CPlayerPed, not only player 1.
+		if (PartyReplayPedTypeIsPlayer(ped->m_nPedType))
 			((CPlayerPed*)ped)->ReApplyMoveAnims();
 	}
 	ped->bIsVisible = pp->is_visible;
-	if (FramesActiveLookAroundCam && ped->m_nPedType == PEDTYPE_PLAYER1)
+	if (FramesActiveLookAroundCam && PartyReplayPedTypeIsPlayer(ped->m_nPedType))
 		ped->bIsVisible = true;
 	RetrievePedAnimation(ped, &pp->anim_state);
 	ped->RemoveWeaponModel(-1);
@@ -1050,10 +1053,16 @@ bool CReplay::PlayBackThisFrameInterpolation(CAddressInReplayBuffer *buffer, flo
 				}
 				else {
 					CPed* new_p;
-					if (ph->pedtype != PEDTYPE_PLAYER1)
+					if (!PartyReplayPedTypeIsPlayer(ph->pedtype))
 						new_p = new(ph->index << 8) CCivilianPed((ePedType)ph->pedtype, ph->mi);
-					else
-						new_p = new(ph->index << 8) CPlayerPed();
+					else {
+						// REVC-62: a recorded partner is a CPlayerPed of its own pedtype too,
+						// not a CCivilianPed (which lacks CPlayerPed's m_pWanted and the rest).
+						CPlayerPed *new_player = new(ph->index << 8) CPlayerPed();
+						new_player->m_nPedType = (ePedType)ph->pedtype;
+						new_player->m_fearFlags = CPedType::GetThreats(new_player->m_nPedType);
+						new_p = new_player;
+					}
 					new_p->SetStatus(STATUS_PLAYER_PLAYBACKFROMBUFFER);
 					new_p->GetMatrix().SetUnity();
 					CWorld::Add(new_p);

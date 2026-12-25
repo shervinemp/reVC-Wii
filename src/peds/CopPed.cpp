@@ -19,6 +19,7 @@
 #include "PedPlacement.h"
 #include "Ropes.h"
 #include "Stinger.h"
+#include "PartyVehicle.h"
 
 CCopPed::CCopPed(eCopType copType, int32 modifier) : CPed(PEDTYPE_COP)
 {
@@ -285,13 +286,17 @@ CCopPed::ArrestPlayer(void)
 void
 CCopPed::ScanForCrimes(void)
 {
-	CVehicle *playerVeh = FindPlayerVehicle();
-
-	// Look for car alarms
-	if (playerVeh && playerVeh->IsCar()) {
-		if (playerVeh->IsAlarmOn()) {
-			if ((playerVeh->GetPosition() - GetPosition()).MagnitudeSqr() < sq(20.0f))
-				FindPlayerPed()->SetWantedLevelNoDrop(1);
+	// Look for car alarms -- any party member's car, not only player 1's (REVC-62).
+	for (int slot = 0; slot < NUMPLAYERS; slot++) {
+		CPlayerPed *ped = CWorld::Players[slot].m_pPed;
+		if (ped == nil || !ped->bInVehicle || ped->m_pMyVehicle == nil)
+			continue;
+		CVehicle *veh = ped->m_pMyVehicle;
+		const float distanceSq = (veh->GetPosition() - GetPosition()).MagnitudeSqr();
+		if (PartyVehicleAlarmNear(slot, veh->IsCar(), veh->IsAlarmOn(),
+		                           distanceSq, 20.0f)) {
+			FindPlayerPed()->SetWantedLevelNoDrop(1);
+			break;
 		}
 	}
 

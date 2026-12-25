@@ -27,6 +27,7 @@
 #include "SpecialFX.h"
 #include "Coop.h"
 #include "PartyPad.h"
+#include "PartyFight.h"
 
 // One per player: the flag means "this player is mid-combo", and a single shared
 // one let either player's combo suppress another's.  Only ever touched for a
@@ -2133,6 +2134,10 @@ CPed::FightStrike(CVector &touchedNodePos, bool fightWithWeapon)
 	if (IsAnyPlayerPed(this) && fightWithWeapon && GetWeapon()->m_eWeaponType != WEAPONTYPE_UNARMED)
 		CGlass::BreakGlassPhysically(touchedNodePos, radius);
 
+	// REVC-62: the attacker's objective may be any player, not only player 1.
+	// When it is a player, only that player may be struck; previously a
+	// partner objective fell into the "any near ped" branch.
+	const int objectiveSlot = CCoop::GetPlayerIndex(m_pedInObjective);
 	for (int i = 0; i < m_numNearPeds; i++) {
 		int8 pedFound = 0;
 		nearPed = m_nearPeds[i];
@@ -2141,7 +2146,8 @@ CPed::FightStrike(CVector &touchedNodePos, bool fightWithWeapon)
 		else
 			maxDistanceToBeat = nearPed->GetBoundRadius() + radius;
 
-		if ((nearPed->bUsesCollision || nearPed->m_nPedState == PED_DEAD) && (m_pedInObjective != FindPlayerPed() || nearPed == FindPlayerPed())) {
+		if ((nearPed->bUsesCollision || nearPed->m_nPedState == PED_DEAD) &&
+		    PartyFightObjectiveMatches(objectiveSlot, CCoop::GetPlayerIndex(nearPed))) {
 			// Have to animate a skinned clump because the initial col model is useless
 			hisCol = ((CPedModelInfo*)CModelInfo::GetModelInfo(nearPed->GetModelIndex()))->AnimatePedColModelSkinnedWorld(nearPed->GetClump());
 
@@ -3508,9 +3514,11 @@ CPed::CollideWithPed(CPed *collideWith)
 									SetDirectionToWalkAroundObject(collideWith);
 								}
 							} else {
-								if (FindPlayerPed() != m_pedInObjective
-									|| m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS && m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT
-									|| collideWith == m_pedInObjective) {
+								// REVC-62: the objective may be a partner, not only player 1.
+								const int objectiveSlot = CCoop::GetPlayerIndex(m_pedInObjective);
+								const int colliderSlot = CCoop::GetPlayerIndex(collideWith);
+								if (PartyFightObjectiveMatches(objectiveSlot, colliderSlot)
+									|| m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS && m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT) {
 
 									if (weAreMissionChar || m_pedStats->m_fear <= 100 - collideWith->m_pedStats->m_temper
 										|| (collideWith->IsPlayer() || collideWith->m_nMoveState == PEDMOVE_NONE || collideWith->m_nMoveState == PEDMOVE_STILL) &&
@@ -3544,7 +3552,10 @@ CPed::CollideWithPed(CPed *collideWith)
 											SetWaitState(WAITSTATE_CROSS_ROAD_LOOK, &time);
 											m_nPedStateTimer = CTimer::GetTimeInMilliseconds() + time;
 
-										} else if (collideWith->m_pedInObjective == FindPlayerPed()) {
+										} else if (PartyFightSamePlayerTarget(objectiveSlot,
+											CCoop::GetPlayerIndex(collideWith->m_pedInObjective))) {
+											// REVC-62: the collider targets the same player as
+											// this attacker's objective, whichever player it is.
 											((CPlayerPed*)m_pedInObjective)->RemovePedFromMeleeList(this);
 											int time = 500;
 											SetWaitState(WAITSTATE_CROSS_ROAD_LOOK, &time);

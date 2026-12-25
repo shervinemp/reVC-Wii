@@ -6,6 +6,7 @@
 #include "CarCtrl.h"
 #include "Coop.h"
 #include "CoopModes.h"
+#include "PartyVehicle.h"
 #include "Cranes.h"
 #include "Darkel.h"
 #include "Explosion.h"
@@ -438,25 +439,28 @@ CPlayerInfo::Process(void)
 		}
 	}
 	if (!(CTimer::GetFrameCounter() & 31)) {
-		CVehicle *veh = FindPlayerVehicle();
-		if (veh && m_pPed->bInVehicle && veh->GetUp().z < 0.0f
-			&& veh->m_vecMoveSpeed.Magnitude() < 0.05f && (veh->IsCar() || veh->IsBoat()) && !veh->bIsInWater) {
+		// REVC-62: the upside-down engine fire belongs to every player's car,
+		// not only FindPlayerVehicle() (player 1's).  This function is called
+		// only for slot 0, so walk the present player slots here.
+		for (int slot = 0; slot < NUMPLAYERS; slot++) {
+			CPlayerInfo &info = CWorld::Players[slot];
+			CPlayerPed *player = info.m_pPed;
+			CVehicle *veh = player != nil && player->bInVehicle ? player->m_pMyVehicle : nil;
+			const bool upsideDown = veh != nil && veh->GetUp().z < 0.0f
+				&& veh->m_vecMoveSpeed.Magnitude() < 0.05f
+				&& (veh->IsCar() || veh->IsBoat()) && !veh->bIsInWater;
+			info.m_nUpsideDownCounter = PartyUpsideDownCounterStep(slot,
+				info.m_nUpsideDownCounter, upsideDown,
+				upsideDown && veh->GetUp().z < -0.5f);
 
-			if (veh->GetUp().z < -0.5f) {
-				m_nUpsideDownCounter += 2;
-			} else {
-				m_nUpsideDownCounter++;
-			}
-		} else {
-			m_nUpsideDownCounter = 0;
-		}
-
-		if (m_nUpsideDownCounter > 6 && veh->bCanBeDamaged) {
-			veh->m_fHealth = 249.0f < veh->m_fHealth ? 249.0f : veh->m_fHealth;
-			if (veh->IsCar()) {
-				CAutomobile* car = (CAutomobile*)veh;
-				car->Damage.SetEngineStatus(225);
-				car->m_pSetOnFireEntity = nil;
+			if (PartyUpsideDownIgnites(info.m_nUpsideDownCounter) &&
+				veh != nil && veh->bCanBeDamaged) {
+				veh->m_fHealth = 249.0f < veh->m_fHealth ? 249.0f : veh->m_fHealth;
+				if (veh->IsCar()) {
+					CAutomobile* car = (CAutomobile*)veh;
+					car->Damage.SetEngineStatus(225);
+					car->m_pSetOnFireEntity = nil;
+				}
 			}
 		}
 	}

@@ -41,6 +41,7 @@
 #include "Font.h"
 #include "Frontend.h"
 #include "VarConsole.h"
+#include "PartyWorld.h"
 
 bool CStreaming::ms_disableStreaming;
 bool CStreaming::ms_bLoadingBigModel;
@@ -3348,9 +3349,16 @@ CStreaming::DeleteRwObjectsBehindCameraInSectorList(CPtrList &list, size_t mem)
 
 	for(node = list.first; node; node = node->next){
 		e = (CEntity*)node->item;
+		// REVC-62: the surface under any player, not only FindPlayerPed()'s, must
+		// keep its RwObject.
+		bool onSurface[NUMPLAYERS];
+		for(int i = 0; i < NUMPLAYERS; i++){
+			CPlayerPed *player = CWorld::Players[i].m_pPed;
+			onSurface[i] = player != nil && player->m_pCurSurface == e;
+		}
 		if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
 		   e->m_rwObject && ms_aInfoForModel[e->GetModelIndex()].m_next &&
-		   FindPlayerPed()->m_pCurSurface != e){
+		   !PartyWorldAnyPlayerOnSurface(onSurface, NUMPLAYERS)){
 			e->DeleteRwObject();
 			if (CModelInfo::GetModelInfo(e->GetModelIndex())->GetNumRefs() == 0) {
 				RemoveModel(e->GetModelIndex());

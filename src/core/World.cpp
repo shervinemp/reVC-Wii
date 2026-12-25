@@ -23,7 +23,9 @@
 #include "TempColModels.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "Coop.h"
 #include "PartySource.h"
+#include "PartyWorld.h"
 
 #define OBJECT_REPOSITION_OFFSET_Z 2.0f
 
@@ -1544,7 +1546,9 @@ void
 CWorld::RemoveEntityInsteadOfProcessingIt(CEntity *ent)
 {
 	if(ent->IsPed()) {
-		if(FindPlayerPed() == ent)
+		// REVC-62: any player's ped is only detached from the world; deleting a
+		// partner here left CWorld::Players[slot].m_pPed dangling.
+		if(PartyWorldPedIsKept(CCoop::GetPlayerIndex(ent)))
 			Remove(ent);
 		else
 			CPopulation::RemovePed((CPed *)ent);
