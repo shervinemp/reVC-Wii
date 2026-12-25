@@ -254,9 +254,12 @@ traced it and it was not re-checked. **[S]** suspected: plausible but not closed
    never gets `WPAD_Rumble(ch, 0)` (`:1806`). Unjoined partner remotes are rumbled, and
    `Explosion.cpp:360` / `Weather.cpp:209` shake every coop pad even with co-op off.
 
-10. **The remote speaker is player 1's channel 0 for everything.** [R]
-    Only gunshots check `WiiPadRemoteIsPartners()`. Radio static, phone rings, wake and mission
-    calls play on channel 0 whoever holds it (`WiiSpeaker.cpp:34,325,366,382`).
+10. **Fixed: the remote speaker is no longer player 1's channel 0 for everything.** [R]
+    `WiiPadSpeakerChannel()` picks player 1's remote (or the first partner remote when player 1
+    is on a GameCube pad). `WiiSpeaker.cpp` gates all clip entry points with
+    `speakerIsPlayerOnes()` (not `WiiPadRemoteIsPartners()`), gates calls with
+    `speakerCanPhone()` (calls may use a partner's remote), and enforces ownership in
+    `WiiSpeakerService` every frame. See `docs/WII-SPEAKER.md`.
 
 11. **A GameCube pad has no Select.** [R] `captureGameCube` (`WiiPad.cpp:590-645`) never sets it, so
     a GC player 1 can't cycle the shared camera framings and a GC partner can't claim camera focus
