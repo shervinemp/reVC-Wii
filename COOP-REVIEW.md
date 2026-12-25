@@ -5078,6 +5078,99 @@ output `autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885
 No Dolphin process remained after the runs. Full logs, line numbers and
 outcome lines in `docs/REVC-71-REVALIDATION.md`.
 
+## REVC-72: `CBike` wheel-contact diagnostic and wider free-roam garages
+
+**No game defect found; release unchanged; docs/evidence only.** The release
+ELF/DOL still match REVC-70/71 (`build-wii-release/src/reVC.elf` **37,516,480 B**
+MD5 `BEE9B044FFE311C4765163331398829D` SHA256
+`a4aa6356ed3fd9014c41a3198e47ec3bba30ce3f58a5114ecd090616c556060e`; DOL
+**5,452,880 B** MD5 `30FEA44335B64D1960B8C84B5C9267F9` SHA256
+`dc2861188bfbbc8979ccac0796229f5ff9b16525165172d0cb5465bf129aaa6b`;
+`revc72-release-gate.txt` byte-identical to REVC-71, stamp
+`'Dec 25 2026 08:51:32 UTC'`, git SHA
+`78418affea10203d5cb9c67054882c4b559ce931`, normalized loadable SHA256
+`1d0465722cd99cac81e5fa70b7e3b0c6cd22226d99587b017de4b4d5b250f50a`).
+Host tests: 23 exit 0, `count 23 failed 0` (`revc72-tests-output.txt`, 2,650 B
+SHA256 `2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f`).
+
+**`CBike` diagnostic (temp-only, not committed).** A local-only diagnostic ELF
+was built out-of-tree from `git archive HEAD` (`aa5c402f`) in
+`C:/Users/sherv/AppData/Local/Temp/opencode/revc72-diag-src/` /
+`revc72-diag-build/` (ELF 37,545,860 B SHA256
+`81c0ddf21efbebd2191bc7488ede7b6454d04601f540117d40c52ccad9653bc2`). Two local
+edits only: `WiiPad.cpp` adds `SCRIPT_BIKE` / `bike <ms> <player> <x> <y>`
+spawning `new CBike(MI_PCJ600, MISSION_VEHICLE)` and seating via
+`WarpPedIntoCar`; `Bike.cpp` logs once per second in `CBike::ProcessControl`
+while ridden (`WII drive geo: bike=1 ...` and `WII drive after: bike=1 ...`:
+model/base/z, four wheel collision-point z offsets `colz`, normals `nz`,
+suspension ratios, spring/line length and body `up`; then speed, forward/
+friction/turn, status, `wheels`, wheel contact timers, gas/brake/steer/lean).
+Final run `revc72-cbike-diag7`: script `revc72-cbike-diag.txt` 1,088 B SHA256
+`caf203ba4fc3802307fa2bb7da51e715339f6caf6d93c5e9f19a7ec496d7b783`, autotest
+`revc68-autotest60.txt` `4 060` SHA256
+`e2111cc5e754f1ccd2097804310d8e7196dedbbc9733692e26fbcf9c062e64e8`; runner
+`pid=26356`, `killed=False exitCode=0 elapsed=152.5s`; log
+`dolphin-revc56-revc72-cbike-diag7.log` 1,303,232 B, 13,076 lines, SHA256
+`eb9ebed2fa6d04e947b33c096dd8dd71567a054ca2ffdff92c280e5a5a819e23`; 0 fault
+markers, 0 `-nan`.
+
+Evidence: spawn `bike model=191 pos=-1524.000000,-1135.000000,14.683401
+seated=1 inVeh=1`; next sampled frame settled `z=14.338 colz=-0.51,... nz=1.00
+ratio=0.45,0.48,0.60,0.63 up=-0.00,-0.03,1.00` with `wheels=4 timers=4.0,...`;
+under gas/turn `up=0.03,0.02,1.00`, `speed=0.6033`, `steer=-0.61`, `wheels=4`;
+peak `speed=0.8648`, `up=0.01,0.03,1.00`; braking
+`up=-0.04,-0.15,0.99`, one wheel timer lifted (`wheels=3 timers=4.0,4.0,3.2,0.0`)
+then returned to `wheels=4` at rest; body z stayed 14.37-14.40 with all finite
+values. Player 2 rejoined as a passenger (`riding along`) normally. No wheel
+contact/suspension defect was exposed.
+
+**Four more free-roam garage indices on the release ELF.** Using `gset`/`glog`/
+`hcar` and the REVC-68 boundary/full flow, indices 1 (original type 5 ->
+hideout 24/slot 3), 5 (type 1 -> 26/slot 5), 8 (type 19 -> 27/slot 6) and 9
+(type 4 -> 28/slot 7) were exercised in fresh 60 s autotest sessions. All four:
+`killed=False exitCode=0`, 0 fault markers, `Shutdown complete`.
+
+| Run | Script SHA256 (1,088 B) | PID / elapsed | Log bytes, lines, SHA256 |
+|---|---|---|---|
+| `revc72-wider-idx1` | `5ebb87b7e2ef7eda23373358afa69a48e4b53c432f8e9903ed88046b1c132062` | 24608, 104 s | `dolphin-revc56-revc72-wider-idx1.log` 1,167,397, 11,996, `02e9f35cf1c26151d7824185dca78cbbe3ee0205bc5a56f0766c8dfd252d4887` |
+| `revc72-wider-idx5` | `178d269619385c1b403a7970a0550a800ce82dcea9b36fccb61891ed87e6ed41` | 34892, 131.3 s | `dolphin-revc56-revc72-wider-idx5.log` 1,192,647, 12,263, `327f2934d8466c18e1c65ce12471b21cb0fbbbc821fa0f5b6755d0a9da0b9294` |
+| `revc72-wider-idx8` | `2f5e1b499381feeaf03c9cd61171d4b2b4274327759035ef8653920d10d53fd5` | 30996, 104.7 s | `dolphin-revc56-revc72-wider-idx8.log` 1,053,564, 10,736, `b472854c4e1a068f17417f4e614e7d100479ce45298f7b558313eab3b77f828b` |
+| `revc72-wider-idx9` | `51acc1e2240c3163d7002f96d15e444875d2154f5f248812e698b5fc24d14981` | 14504, 80.7 s | `dolphin-revc56-revc72-wider-idx9.log` 1,049,510, 10,711, `d47cdc0f2db2bd24f5168df852904f213216f847adeceb192c7694a6794c4488` |
+
+Each: outside foot `distSq=7.84027/7.84044 > 7.83999968` (`strict=0`) at two
+samples; inside foot `distSq=7.78398/7.78432/7.78415` (`strict=1 onFootDoor=1`)
+opened `state=3`; car exact `distSq=100` (`strict=0`) stayed shut; car at
+`distSq~98.01` (`strict=1`) opened `open foot=0 car=1`; 4 stored cars produced
+`full branch stored=4 max=4 door=1 nearDoor=1` and `full message GA_21 ...`,
+with stored car at `distSq=1` near the door and message repeat ~18 s later
+(t=39440 / 39523 / 40019 / 40005). Covered indices are now 0, 1, 3, 4, 5, 6, 8,
+9 and hideout types 16, 17, 18, 24, 25, 26, 27, 28.
+
+**`CHANGE_GARAGE_TYPE` blocker.** Property-purchase conversion remains
+untested. Autotest forces `ScriptToLoad=1` (`wii_game.cpp:1280`), loading
+`data/freeroam_miami.scm` rather than `data/main.scm` (`Script.cpp:737-739`).
+The worktree/release `gamefiles/data/` has only compiled `freeroam_miami.scm`
+(38,197 B SHA256
+`3bf53e996439584372d5c3d455466865bf146366349d63d0ea3f8dcb496f2e58`), whose
+REVC-66 decode has 21 `SET_GARAGE` and zero `CHANGE_GARAGE_TYPE` instructions;
+no `main.scm` exists in the worktree/SD app folder. `CGarages::ChangeGarageType`
+is called only by `COMMAND_CHANGE_GARAGE_TYPE` (`Script3.cpp:2136-2139`; the
+with-car-model case is commented out in `Script4.cpp:1550-1556`), and no
+input-script step invokes script opcodes or loads `main.scm`. `gset`
+(`ApplyGarageSet`, `WiiPad.cpp:3354`) writes garage fields/stored cars
+directly, not through `ChangeGarageType`. An offline REVC-66 analysis copy
+`revc66-main.scm` lives only under Temp/opencode, not in release data or the
+SD stage, and the property-purchase story flow is not reachable in autotest.
+
+**SD restored/verified:** `revc45-sd.py put` from `revc67-sd-orig-*`; check
+output `autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`,
+`input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`.
+No Dolphin process remained. Not covered: hardware-only checks; property
+purchase/`CHANGE_GARAGE_TYPE`; free-roam indices 2, 7, 10-20; `CBike` only via
+the temp diagnostic harness on PCJ600 at the airport apron (other bike models,
+ramps/stairs/off-road, and the release's unreachable normal bike spawn remain
+untested). Full details in `docs/REVC-72-CBIKE-GARAGES.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
