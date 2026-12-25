@@ -719,6 +719,15 @@ WiiSpeakerService(void)
 		if(!s_built[clip])
 			build(clip);
 		WPAD_SendStreamData(channel, s_clipData[clip], kClipBytes[clip]);
+		// One line per session, on the first clip actually handed to libogc:
+		// the clip counterpart of "first call streaming", so a runtime trace
+		// shows that the speaker was not merely enabled but streamed to.
+		static bool s_loggedFirstClip;
+		if(!s_loggedFirstClip){
+			s_loggedFirstClip = true;
+			WiiTraceReport("WII speaker: first clip streaming bytes=%u\n",
+			               (unsigned)kClipBytes[clip]);
+		}
 		s_pending = CLIP_NONE;
 		s_clipEnd = now + microsecs_to_ticks((kClipBytes[clip]/kPacketBytes + kGuardPackets)*kPacketMicros);
 		s_deadline = s_clipEnd + millisecs_to_ticks(kLingerMs);
