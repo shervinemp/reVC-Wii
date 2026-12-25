@@ -4661,6 +4661,67 @@ that creates a hideout garage (with 4 stored cars for the full-message branch) p
 log line on the open/message branches.  The same gaps remain not covered by REVC-66;
 hardware-only checks remain blocked as before.
 
+## REVC-67: hideout `GS_FULLYCLOSED` runtime validation
+
+**Result: no source defect found.** The REVC-66 blocker is unblocked with
+debug-only input-script hooks in `src/wii-port/WiiPad.cpp`:
+`gset <ms> <garage> <type> [max_stored] [stored_cars]` converts an existing
+free-roam garage to a hideout type in `GS_FULLYCLOSED` and seeds its stored-car
+slots (via the new `CStoredCar::SetModelForDebug`), `glog <ms> <garage>` logs a
+garage/party distance snapshot using the same strict rule, and
+`hcar <ms> <player> <x> <y>` spawns a static test car and seats a player as its
+driver. `src/control/Garages.cpp` now logs the hideout open branch
+(`WII hideout: garage type=... open foot=... car=...`), the full-garage branch
+(`... full branch ...`) and the actual GA_21 message
+(`... full message GA_21 ...`); the hooks are inert without the script steps.
+Code commit `5f3e60c9`; full record and log lines in
+`docs/REVC-67-HIDEOUT-RUNTIME.md`.
+
+Host tests: **22** (21 existing plus `tests/wii_garage_hook_test.cpp`; the
+REVC-66 metric test also pins the new branch logs), all exit 0, `count 22 failed 0`,
+`wii_speaker_test` 227 checks / 0 failures. Release rebuilt from the committed
+tree `5f3e60c9` with `REVC_WII_MEMSET_GUARD=OFF`: ELF 37,512,932 B MD5
+`BA7F1BD8596580D17BE697A965CE626A` SHA256
+`1bfe1f3183b275eb8cbdb533a0bfa6fb244c54f141994822df7d2fc749f68b9c`;
+DOL 5,452,432 B MD5 `3A91A0F5704262B76F9CBFFA6770DCBD` SHA256
+`8f9f35fd15c056e44b2d0f96bd2dbe3ba59113b73dd4017c41a803d426d189b0`
+(+28,068 B ELF / +5,376 B DOL vs REVC-66). Gate loadable bytes 5,452,148,
+normalized loadable SHA256
+`7ef16798348d7e954f2e8074b3ca290d6c05e4cc1a28f87e7b6e29febb4f6afe`.
+
+Hidden muted Dolphin final run on that ELF with
+`revc67-input-script.txt` (1,088 B, SHA256
+`aac6d169982ed8e95b7d3570eb263e4bc337759cd4c3f150f15eb2b877fb67fd`) and
+`autotest.txt` `4 120` (5 B, SHA256
+`e1535c1a203faa34b7b22bdc93ff4e27687c16ed9b8ee32823cc8279d81992ac`):
+`pid=40484`, `name=revc67-hideout-final-pid killed=False exitCode=0
+elapsed=113.7s`; log
+`dolphin-profile-revc27/Logs/dolphin-revc56-revc67-hideout-final-pid.log`
+(1,206,240 B, 13,101 lines, SHA256
+`4ab145d9677618b9d996bfabaef37ba90425ea56a99d587b4914e3b3eb6b43c5`);
+0 fault markers (`Invalid read`, `Invalid write`, `VK_ERROR_DEVICE_LOST`,
+`HLE_OS.cpp.*PANIC`, `CoreTiming.*assert`); no Dolphin process left on the
+profile. The log shows garage index 4 (`gset` type 16) with partner 2 on foot
+at exact 2.8 m (`distSq=7.83999968 == footRadiusSq`, `strict=0`, state stays 0)
+not opening, at 2.79 m opening (`open foot=1 ... state=3`), on foot at 9.9 m
+not opening (`distSq=98.0099945`, state stays 0), in-car at exact 10.0 m
+(`distSq=100 == carRadiusSq`, `strict=0`, state stays 0) not opening, in-car
+at 9.9 m opening (`open foot=0 car=1 ... state=3`), and with 4 stored cars
+near the door taking `full branch ... nearDoor=1` and `full message GA_21 ...
+nearDoor=1` while staying `GS_FULLYCLOSED` (repeat message ~18 s later).
+Exploratory runs: `revc67-explore1` stopped early (exitCode=1, t=113614, 0
+fault markers, no shutdown line), `revc67-explore2` passed (exitCode=0, 0
+fault markers); final committed-tree run is `revc67-hideout-final-pid`.
+
+SD inputs restored and verified with `revc58-check-sd.py`:
+`autotest.txt` 5 B `ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`,
+`input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`.
+Not covered: hardware-only checks remain blocked (real Wii frame cost, Wiimote
+speaker, VRes/remote reconnection, four physical controllers); only garage
+index 4 was converted in this run (same hideout switch/strict rule as the
+other hideouts).
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
