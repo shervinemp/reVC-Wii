@@ -230,6 +230,30 @@ main()
 		Check(tableOk, "fire timer owner truth table for every car/bike flag pair");
 	}
 
+	// --- a stored car or bike keeps its bomb across store/restore (REVC-77)
+	{
+		Check(GarageStoredCarKeepsBomb(true, false) == true,
+			"stored car keeps its bomb");
+		Check(GarageStoredCarKeepsBomb(false, true) == true,
+			"stored bike keeps its bomb");
+		Check(GarageStoredCarKeepsBomb(false, false) == false,
+			"stored non-car non-bike has no bomb to keep");
+		Check(GarageStoredCarKeepsBomb(true, true) == true,
+			"stored vehicle with both flags keeps its bomb");
+		// Exhaustive truth table, so a dropped or negated bike branch cannot
+		// survive unnoticed.
+		static const bool expectedBomb[2][2] = {
+			{ false, true },
+			{ true,  true }
+		};
+		bool bombTableOk = true;
+		for(int car = 0; car < 2; car++)
+			for(int bike = 0; bike < 2; bike++)
+				if(GarageStoredCarKeepsBomb(car != 0, bike != 0) != expectedBomb[car][bike])
+					bombTableOk = false;
+		Check(bombTableOk, "stored bomb truth table for every car/bike flag pair");
+	}
+
 	if(failures != 0){
 		std::printf("garage party tests: %d failure(s)\n", failures);
 		return 1;

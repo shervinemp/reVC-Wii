@@ -274,4 +274,14 @@ GarageFireTimerOwnerFor(bool isCar, bool isBike)
 	return GARAGE_FIRE_TIMER_NONE;
 }
 
+// Whether a hideout-stored vehicle keeps its bomb type across StoreCar() and
+// RestoreCar() (REVC-77).  The bomb shop fits both cars and bikes, and
+// CStoredCar saved m_bombType for both, but RestoreCar only wrote it back for
+// IsCar(), so a rigged bike came back from the safehouse with its bomb gone.
+inline bool
+GarageStoredCarKeepsBomb(bool isCar, bool isBike)
+{
+	return isCar || isBike;
+}
+
 #endif

@@ -188,6 +188,31 @@ main()
 	      boatReset < boatFire,
 	      "CBoat::ProcessControl resets m_fDamage before the burning block");
 
+	// REVC-77: CStoredCar saves the bomb for cars and bikes and restores it
+	// through the shared rule for both, instead of restoring cars only.
+	const std::string store = Slice(src, "void CStoredCar::StoreCar",
+	                                "CVehicle* CStoredCar::RestoreCar()",
+	                                "CStoredCar::StoreCar");
+	Check(store.find("GarageStoredCarKeepsBomb(pVehicle->IsCar(), pVehicle->IsBike())") !=
+	      std::string::npos,
+	      "CStoredCar::StoreCar selects the saved bomb with the shared rule");
+	Check(store.find("m_nCarBombType = ((CAutomobile*)pVehicle)->m_bombType;") !=
+	      std::string::npos,
+	      "CStoredCar::StoreCar still saves the bomb type");
+	const std::string restore = Slice(src, "CVehicle* CStoredCar::RestoreCar()",
+	                                  "void CGarage::StoreAndRemoveCarsForThisHideout",
+	                                  "CStoredCar::RestoreCar");
+	Check(restore.find("GarageStoredCarKeepsBomb(pVehicle->IsCar(), pVehicle->IsBike())") !=
+	      std::string::npos,
+	      "CStoredCar::RestoreCar selects the restored bomb with the shared rule");
+	Check(restore.find("if (pVehicle->IsCar())") == std::string::npos,
+	      "CStoredCar::RestoreCar no longer restores the bomb for cars only");
+	Check(restore.find("((CAutomobile*)pVehicle)->m_bombType = m_nCarBombType;") !=
+	      std::string::npos &&
+	      restore.find("if (m_nCarBombType != CARBOMB_NONE)\n\t\t\t((CAutomobile*)pVehicle)->m_pBombRigger = FindPlayerPed();") !=
+	      std::string::npos,
+	      "CStoredCar::RestoreCar writes the bomb type and rigger for both classes");
+
 	// CarAtTheDoor still looks at the collector's door, not the rectangle.
 	const std::string atdoor = Slice(src, "CVehicle* CGarage::CarAtTheDoor()",
 	                                 "bool CGarage::EveryoneOutsideGarage()",

@@ -2252,7 +2252,7 @@ void CStoredCar::StoreCar(CVehicle* pVehicle)
 	if (pVehicle->bExplosionProof) m_nFlags |= FLAG_EXPLOSIONPROOF;
 	if (pVehicle->bCollisionProof) m_nFlags |= FLAG_COLLISIONPROOF;
 	if (pVehicle->bMeleeProof) m_nFlags |= FLAG_MELEEPROOF;
-	if (pVehicle->IsCar() || pVehicle->IsBike())
+	if (GarageStoredCarKeepsBomb(pVehicle->IsCar(), pVehicle->IsBike()))
 		m_nCarBombType = ((CAutomobile*)pVehicle)->m_bombType; // NB: cast to CAutomobile is original behaviour
 }
 
@@ -2290,7 +2290,8 @@ CVehicle* CStoredCar::RestoreCar()
 	pVehicle->m_currentColour2 = m_nSecondaryColor;
 	pVehicle->m_nRadioStation = m_nRadioStation;
 	pVehicle->bFreebies = false;
-	if (pVehicle->IsCar())
+	// REVC-77: restore the stored bomb on bikes too, not only cars.
+	if (GarageStoredCarKeepsBomb(pVehicle->IsCar(), pVehicle->IsBike()))
 	{
 		((CAutomobile*)pVehicle)->m_bombType = m_nCarBombType;
 #ifdef FIX_BUGS
