@@ -3050,6 +3050,835 @@ input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8
 - `PedFight.cpp`'s remaining `FindPlayerPed()`/`PlayerInFocus` sites were outside this unit; the seat-entry and combat callbacks named in the brief were checked, and the remaining ones are shared wanted/stat/player-1 camera reads or the REVC-53 pad fix (`PedFight.cpp:3493-3494`).
 - Mission/script garages and scripted change-of-clothes (`Undress`) remain player-1-only because co-op is suspended in missions/cutscenes (`CCoop::SessionBlocker`).
 
+## REVC-62: the remaining player-1-only audit, melee targets, vehicle checks and replay peds
+
+**Result:** the audit covered every `FindPlayerPed(`, `FindPlayerVehicle(`,
+`FindPlayerCoors(`, `FindPlayerHeading(`, `FindPlayerSpeed(`, `Players[...PlayerInFocus]`,
+`CPad::GetPad(0)`, `Pads[0]` and `Players[0]` site under `src/` outside the three
+files REVC-61 already audited, at commit `80794e94`: **102 files, 1,394 matching
+source lines, 1,550 occurrences**.  Of those, **1,326 lines are correctly
+player-1-only by design (a)**, **53 are already party-wide (b)** and **15 lines
+across 7 files are real partner defects (c)**.  All 15 (c) lines were fixed in
+commit `2287aad6`, together with two non-pattern replay lines (`Replay.cpp:591`
+and `Replay.cpp:1053`, both `PEDTYPE_PLAYER1`).  Four new engine-header-free
+rule headers and three new host tests were added; all **19** host tests pass.
+The release was rebuilt from `2287aad6`, and a hidden muted Dolphin smoke run
+exited 0 with 0 fault markers.
+
+### Enumeration and classification
+
+Counts are raw pattern matches per source line in `80794e94` (the REVC-61 docs
+commit), excluding `src/peds/Ped.cpp`, `src/peds/PedAI.cpp` and
+`src/control/Garages.cpp`.  They include comments and declarations, exactly as
+the REVC-56 and REVC-61 audits did.  `CWorld::PlayerInFocus` is a variable that
+is kept at 0 for the whole session, so the array reads are counted as **PIF**
+(`Players[CWorld::PlayerInFocus]`).  The literal function-call patterns
+`PlayerInFocus(`, `m_pPlayerPed` and `GetPlayer(` have **0** matches in `src/`.
+
+| Pattern | Meaning | Lines | Occurrences |
+|---|---|---:|---:|
+| FPe | `FindPlayerPed(` | 349 | 372 |
+| FVe | `FindPlayerVehicle(` | 259 | 313 |
+| FCo | `FindPlayerCoors(` | 172 | 176 |
+| FHe | `FindPlayerHeading(` | 5 | 5 |
+| FSp | `FindPlayerSpeed(` | 52 | 54 |
+| PIF | `Players[CWorld::PlayerInFocus]` | 213 | 218 |
+| G0 | `CPad::GetPad(0)` | 326 | 358 |
+| Pd0 | `Pads[0]` | 11 | 13 |
+| P0 | `Players[0]` | 39 | 41 |
+| mPP | `m_pPlayerPed` | 0 | 0 |
+| GP | `GetPlayer(` | 0 | 0 |
+| **Total** | | **1,394 lines** | **1,550** |
+
+Classification of the 1,394 lines: **(a) 1,326**, **(b) 53**, **(c) 15**.
+The 15 (c) lines are the 15 rows marked `c` in the table below.  Some files are
+mixed; the Class column is `a/b/c` line counts for that file.  Where a file is
+marked by design, the classification follows the anchors in
+`COUCH-COOP-DESIGN.md`: player 1 owns the shared camera, HUD, save/profile,
+wallet, arsenal and wanted level, and the law/AI target and stream around
+player 1; co-op is suspended in missions, cutscenes and replay.  `IsPlayer()`
+is true for PLAYER1..4 and `GetPadFromPlayer()` selects each player's own pad.
+
+| File | FPe | FVe | FCo | FHe | FSp | PIF | G0 | Pd0 | P0 | Lines | a/b/c | Classification |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `src/animation/CutsceneMgr.cpp` | 5 | 0 | 0 | 0 | 0 | 3 | 8 | 0 | 0 | 16 | 16/0/0 | by design: cutscene is player 1 / session off |
+| `src/audio/AudioLogic.cpp` | 8 | 8 | 0 | 0 | 0 | 5 | 0 | 10 | 1 | 32 | 32/0/0 | by design: player 1 audio listener/engine/radio |
+| `src/audio/MusicManager.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 4 | 4/0/0 | by design: player 1 radio keys |
+| `src/audio/PolRadio.cpp` | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3/0/0 | by design: police radio reads player 1 wanted |
+| `src/control/CarAI.cpp` | 13 | 22 | 18 | 0 | 4 | 6 | 0 | 0 | 0 | 60 | 60/0/0 | by design: law/traffic anchor on player 1 |
+| `src/control/CarCtrl.cpp` | 6 | 16 | 13 | 0 | 5 | 2 | 0 | 0 | 0 | 41 | 41/0/0 | by design: traffic/law anchor on player 1 |
+| `src/control/Darkel.cpp` | 16 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 18 | 16/2/0 | 2 (b) IsAnyPlayerPed kill guards; 16 (a) shared rampage/arsenal on player 1 |
+| `src/control/GameLogic.cpp` | 10 | 0 | 2 | 0 | 0 | 5 | 6 | 0 | 0 | 23 | 23/0/0 | by design: player 1 wasted/busted, shortcut taxi, save |
+| `src/control/Phones.cpp` | 1 | 2 | 0 | 0 | 0 | 1 | 3 | 0 | 0 | 7 | 7/0/0 | by design: scripted payphones are player 1 |
+| `src/control/Pickups.cpp` | 2 | 4 | 4 | 0 | 0 | 8 | 1 | 0 | 0 | 17 | 15/2/0 | 2 (b) party pickup loop; 15 (a) shared wallet/arsenal redirect and player 1 camera |
+| `src/control/Remote.cpp` | 0 | 2 | 0 | 0 | 0 | 9 | 0 | 0 | 0 | 11 | 11/0/0 | by design: remote-control mission feature is player 1 |
+| `src/control/Replay.cpp` | 3 | 1 | 1 | 0 | 0 | 1 | 6 | 0 | 2 | 14 | 13/0/1 | 1 (c) fixed move-anim refresh; 13 (a) replay is player 1 (co-op suspended) |
+| `src/control/RoadBlocks.cpp` | 6 | 2 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 11 | 11/0/0 | by design: law anchor on player 1 |
+| `src/control/Script.cpp` | 2 | 0 | 1 | 0 | 0 | 2 | 6 | 0 | 6 | 17 | 17/0/0 | by design: mission script is player 1 |
+| `src/control/Script2.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/0/0 | by design: mission script is player 1 |
+| `src/control/Script3.cpp` | 4 | 0 | 2 | 0 | 0 | 6 | 2 | 0 | 0 | 14 | 14/0/0 | by design: mission script is player 1 |
+| `src/control/Script4.cpp` | 3 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 6 | 6/0/0 | by design: mission script is player 1 |
+| `src/control/Script5.cpp` | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 1/0/0 | by design: mission script is player 1 |
+| `src/control/Script6.cpp` | 0 | 0 | 4 | 0 | 0 | 1 | 1 | 0 | 0 | 6 | 6/0/0 | by design: mission script is player 1 |
+| `src/control/Script7.cpp` | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 1/0/0 | by design: mission script is player 1 |
+| `src/control/Script8.cpp` | 0 | 0 | 1 | 0 | 0 | 1 | 1 | 0 | 0 | 3 | 3/0/0 | by design: mission script is player 1 |
+| `src/control/SetPieces.cpp` | 7 | 7 | 5 | 0 | 4 | 0 | 0 | 0 | 0 | 16 | 16/0/0 | by design: set pieces around player 1 anchor |
+| `src/core/AnimViewer.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 3 | 4 | 4/0/0 | by design: debug viewer uses Players[0] |
+| `src/core/Cam.cpp` | 11 | 9 | 0 | 0 | 0 | 6 | 73 | 0 | 0 | 99 | 99/0/0 | by design: shared camera follows player 1 |
+| `src/core/Camera.cpp` | 38 | 57 | 70 | 0 | 27 | 2 | 16 | 0 | 0 | 210 | 210/0/0 | by design: shared camera follows player 1 |
+| `src/core/ControllerConfig.cpp` | 1 | 4 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 8 | 8/0/0 | by design: controller/menu UI |
+| `src/core/Coop.cpp` | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 4 | 3/1/0 | 3 (a) comments; 1 (b) lead pad mirrors to partners |
+| `src/core/Coop.h` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: helper comment only |
+| `src/core/CoopModes.cpp` | 1 | 0 | 0 | 0 | 0 | 20 | 0 | 0 | 2 | 23 | 23/0/0 | by design: shared wallet, player 1 lead/Koth revive; per-player modes use CCoop::GetPlayerPed |
+| `src/core/DeathFlow.h` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/0/0 | by design: helper comment only |
+| `src/core/EventList.cpp` | 8 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 11 | 10/1/0 | 1 (b) partner crime position already fixed; 10 (a) shared wanted/wallet |
+| `src/core/Fire.cpp` | 6 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 1/6/0 | 6 (b) partner fire loop already covers all players; 1 (a) comment |
+| `src/core/Frontend.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 8 | 8/0/0 | by design: frontend/menu |
+| `src/core/FrontendTriggers.h` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 2/0/0 | by design: frontend/menu |
+| `src/core/Frontend_PS2.cpp` | 0 | 0 | 0 | 0 | 0 | 1 | 41 | 0 | 0 | 42 | 42/0/0 | by design: frontend/menu |
+| `src/core/Game.cpp` | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 3 | 3/0/0 | by design: init/load uses player 1 |
+| `src/core/GarageParty.h` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: helper comments only |
+| `src/core/Pad.cpp` | 40 | 9 | 1 | 0 | 0 | 1 | 4 | 1 | 2 | 57 | 57/0/0 | by design: menus/cheats; health/armour/kangaroo already party-wide (REVC-56) |
+| `src/core/PartyPed.h` | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3/0/0 | by design: helper comments only |
+| `src/core/PartySource.h` | 3 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 4 | 4/0/0 | by design: helper comments only |
+| `src/core/PlayerInfo.cpp` | 9 | 11 | 4 | 1 | 1 | 45 | 5 | 0 | 0 | 76 | 75/0/1 | 1 (c) fixed upside-down car; 75 (a) FindPlayer* definitions, CPlayerInfo::Process slot 0, save/profile |
+| `src/core/PlayerInfo.h` | 5 | 2 | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 9 | 9/0/0 | by design: declarations |
+| `src/core/Pools.cpp` | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 0 | 2 | 6 | 6/0/0 | by design: save/load is player 1 |
+| `src/core/Radar.cpp` | 0 | 1 | 0 | 3 | 1 | 0 | 0 | 0 | 0 | 5 | 5/0/0 | by design: radar/HUD follows player 1 |
+| `src/core/References.cpp` | 5 | 2 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 9 | 9/0/0 | by design: player 1 death/respawn references |
+| `src/core/Stats.cpp` | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 3/0/0 | by design: shared profile stats |
+| `src/core/Streaming.cpp` | 6 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 3 | 14 | 13/0/1 | 1 (c) fixed player surface; 13 (a) streaming/wanted anchor on player 1 |
+| `src/core/User.cpp` | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | 3/0/0 | by design: profile/save slot 0 |
+| `src/core/Wanted.cpp` | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2/0/0 | by design: wanted/law anchor on player 1 |
+| `src/core/World.cpp` | 3 | 3 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 7 | 5/1/1 | 1 (c) fixed ped deletion; 1 (b) RemoveFallenCars party driver; 5 (a) script/law/slot 0 |
+| `src/core/ZoneCull.cpp` | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2/0/0 | by design: streaming anchor |
+| `src/core/Zones.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: streaming anchor |
+| `src/core/config.h` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: comment only |
+| `src/core/main.cpp` | 1 | 0 | 1 | 0 | 0 | 0 | 66 | 0 | 0 | 68 | 68/0/0 | by design: frontend/menu pad 0 |
+| `src/core/re3.cpp` | 0 | 5 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 6/0/0 | by design: debug/menu |
+| `src/entities/Entity.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: #if 0 debug skeleton dump |
+| `src/entities/Physical.cpp` | 1 | 3 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | 4/2/0 | 2 (b) wall-climb party vehicle; 4 (a) shared havoc/debug/comment |
+| `src/extras/custompipes.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: renderer effect anchor |
+| `src/extras/debugmenu.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 2/0/0 | by design: debug menu pad 0 |
+| `src/extras/screendroplets.cpp` | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 2/0/0 | by design: screen effect/camera |
+| `src/modelinfo/VehicleModelInfo.cpp` | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: traffic colour avoids player 1 car (cosmetic) |
+| `src/objects/Object.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: comment only (beachball fixed REVC-56) |
+| `src/peds/AimAssist.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 4 | 4/0/0 | by design: player 1 Standard aim assist; CCoop has partner aim assist |
+| `src/peds/CivilianPed.cpp` | 2 | 0 | 0 | 0 | 0 | 21 | 0 | 0 | 2 | 25 | 25/0/0 | by design: shared hooker state/wallet, shared profile, law |
+| `src/peds/CopPed.cpp` | 13 | 16 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 28 | 26/0/2 | 2 (c) fixed car alarm scan; 26 (a) law targeting/anchor on player 1 |
+| `src/peds/PedFight.cpp` | 8 | 3 | 0 | 0 | 0 | 9 | 1 | 0 | 0 | 21 | 14/4/3 | 3 (c) fixed melee targeting; 4 (b) already party-wide; 14 (a) camera/shared/HUD/fallback/comment |
+| `src/peds/PlayerPed.cpp` | 1 | 0 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 3 | 2/1/0 | 1 (b) shared profile; 2 (a) own pad fallback, player 1 sound |
+| `src/peds/PlayerPed.h` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 2/0/0 | by design: pad helper declarations/comments |
+| `src/peds/Population.cpp` | 6 | 2 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 10 | 10/0/0 | by design: population streaming anchor around player 1 |
+| `src/renderer/Credits.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 1/0/0 | by design: credits pad 0 |
+| `src/renderer/Fluff.cpp` | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3/0/0 | by design: visual anchor |
+| `src/renderer/Hud.cpp` | 4 | 0 | 0 | 0 | 0 | 12 | 1 | 0 | 1 | 18 | 18/0/0 | by design: HUD and star are player 1 |
+| `src/renderer/Particle.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2/0/0 | by design: visual anchor |
+| `src/renderer/PlayerSkin.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1 | 1/0/0 | by design: player 1 skin |
+| `src/renderer/Renderer.cpp` | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2/0/0 | by design: renderer anchor |
+| `src/renderer/Shadows.cpp` | 4 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | 9/0/0 | by design: shadow/camera anchor |
+| `src/renderer/SpecialFX.cpp` | 3 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 3/0/0 | by design: crosshair/traces for player 1 camera |
+| `src/renderer/WaterCreatures.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2/0/0 | by design: visual anchor |
+| `src/renderer/WaterLevel.cpp` | 3 | 1 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 6 | 6/0/0 | by design: water visual anchor |
+| `src/renderer/Weather.cpp` | 2 | 2 | 0 | 0 | 2 | 0 | 1 | 0 | 0 | 7 | 7/0/0 | by design: weather visuals / pad 0 shake |
+| `src/rw/TexRead.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 1/0/0 | by design: debug/UI pad 0 |
+| `src/rw/VisibilityPlugins.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2 | 2/0/0 | by design: player 1 skin texture |
+| `src/save/GenericGameStorage.cpp` | 1 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 5 | 5/0/0 | by design: save is player 1 |
+| `src/save/MemoryCard.cpp` | 2 | 0 | 0 | 0 | 0 | 2 | 4 | 0 | 0 | 8 | 8/0/0 | by design: save is player 1 |
+| `src/skel/android/AndroidMain.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 2/0/0 | by design: platform skeleton |
+| `src/skel/events.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | 2/0/0 | by design: platform skeleton |
+| `src/skel/glfw/glfw.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 0 | 13 | 13/0/0 | by design: platform skeleton |
+| `src/skel/sdl2/sdl2.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 0 | 12 | 12/0/0 | by design: platform skeleton |
+| `src/skel/win/win.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 0 | 14 | 14/0/0 | by design: platform skeleton |
+| `src/vehicles/Automobile.cpp` | 9 | 25 | 1 | 0 | 3 | 5 | 7 | 0 | 0 | 47 | 28/13/6 | 6 (c) fixed law ram + alarm; 13 (b) already party-wide; 28 (a) law/camera/visual/remote |
+| `src/vehicles/Bike.cpp` | 4 | 11 | 0 | 0 | 0 | 2 | 3 | 0 | 0 | 19 | 10/9/0 | 9 (b) own pads/party vehicle/ram; 10 (a) camera/visual/comment |
+| `src/vehicles/Boat.cpp` | 3 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | 5/2/0 | 2 (b) PartyVehicleIsParty; 5 (a) Predator law/camera |
+| `src/vehicles/CarGen.cpp` | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 2 | 2/0/0 | by design: car generator anchor |
+| `src/vehicles/Cranes.cpp` | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 2 | 2/0/0 | by design: crane camera/anchor; shared wallet |
+| `src/vehicles/Heli.cpp` | 3 | 0 | 17 | 0 | 2 | 3 | 0 | 0 | 0 | 23 | 23/0/0 | by design: police heli/wanted/searchlight anchor |
+| `src/vehicles/Plane.cpp` | 4 | 2 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 7 | 7/0/0 | by design: AI plane explosions/law/camera |
+| `src/vehicles/Train.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 0 | 2 | 2/0/0 | by design: train anchor/pad 0 shake |
+| `src/vehicles/Vehicle.cpp` | 6 | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 10 | 7/3/0 | 3 (b) damage filter/culprit already party-wide; 7 (a) shared havoc/wanted/wallet/arsenal/comments |
+| `src/weapons/Explosion.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | 1/0/0 | by design: explosion shakes all joined pads (already party-wide) |
+| `src/weapons/Weapon.cpp` | 18 | 1 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 23 | 17/6/0 | 6 (b) already party-wide; 17 (a) player 1 scope/audio/camera/dead/fallback/shared |
+| `src/weapons/WeaponEffects.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 1/0/0 | by design: player 1 crosshair render |
+| `src/wii-port/WiiPad.cpp` | 4 | 0 | 0 | 0 | 0 | 2 | 2 | 0 | 0 | 8 | 8/0/0 | by design: debug/autotest, player 1 pointer/camera |
+
+### Priority-file site classification
+
+The files named in the REVC-62 brief are broken down here by function/block.
+Line numbers are the `80794e94` baseline (the new lines are given in the
+before/after section).
+
+#### `src/peds/PedFight.cpp` (21 lines: 14 a, 4 b, 3 c)
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `SetPointGunAt` 387 `this != FindPlayerPed()` | (a)/(b) | `FREE_CAM` free-aim branch: a partner enters the normal aim branch; player 1 free-aim only. Already works for partners. No change. |
+| `ClearAttack` 510 `FindPlayerPed() == this && Using1stPersonWeaponMode()` | (a) | Shared camera's first-person weapon mode is player 1's. No change. |
+| `Attack` 1035 `CWorld::Players[PlayerInFocus].m_bFastReload` | (b) | `SharePlayerProfile` (REVC-56) copies fast reload to every partner; shared profile. No change. |
+| `InflictDamage` 2719 `player = FindPlayerPed()` | (a) | Used only for HUD health/armour loss timers (slot 0's HUD) and the stock fallback; damage filter also uses `IsAnyPlayerAttack`. No change. |
+| `InflictDamage` 2733 havoc | (a) | Shared havok/media on slot 0 by design. No change. |
+| `InflictDamage` 2746 fireproof | (b) | Shared profile flag from `SharePlayerProfile`. No change. |
+| `InflictDamage` 2762/2765 `bOnlyDamagedByPlayer` | (b) | The stock test is kept and followed by `IsAnyPlayerAttack(damagedBy)`, so a partner's gun or car already passes. No change. |
+| `InflictDamage` 3235, 3265 threat fallback | (a) | Uses `AttackCulprit` when a player attacked; fallback to player 1 only when no player culprit. No change. |
+| `InflictDamage` 3151/3164 HUD loss timers | (a) | HUD is player 1's. No change. |
+| `InflictDamage` 3217-3218, 3261-3262 havoc/media | (a) | Shared stats on slot 0. No change. |
+| `InflictDamage` 3271 `FindPlayerPed() == this` drowning | (a) | Shared stat increment; REVC-56 explicitly recorded this as stat-only. No change. |
+| `FightStrike` 2144 melee target filter | **(c)** | **Fixed:** compared `m_pedInObjective` with `FindPlayerPed()`; an NPC targeting a partner could strike any near ped. Now uses `PartyFightObjectiveMatches` on player slots. |
+| `CollideWithPed` 3511 `FindPlayerPed() != m_pedInObjective` | **(c)** | **Fixed:** the special player-objective branch only recognised player 1. Now uses `PartyFightObjectiveMatches`. |
+| `CollideWithPed` 3547 `collideWith->m_pedInObjective == FindPlayerPed()` | **(c)** | **Fixed:** melee-list cleanup only ran for player 1's objective. Now uses `PartyFightSamePlayerTarget`. |
+| `KillPedWithCar` 3754-3755 car/pad fallback | (a) | When the car has a player driver, lines 3752-3753 already use that driver's own pad; pad 0 is only the non-player-driver fallback. No change. |
+
+#### `src/weapons/Weapon.cpp` (23 lines: 17 a, 6 b, 0 c)
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `Find3rdPersonCamTargetVectorFromCachedVectors` 71, 73 | (a) | `FREE_CAM` look-behind reads pad 0 / player 1; debug camera path, not the co-op reticle path. No change. |
+| `Fire` 238, 259 (sniper / M16 first-person scope) | (a) | Player 1's scope modes; with a pair active player 1 also uses instant-hit like partners (line 238). No change. |
+| `Fire` 367, `FireFromCar` 507 Wii speaker | (a) | Audio: one Wiimote speaker belongs to player 1 by design. No change. |
+| `Fire` 432 `GetPad(0)->Clear(false)` | (a) | Photo-camera mode is player 1's. No change. |
+| `Fire` 444, `Update` 3195 fast reload | (b) | Shared profile from `SharePlayerProfile`; audio path is player 1's listener. No change. |
+| `DoBulletImpact` 825 wanted on shooting car | (a) | Sets shared wanted on player 1; triggered for any player's melee (`IsAnyPlayerPed(shooterPed)` at 821). No change. |
+| `FireInstantHit` 962 `prev_heading` | (a) | Dead local variable (only assigned, never read). No behaviour. No change. |
+| `FireInstantHit` 1141 heli pilot fallback | (b) | REVC-56 already selects the actual pilot with `PartyVehicleOperatorSlot`; `FindPlayerPed()` is only the nil fallback. |
+| `FireInstantHit` 1197 `bDoomAim` check | (a) | Player 1's non-reticle aim path; co-op reticle aim uses the `IsAnyPlayerPed` branch above it. No change. |
+| `FireSniper` 2454, `FireM16_1stPerson` 2628, 2647 | (a) | Scope / first-person camera functions, called only for player 1's camera (see lines 238 and 259). No change. |
+| `FireInstantHitFromCar` 2750 Wii pointer aim | (b) | Player 1's Wii pointer path; co-op partners use the `CCoop::UsesReticleAim()` block at 2771. No change. |
+| `FireInstantHitFromCar` 2791 drive-by culprit | (b) | REVC-56 already passes the actual player shooter to auto-aim, crime and damage. |
+| `BlowUpExplosiveThings` 3468 fallback | (b) | REVC-56 already passes the player who shot the barrel; `FindPlayerPed()` only if nil. |
+| `IsPedDoingDriveByShooting` 3518, 3520 | (a) | Wii branch at 3509-3510 already returns for every `IsPlayer()`; this is the non-Wii/classic look-button path. No change. |
+
+#### `src/vehicles/Vehicle.cpp` (10 lines: 7 a, 3 b, 0 c)
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `InflictDamage` 1206, 1209, 1212, 1213-1214 | (a)/(b) | Damage filter and havoc already accept any player's ped or vehicle via `IsAnyPlayerAttack(damagedBy)` (REVC-56); havoc is shared slot 0. No change. |
+| `InflictDamage` 1403-1405 wanted for shooting a police car | (a) | `((CPed*)damagedBy)->IsPlayer()` is already party-wide; wanted is player 1's shared level. No change. |
+| `ActivateBomb` 1508, 1521 | (b) | REVC-56 already picks driver -> rigger -> player 1 and registers the reference; line 1521 is only the nil fallback. |
+| `SetDriver` 1998 taxi +12 | (a) | Shared wallet on slot 0. No change. |
+| `RemoveDriver` 2092 arsenal | (a) | Shared arsenal on player 1, mirrored to partners. No change. |
+
+#### `src/control/Pickups.cpp` (17 lines: 15 a, 2 b, 0 c)
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `ModifyStringLabelForControlSetting` 134 pad 0 mode | (a) | Help-text control suffix; shared UI/player 1 pad. No gameplay state. No change. |
+| `CPickup::Update` 333 revenue distance; 1025, 1038, 1041 camera pickup | (a) | Asset revenue and photo camera stay on player 1's wallet/camera by design. No change. |
+| `CPickup::Update` 410-411, 477, 480, 557, 559, 577, 598, 599 | (a) | Shared wallet/arsenal redirect: partner weapon/money/bribe/property grants are credited to slot 0; health/armour/adrenaline stay with the collector. This is the documented REVC-52/56 design. No change. |
+| `GivePlayerGoodiesWithPickUpMI` 822 | (b) | Takes the collector's slot; `<=0` falls back to slot 0. Shared profile makes max health/armour correct for all. |
+| `TryPickupForPlayers` 1003 | (b) | Offers each pickup to player 1 then each present partner; each collector's vehicle/ped is passed. |
+| `CPed::CreateDeadPedPickupCoors` 1803 | (a) | Keeps the drop 2 m from player 1's location; world anchor. No change. |
+
+#### `src/control/Replay.cpp` (14 matching lines: 13 a, 0 b, 1 c), plus two non-pattern replay sites
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `Update` 273, 288, 292, 294, 296, 299 pad 0; `RecordThisFrame` 339, 340 player pos/remote | (a) | Replay controls, camera focus and remote-car state are player 1's; `CCoop::Suspend("replay")` and `SessionBlocker` "replay" remove partners while replaying. No change. |
+| `ProcessPedUpdate` 587 `ped == FindPlayerPed()` | **(c)** | **Fixed (Part B):** move-anim refresh only ran for player 1; now any replay player ped type. |
+| `ProcessPedUpdate` 591 `ped->m_nPedType == PEDTYPE_PLAYER1` (extra, not in the pattern list) | **(c)** | **Fixed (Part B):** look-around visibility only forced for player 1; now any replay player ped type. |
+| `PlayBackThisFrameInterpolation` 1053 `ph->pedtype != PEDTYPE_PLAYER1` -> `CCivilianPed` (extra, not in the pattern list) | **(c)** | **Fixed (Part B):** a recorded partner was recreated as a `CCivilianPed` (missing `CPlayerPed`'s `m_pWanted`, `m_bCanBeDamaged`, etc.) while `IsPlayer()` still answered true. Now every player ped type creates a `CPlayerPed` of its recorded type. |
+| `StoreStuffInMem` 1371-1372, `RestoreStuffFromMem` 1463-1464 | (a) | Replay snapshots/restores one player's `CWanted` and `CPlayerInfo`; partners are suspended before the snapshot and rejoin after playback. By design. |
+| `ShouldStandardCameraBeProcessed` 1819 | (a) | Replay camera follows player 1. No change. |
+
+#### `src/core/World.cpp`, `src/core/Streaming.cpp` and the world-removal path
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `World.cpp` 1547 `FindPlayerPed() == ent` in `RemoveEntityInsteadOfProcessingIt` | **(c)** | **Fixed:** only player 1's ped was detached from the world; a partner flagged for removal was `delete`d by `CPopulation::RemovePed` while `CWorld::Players[slot].m_pPed` still pointed at it. Now `PartyWorldPedIsKept(CCoop::GetPlayerIndex(ent))`. |
+| `World.cpp` 1482, 1520, 1522-1523 `CallOffChaseForArea` | (a) | Script-cleared pursuit area reads player 1 anchor. No change. |
+| `World.cpp` 1588 `RemoveFallenCars` | (b) | Already keeps player 1's vehicle and any vehicle with `pDriver->IsPlayer()` (covers partners). No change. |
+| `World.cpp` 2098 `Players[PlayerInFocus].Process()` | (a) | `CPlayerInfo::Process` is run for slot 0 only; partner vehicle enter/exit is `CCoop::UpdatePartnerVehicle`. No change. |
+| `Streaming.cpp` 3353 `FindPlayerPed()->m_pCurSurface != e` | **(c)** | **Fixed:** only player 1's current surface was protected from `DeleteRwObject` behind the camera; now any player's surface via `PartyWorldAnyPlayerOnSurface`. |
+| `Streaming.cpp` 393, 419-425, 1800-1880 | (a) | Streaming anchor, remote vehicle and shared wanted level are player 1's by design. No change. |
+
+#### `src/core/PlayerInfo.cpp` (76 lines: 75 a, 0 b, 1 c)
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `CPlayerInfo::Process` 441 `FindPlayerVehicle()` (upside-down block 440-462) | **(c)** | **Fixed:** the upside-down engine-fire counter only updated for slot 0; `CAutomobile::VehicleDamage` already skips flipped-car damage for every party vehicle, so a partner's car got neither. Now every present player slot's vehicle is stepped with `PartyUpsideDownCounterStep` and ignited with `PartyUpsideDownIgnites`. |
+| `CPlayerInfo::Process` 309, 311, 350 enter/exit pad 0; 433-436 remote car; 463-504 zone/stats/player pos; 555-599 save/load; 676-798 `FindPlayer*` definitions; 865, 885 pad controls; 906 remote bomb | (a) | `CPlayerInfo::Process` is called only for slot 0 (`World.cpp:2098`); player 1 owns save/profile, stats, HUD, camera and remote missions. Partners' enter/exit is `CCoop::UpdatePartnerVehicle`. No change. |
+
+#### `src/entities/Physical.cpp`, `src/peds/Population.cpp`, `src/peds/CopPed.cpp`, `src/vehicles/Automobile.cpp`, `Bike.cpp`, `Boat.cpp`
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `Physical.cpp` 549, 556 wall-climb | (b) | REVC-56 already tests the actual player driver via `PartyVehicleIsParty`. |
+| `Physical.cpp` 653, 727 havoc; 2139 `WII_DRIVE_DEBUG` log | (a) | Shared havoc stat; debug log under `#define WII_DRIVE_DEBUG 1` tracks player 1's car only. No gameplay effect. No change. |
+| `Population.cpp` 411, 533, 539, 558, 805, 1167, 1443, 1522, 1632, 1713 | (a) | Population streaming/spawn anchor around player 1; `AddPed` switches already list PLAYER1..4. No change. |
+| `CopPed.cpp` 288, 294 car-alarm scan | **(c)** | **Fixed:** both `CCopPed::ScanForCrimes` and `CAutomobile::ScanForCrimes` (see Automobile below) only checked `FindPlayerVehicle()`'s alarm. Now every present player's car is tested with `PartyVehicleAlarmNear`. |
+| `CopPed.cpp` remaining 26 lines | (a) | Law pursuit/targeting, wanted, doors, pursuit timers and helicopter/roadblock anchor on player 1 by design. The stolen-cop-car check at 298-311 stays on player 1's vehicle. No change. |
+| `Automobile.cpp` 4483, 4485-4486 police-ram wanted | **(c)** | **Fixed:** `FindPlayerVehicle() == m_pDamageEntity` became a party attacker-slot lookup (`FindPlayerVehicle` or player driver) passed to `PartyLawRamRaisesWanted`. |
+| `Automobile.cpp` 5468, 5469, 5471 car-alarm scan | **(c)** | **Fixed:** scans every present player's car through `PartyVehicleAlarmNear`; wanted is still set on the shared slot 0 ped. |
+| `Automobile.cpp` 290, 304, 306, 1769, 3363, 3382-3384, 3605, 4492, 4500, 4649, 5172 | (b) | `IsPartyVehicle`, driver's own pad/shake, disabled-controls clear, damage filters, ram bonus and blow-up culprit are already party-wide from REVC-56. |
+| `Automobile.cpp` remaining 28 lines | (a) | Law chase/strong-grip, remote mission bomb, debug logs, headlights/fire/suspension/particle visuals, comments. No change. |
+| `Bike.cpp` 1106, 1203, 1950, 2153, 2253, 2255, 2336, 2339, 2562 | (b) | Driver's own horn/shake/controls, `IsPartyVehicle`, ram bonus and blow-up culprit already party-wide. |
+| `Bike.cpp` 1121, 1175, 1492, 1495, 2371, 2373, 2765 and comments | (a) | Visuals/camera/lights/particles, mission rider objective. No change. |
+| `Boat.cpp` 61-63 | (b) | `PartyVehicleIsParty` already covers partner-driven boats. |
+| `Boat.cpp` 54, 158-162, 708 | (a) | Predator law/wanted and camera player 1. No change. |
+
+#### `src/core/Coop.cpp`, `src/core/CoopModes.cpp`, `src/core/Cam.cpp`, `src/core/Camera.cpp`
+
+| Site (baseline) | Class | Decision / action |
+|---|---|---|
+| `Coop.cpp` 111, 524, 1457 | (a) | Comments only. |
+| `Coop.cpp` 2432 `leadPad = CPad::GetPad(0)` | (b) | Deliberately copies lead control mode/disabled mask to every partner; this is the party-wide mirror, not a partner read of player 1's input. |
+| `CoopModes.cpp` 1706-6706 `Players[PlayerInFocus].m_nMoney` | (a) | Shared wallet payouts go to slot 0 by design. |
+| `CoopModes.cpp` 2821, 5439, 9310 `FindPlayerPed()` / `Players[0]` | (a) | Smuggling run wanted raise and King of the Hill lead revive are player 1's. Per-player mode logic uses `CCoop::GetPlayerPed(i)`. |
+| `Cam.cpp` (99 lines) and `Camera.cpp` (210 lines) | (a) | Shared camera, HUD and player-1 view code; `MODE_WII_COOP` and `CCoop::ms_nCameraFocus` in `Cam.cpp`/`Camera.cpp` handle the party framing. `CPad::GetPad(0)` is the shared camera's player-1 input by design. No change. |
+
+### The pure rule modules and host tests
+
+Four new plain C++ headers under `src/core/` (no engine headers) hold the decisions:
+
+- **`src/core/PartyFight.h`**
+  - `PartyFightObjectiveMatches(int objectivePlayerSlot, int candidatePlayerSlot)` -
+    a non-player objective (slot < 0 or >= 4) keeps the stock "any near ped"
+    behaviour; a player objective (0..3) matches only that same player's ped.
+    This replaces `m_pedInObjective != FindPlayerPed() || nearPed == FindPlayerPed()`
+    at `PedFight.cpp` 2144 and `FindPlayerPed() != m_pedInObjective` at 3511.
+  - `PartyFightSamePlayerTarget(int objectivePlayerSlot, int colliderObjectiveSlot)` -
+    true only when both slots are the same valid player; replaces
+    `collideWith->m_pedInObjective == FindPlayerPed()` at `PedFight.cpp` 3547.
+- **`src/core/PartyWorld.h`**
+  - `PartyWorldPedIsKept(int playerSlot)` - slots 0..3 are kept as player peds
+    by `CWorld::RemoveEntityInsteadOfProcessingIt`.
+  - `PartyWorldAnyPlayerOnSurface(const bool *onSurface, int count)` - any of
+    the four slots standing on the entity protects its RwObject; null/zero/out-of-range
+    entries are false and count is clamped to 4.
+- **`src/core/PartyVehicle.h`**
+  - `PartyUpsideDownCounterStep(int playerSlot, int previous, bool upsideDown, bool deeplyUpsideDown)` -
+    slots 0..3 get the stock `+2` for deeply upside-down (`up.z < -0.5`), `+1`
+    otherwise, `0` when upright; slots outside 0..3 keep `previous`.
+  - `PartyUpsideDownIgnites(int counter)` - the stock `counter > 6`.
+  - `PartyLawRamRaisesWanted(bool isLawEnforcer, int attackerPlayerSlot, bool lawVehicleNotAbandoned, bool attackerFasterThanVictim, bool attackerMoving)` -
+    any of slots 0..3 ramming a law vehicle at speed raises wanted.
+  - `PartyVehicleAlarmNear(int playerSlot, bool isCar, bool alarmOn, float distanceSq, float radius)` -
+    any of slots 0..3 with a car, alarm on, strictly inside the radius.
+- **`src/core/PartyReplay.h`**
+  - `PartyReplayPedTypeIsPlayer(int pedType)` - ped types 0..3 (`PEDTYPE_PLAYER1..PLAYER4`)
+    are replay player peds; 4+ (CIVMALE, CIVFEMALE, COP, ...) and negative values
+    are not.
+
+The new host tests are `tests/wii_party_fight_test.cpp` (covers `PartyFight.h`
+and `PartyWorld.h`), `tests/wii_party_vehicle_test.cpp` (covers `PartyVehicle.h`)
+and `tests/wii_party_replay_test.cpp` (covers `PartyReplay.h`).  They test all
+four slots, absent/out-of-range slots, boundary equality, null/zero counts, stock
+single-player answers and the exact stock thresholds (`counter > 6`, `up.z < -0.5`,
+distance `< 20^2`).
+
+### Before/after demonstration for every new rule
+
+The temporary old headers were written under
+`C:/Users/sherv/AppData/Local/Temp/opencode/revc62-old-headers` with the
+pre-REVC-62 logic:
+`PartyFightObjectiveMatches` = `objectivePlayerSlot != 0 || candidatePlayerSlot == 0`;
+`PartyFightSamePlayerTarget` = `objectivePlayerSlot == 0 && colliderObjectiveSlot == 0`;
+`PartyWorldPedIsKept` = `playerSlot == 0`;
+`PartyWorldAnyPlayerOnSurface` = `onSurface[0]`;
+`PartyUpsideDownCounterStep` updates only `playerSlot == 0`;
+`PartyLawRamRaisesWanted` and `PartyVehicleAlarmNear` return false for
+`playerSlot != 0`; `PartyReplayPedTypeIsPlayer` = `pedType == 0`.
+The committed test sources were compiled against those copies with
+`g++ -std=c++17 -Wall -Wextra -I C:/Users/sherv/AppData/Local/Temp/opencode/revc62-old-headers -I src/core`.
+
+Old logic - `tests/wii_party_fight_test.cpp` (exit 1):
+
+```
+FAIL: fight objective partner 2: partner 2 objective rejects an NPC
+FAIL: fight objective partner 2: partner 2 objective rejects player 1
+FAIL: fight objective partner 2: partner 2 objective rejects partner 3
+FAIL: fight objective partner 2: partner 2 objective rejects partner 4
+FAIL: fight objective partners 3 and 4: partner 3 objective rejects player 1
+FAIL: fight objective partners 3 and 4: partner 3 objective rejects partner 2
+FAIL: fight objective partners 3 and 4: partner 3 objective rejects partner 4
+FAIL: fight objective partners 3 and 4: partner 4 objective rejects player 1
+FAIL: fight objective partners 3 and 4: partner 4 objective rejects partner 3
+FAIL: fight same player target: partner 2 matches partner 2
+FAIL: fight same player target: partner 3 matches partner 3
+FAIL: fight same player target: partner 4 matches partner 4
+FAIL: world ped removal: partner 2's ped is kept
+FAIL: world ped removal: partner 3's ped is kept
+FAIL: world ped removal: partner 4's ped is kept
+FAIL: world surface protection: partner 2 stands on it
+FAIL: world surface protection: partner 3 stands on it
+FAIL: world surface protection: partner 4 stands on it
+party fight tests: 18 failure(s)
+```
+
+Old logic - `tests/wii_party_vehicle_test.cpp` (exit 1):
+
+```
+FAIL: upside-down counter: partner 2 on its side counts
+FAIL: upside-down counter: partner 2 deeply upside down counts
+FAIL: upside-down counter: partner 3 accumulates
+FAIL: upside-down counter: partner 4 counts
+FAIL: upside-down counter: partner 3 resets when upright
+FAIL: partner upside-down accumulation: four side frames give four
+FAIL: partner upside-down accumulation: one deep frame gives six
+FAIL: partner upside-down accumulation: second deep frame gives eight
+FAIL: partner upside-down accumulation: eight ignites partner 2's car
+FAIL: law ram wanted: partner 2 ramming a police car raises wanted
+FAIL: law ram wanted: partner 3 ramming a police car raises wanted
+FAIL: law ram wanted: partner 4 ramming a police car raises wanted
+FAIL: vehicle alarm near cop: partner 2's alarm within 20 m
+FAIL: vehicle alarm near cop: partner 3's alarm at 10 m
+FAIL: vehicle alarm near cop: partner 4's alarm just inside 20 m
+party vehicle tests: 15 failure(s)
+```
+
+Old logic - `tests/wii_party_replay_test.cpp` (exit 1):
+
+```
+FAIL: replay player ped types: PLAYER2 is a player ped type
+FAIL: replay player ped types: PLAYER3 is a player ped type
+FAIL: replay player ped types: PLAYER4 is a player ped type
+party replay tests: 3 failure(s)
+```
+
+Fixed headers - exact commands and outputs (exit 0):
+
+```
+C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I src/core tests/wii_party_fight_test.cpp -o C:/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/wii_party_fight_test.exe
+C:/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/wii_party_fight_test.exe
+party fight tests: all passed
+
+C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I src/core tests/wii_party_vehicle_test.cpp -o C:/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/wii_party_vehicle_test.exe
+C:/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/wii_party_vehicle_test.exe
+party vehicle tests: all passed
+
+C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I src/core tests/wii_party_replay_test.cpp -o C:/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/wii_party_replay_test.exe
+C:/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/wii_party_replay_test.exe
+party replay tests: all passed
+```
+
+### Defects found and fixed (with exact code)
+
+1. **Melee target filter only recognised player 1 as a player.**
+   `CPed::FightStrike` (`src/peds/PedFight.cpp`, old 2144) used
+   `m_pedInObjective != FindPlayerPed() || nearPed == FindPlayerPed()`.  An
+   NPC whose `m_pedInObjective` was partner 2..4 was in the "not player 1"
+   branch and could hit every ped in reach instead of only its target.
+   Old:
+   ```cpp
+   if ((nearPed->bUsesCollision || nearPed->m_nPedState == PED_DEAD) && (m_pedInObjective != FindPlayerPed() || nearPed == FindPlayerPed())) {
+   ```
+   New (`PedFight.cpp:2137-2150`):
+   ```cpp
+   // REVC-62: the attacker's objective may be any player, not only player 1.
+   // When it is a player, only that player may be struck; previously a
+   // partner objective fell into the "any near ped" branch.
+   const int objectiveSlot = CCoop::GetPlayerIndex(m_pedInObjective);
+   ...
+   if ((nearPed->bUsesCollision || nearPed->m_nPedState == PED_DEAD) &&
+       PartyFightObjectiveMatches(objectiveSlot, CCoop::GetPlayerIndex(nearPed))) {
+   ```
+
+2. **`CollideWithPed`'s player-objective branch only recognised player 1.**
+   `src/peds/PedFight.cpp` old 3511-3513 compared
+   `FindPlayerPed() != m_pedInObjective`.  A ped whose objective was a partner
+   took the ordinary collision branch.  Old:
+   ```cpp
+   if (FindPlayerPed() != m_pedInObjective
+       || m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS && m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT
+       || collideWith == m_pedInObjective) {
+   ```
+   New (`PedFight.cpp:3517-3521`):
+   ```cpp
+   // REVC-62: the objective may be a partner, not only player 1.
+   const int objectiveSlot = CCoop::GetPlayerIndex(m_pedInObjective);
+   const int colliderSlot = CCoop::GetPlayerIndex(collideWith);
+   if (PartyFightObjectiveMatches(objectiveSlot, colliderSlot)
+       || m_objective != OBJECTIVE_KILL_CHAR_ANY_MEANS && m_objective != OBJECTIVE_KILL_CHAR_ON_FOOT) {
+   ```
+
+3. **Melee-list cleanup only ran for player 1's objective.**
+   `src/peds/PedFight.cpp` old 3547 compared
+   `collideWith->m_pedInObjective == FindPlayerPed()`.  Old:
+   ```cpp
+   } else if (collideWith->m_pedInObjective == FindPlayerPed()) {
+       ((CPlayerPed*)m_pedInObjective)->RemovePedFromMeleeList(this);
+   ```
+   New (`PedFight.cpp:3555-3559`):
+   ```cpp
+   } else if (PartyFightSamePlayerTarget(objectiveSlot,
+       CCoop::GetPlayerIndex(collideWith->m_pedInObjective))) {
+       // REVC-62: the collider targets the same player as
+       // this attacker's objective, whichever player it is.
+       ((CPlayerPed*)m_pedInObjective)->RemovePedFromMeleeList(this);
+   ```
+
+4. **World removal could delete a partner ped and leave a dangling player slot.**
+   `CWorld::RemoveEntityInsteadOfProcessingIt` (`src/core/World.cpp`, old
+   1547) only kept `FindPlayerPed()`.  A partner flagged with
+   `bRemoveFromWorld` (for example by a vehicle destructor or a script) was
+   passed to `CPopulation::RemovePed` and deleted while
+   `CWorld::Players[slot].m_pPed` still pointed to it.  Old:
+   ```cpp
+   if(ent->IsPed()) {
+       if(FindPlayerPed() == ent)
+           Remove(ent);
+       else
+           CPopulation::RemovePed((CPed *)ent);
+   ```
+   New (`World.cpp:1548-1555`):
+   ```cpp
+   if(ent->IsPed()) {
+       // REVC-62: any player's ped is only detached from the world; deleting a
+       // partner here left CWorld::Players[slot].m_pPed dangling.
+       if(PartyWorldPedIsKept(CCoop::GetPlayerIndex(ent)))
+           Remove(ent);
+       else
+           CPopulation::RemovePed((CPed *)ent);
+   ```
+
+5. **Streaming only protected the surface player 1 stood on.**
+   `CStreaming::DeleteRwObjectsBehindCameraInSectorList`
+   (`src/core/Streaming.cpp`, old 3353) checked
+   `FindPlayerPed()->m_pCurSurface != e`, so a building/dummy/object under a
+   partner could have its `RwObject` deleted behind the camera.  Old:
+   ```cpp
+   if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
+      e->m_rwObject && ms_aInfoForModel[e->GetModelIndex()].m_next &&
+      FindPlayerPed()->m_pCurSurface != e){
+   ```
+   New (`Streaming.cpp:3352-3361`):
+   ```cpp
+   // REVC-62: the surface under any player, not only FindPlayerPed()'s, must
+   // keep its RwObject.
+   bool onSurface[NUMPLAYERS];
+   for(int i = 0; i < NUMPLAYERS; i++){
+       CPlayerPed *player = CWorld::Players[i].m_pPed;
+       onSurface[i] = player != nil && player->m_pCurSurface == e;
+   }
+   if(!e->bStreamingDontDelete && !e->bImBeingRendered &&
+      e->m_rwObject && ms_aInfoForModel[e->GetModelIndex()].m_next &&
+      !PartyWorldAnyPlayerOnSurface(onSurface, NUMPLAYERS)){
+   ```
+
+6. **Upside-down engine fire only worked for player 1's car.**
+   `CPlayerInfo::Process` (`src/core/PlayerInfo.cpp`, old 440-462) is called only
+   for slot 0 and used `FindPlayerVehicle()`.  `CAutomobile::VehicleDamage`
+   already skips flipped-car damage for every party vehicle (`!IsPartyVehicle(this)`),
+   so a partner's flipped car got neither the tick damage nor the engine fire.
+   Old:
+   ```cpp
+   if (!(CTimer::GetFrameCounter() & 31)) {
+       CVehicle *veh = FindPlayerVehicle();
+       if (veh && m_pPed->bInVehicle && veh->GetUp().z < 0.0f
+           && veh->m_vecMoveSpeed.Magnitude() < 0.05f && (veh->IsCar() || veh->IsBoat()) && !veh->bIsInWater) {
+           if (veh->GetUp().z < -0.5f) {
+               m_nUpsideDownCounter += 2;
+           } else {
+               m_nUpsideDownCounter++;
+           }
+       } else {
+           m_nUpsideDownCounter = 0;
+       }
+
+       if (m_nUpsideDownCounter > 6 && veh->bCanBeDamaged) {
+           veh->m_fHealth = 249.0f < veh->m_fHealth ? 249.0f : veh->m_fHealth;
+           if (veh->IsCar()) {
+               CAutomobile* car = (CAutomobile*)veh;
+               car->Damage.SetEngineStatus(225);
+               car->m_pSetOnFireEntity = nil;
+           }
+       }
+   }
+   ```
+   New (`PlayerInfo.cpp:441-466`):
+   ```cpp
+   if (!(CTimer::GetFrameCounter() & 31)) {
+       // REVC-62: the upside-down engine fire belongs to every player's car,
+       // not only FindPlayerVehicle() (player 1's).  This function is called
+       // only for slot 0, so walk the present player slots here.
+       for (int slot = 0; slot < NUMPLAYERS; slot++) {
+           CPlayerInfo &info = CWorld::Players[slot];
+           CPlayerPed *player = info.m_pPed;
+           CVehicle *veh = player != nil && player->bInVehicle ? player->m_pMyVehicle : nil;
+           const bool upsideDown = veh != nil && veh->GetUp().z < 0.0f
+               && veh->m_vecMoveSpeed.Magnitude() < 0.05f
+               && (veh->IsCar() || veh->IsBoat()) && !veh->bIsInWater;
+           info.m_nUpsideDownCounter = PartyUpsideDownCounterStep(slot,
+               info.m_nUpsideDownCounter, upsideDown,
+               upsideDown && veh->GetUp().z < -0.5f);
+
+           if (PartyUpsideDownIgnites(info.m_nUpsideDownCounter) &&
+               veh != nil && veh->bCanBeDamaged) {
+               veh->m_fHealth = 249.0f < veh->m_fHealth ? 249.0f : veh->m_fHealth;
+               if (veh->IsCar()) {
+                   CAutomobile* car = (CAutomobile*)veh;
+                   car->Damage.SetEngineStatus(225);
+                   car->m_pSetOnFireEntity = nil;
+               }
+           }
+       }
+   }
+   ```
+
+7. **Ramming a police car only raised wanted for player 1's car.**
+   `CAutomobile::VehicleDamage` (`src/vehicles/Automobile.cpp`, old 4483-4487)
+   compared `FindPlayerVehicle() == m_pDamageEntity`.  Old:
+   ```cpp
+   if(bIsLawEnforcer &&
+      FindPlayerVehicle() && FindPlayerVehicle() == m_pDamageEntity &&
+      GetStatus() != STATUS_ABANDONED &&
+      FindPlayerVehicle()->m_vecMoveSpeed.Magnitude() >= m_vecMoveSpeed.Magnitude() &&
+      FindPlayerVehicle()->m_vecMoveSpeed.Magnitude() > 0.1f)
+       FindPlayerPed()->SetWantedLevelNoDrop(1);
+   ```
+   New (`Automobile.cpp:4483-4498`):
+   ```cpp
+   // REVC-62: any party vehicle ramming a law-enforcement vehicle raises the
+   // party's wanted level, not only player 1's FindPlayerVehicle().
+   if(m_pDamageEntity != nil && m_pDamageEntity->IsVehicle()){
+       CVehicle *attacker = (CVehicle*)m_pDamageEntity;
+       int attackerSlot = -1;
+       if(attacker == FindPlayerVehicle())
+           attackerSlot = CWorld::PlayerInFocus;
+       else if(attacker->pDriver != nil && attacker->pDriver->IsPlayer())
+           attackerSlot = CCoop::GetPlayerIndex(attacker->pDriver);
+       const float attackerSpeed = attacker->m_vecMoveSpeed.Magnitude();
+       if(PartyLawRamRaisesWanted(bIsLawEnforcer, attackerSlot,
+                                   GetStatus() != STATUS_ABANDONED,
+                                   attackerSpeed >= m_vecMoveSpeed.Magnitude(),
+                                   attackerSpeed > 0.1f))
+           FindPlayerPed()->SetWantedLevelNoDrop(1);
+   }
+   ```
+
+8. **Car-alarm scans only checked player 1's car.**
+   `CAutomobile::ScanForCrimes` (`src/vehicles/Automobile.cpp`, old 5468-5472)
+   and `CCopPed::ScanForCrimes` (`src/peds/CopPed.cpp`, old 288-294) both used
+   `FindPlayerVehicle()`.  Old (`Automobile.cpp`):
+   ```cpp
+   if(FindPlayerVehicle() && FindPlayerVehicle()->IsCar())
+       if(FindPlayerVehicle()->IsAlarmOn())
+           // if player's alarm is on, increase wanted level
+           if((FindPlayerVehicle()->GetPosition() - GetPosition()).MagnitudeSqr() < sq(20.0f))
+               CWorld::Players[CWorld::PlayerInFocus].m_pPed->SetWantedLevelNoDrop(1);
+   ```
+   New (`Automobile.cpp:5479-5490`):
+   ```cpp
+   // REVC-62: any party member's car alarm counts, not only player 1's.
+   for (int slot = 0; slot < NUMPLAYERS; slot++) {
+       CPlayerPed *player = CWorld::Players[slot].m_pPed;
+       if (player == nil || !player->bInVehicle || player->m_pMyVehicle == nil)
+           continue;
+       CVehicle *veh = player->m_pMyVehicle;
+       const float distanceSq = (veh->GetPosition() - GetPosition()).MagnitudeSqr();
+       if (PartyVehicleAlarmNear(slot, veh->IsCar(), veh->IsAlarmOn(),
+                                  distanceSq, 20.0f)) {
+           CWorld::Players[CWorld::PlayerInFocus].m_pPed->SetWantedLevelNoDrop(1);
+           break;
+       }
+   }
+   ```
+   Old (`CopPed.cpp`, old 288-295):
+   ```cpp
+   CVehicle *playerVeh = FindPlayerVehicle();
+
+   // Look for car alarms
+   if (playerVeh && playerVeh->IsCar()) {
+       if (playerVeh->IsAlarmOn()) {
+           if ((playerVeh->GetPosition() - GetPosition()).MagnitudeSqr() < sq(20.0f))
+               FindPlayerPed()->SetWantedLevelNoDrop(1);
+       }
+   }
+   ```
+   New (`CopPed.cpp:289-301`):
+   ```cpp
+   // Look for car alarms -- any party member's car, not only player 1's (REVC-62).
+   for (int slot = 0; slot < NUMPLAYERS; slot++) {
+       CPlayerPed *ped = CWorld::Players[slot].m_pPed;
+       if (ped == nil || !ped->bInVehicle || ped->m_pMyVehicle == nil)
+           continue;
+       CVehicle *veh = ped->m_pMyVehicle;
+       const float distanceSq = (veh->GetPosition() - GetPosition()).MagnitudeSqr();
+       if (PartyVehicleAlarmNear(slot, veh->IsCar(), veh->IsAlarmOn(),
+                                  distanceSq, 20.0f)) {
+           FindPlayerPed()->SetWantedLevelNoDrop(1);
+           break;
+       }
+   }
+   ```
+
+9. **Replay recreated a recorded partner as a `CCivilianPed` (Part B).**
+   `CReplay::PlayBackThisFrameInterpolation` (`src/control/Replay.cpp`, old
+   1053-1056) created a `CPlayerPed` only for `PEDTYPE_PLAYER1`.  A partner is
+   recorded with `PEDTYPE_PLAYER2..4`, so playback created a `CCivilianPed`
+   without `m_pWanted`, `m_bCanBeDamaged`, etc., while
+   `CPed::IsPlayer()` still answered true for its pedtype.  The move-anim
+   refresh (old 587) and look-around visibility (old 591) also named only
+   `FindPlayerPed()` / `PEDTYPE_PLAYER1`.  Old:
+   ```cpp
+   if (ped == FindPlayerPed())
+       ((CPlayerPed*)ped)->ReApplyMoveAnims();
+   ...
+   if (FramesActiveLookAroundCam && ped->m_nPedType == PEDTYPE_PLAYER1)
+       ped->bIsVisible = true;
+   ...
+   if (ph->pedtype != PEDTYPE_PLAYER1)
+       new_p = new(ph->index << 8) CCivilianPed((ePedType)ph->pedtype, ph->mi);
+   else
+       new_p = new(ph->index << 8) CPlayerPed();
+   ```
+   New (`Replay.cpp:589-595`, `1056-1065`):
+   ```cpp
+   // REVC-62: every recorded player ped is a CPlayerPed, not only player 1.
+   if (PartyReplayPedTypeIsPlayer(ped->m_nPedType))
+       ((CPlayerPed*)ped)->ReApplyMoveAnims();
+   ...
+   if (FramesActiveLookAroundCam && PartyReplayPedTypeIsPlayer(ped->m_nPedType))
+       ped->bIsVisible = true;
+   ...
+   if (!PartyReplayPedTypeIsPlayer(ph->pedtype))
+       new_p = new(ph->index << 8) CCivilianPed((ePedType)ph->pedtype, ph->mi);
+   else {
+       // REVC-62: a recorded partner is a CPlayerPed of its own pedtype too,
+       // not a CCivilianPed (which lacks CPlayerPed's m_pWanted and the rest).
+       CPlayerPed *new_player = new(ph->index << 8) CPlayerPed();
+       new_player->m_nPedType = (ePedType)ph->pedtype;
+       new_player->m_fearFlags = CPedType::GetThreats(new_player->m_nPedType);
+       new_p = new_player;
+   }
+   ```
+   Replay remains player 1's camera/wanted/profile (slots 1..3 are suspended
+   by `CCoop::Suspend("replay")` at `TriggerPlayback`, `Replay.cpp:1278`, and
+   `CCoop::SessionBlocker` returns "replay" at `Coop.cpp:1601`); a recorded
+   partner is now a valid `CPlayerPed` during playback and rejoins as a live
+   player after it.
+
+### All host tests (19: the 16 existing plus 3 new)
+
+Exact command (MSYS bash, from the worktree):
+
+```
+bash -lc 'cd /c/Users/sherv/AppData/Local/Temp/opencode/reVC-coop; T=/c/Users/sherv/AppData/Local/Temp/opencode/revc62-tests/bash; mkdir -p "$T"; fail=0; count=0; for f in tests/wii_*_test.cpp; do count=$((count+1)); n=$(basename "$f" .cpp); extra=""; [ "$n" = "wii_memguard_test" ] && extra="-I src/wii-port"; [ "$n" = "wii_speaker_test" ] && extra="-I tests/speaker_stub -I src/wii-port -g"; if ! g++ -std=c++17 -Wall -Wextra -I src/core $extra "$f" -o "$T/$n"; then echo "$n : BUILD FAILED"; fail=$((fail+1)); continue; fi; out=$("$T/$n" 2>&1); rc=$?; flat=$(printf "%s" "$out" | tr "\n" "|" | sed "s/|$//; s/||*/ | /g"); echo "$n : exit=$rc : $flat"; [ $rc -eq 0 ] || fail=$((fail+1)); done; echo "count $count failed $fail"; exit $fail'
+```
+
+Output (exit 0):
+
+```
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_memguard_test : exit=0 :
+wii_party_fight_test : exit=0 : party fight tests: all passed
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_party_ped_test : exit=0 : party ped tests: all passed
+wii_party_replay_test : exit=0 : party replay tests: all passed
+wii_party_source_test : exit=0 : party source tests: all passed
+wii_party_vehicle_test : exit=0 : party vehicle tests: all passed
+wii_pedtype_test : exit=0 : pedtype tests: all passed
+wii_pitch_spot_test : exit=0 :
+wii_rc_result_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_speaker_test : exit=0 : scenario clip_lifecycle         checks=18 failures=0 | scenario warmup_pending_plays   checks=5 failures=0 | scenario priority               checks=5 failures=0 | scenario warmup_timeout         checks=4 failures=0 | scenario call_basic             checks=17 failures=0 | scenario call_resampling        checks=12 failures=0 | scenario call_waits_for_ring    checks=7 failures=0 | scenario call_consecutive       checks=7 failures=0 | scenario ownership              checks=11 failures=0 | scenario channel_switch         checks=6 failures=0 | scenario state_loss_recovery    checks=7 failures=0 | scenario pending_age            checks=5 failures=0 | scenario protocol_constants     checks=20 failures=0 | scenario warmup_deadline        checks=5 failures=0 | scenario powerdown_and_abort    checks=14 failures=0 | scenario call_guards            checks=28 failures=0 | scenario call_encoding          checks=9 failures=0 | scenario call_buffers           checks=13 failures=0 | scenario wake_and_modes         checks=6 failures=0 | scenario partner_handoff        checks=3 failures=0 | scenario priority_refresh       checks=4 failures=0 | scenario pending_age_bounds     checks=6 failures=0 | scenario state_loss_pending     checks=6 failures=0 | scenario linger_after_stream    checks=9 failures=0 | wii_speaker: 227 checks, 0 failures - all tests passed
+wii_venue_search_test : exit=0 :
+count 19 failed 0
+```
+
+### Release identity at REVC-62
+
+Built from code commit `2287aad6e3233fa35243919524a743edcfc27eae` with
+`cmake --build build-wii-release --target reVC -j4` (configured
+`REVC_WII_MEMSET_GUARD=OFF`), run from the MSYS shell.  Exact
+`revc44-release-gate.py` output:
+
+```
+file C:\Users\sherv\AppData\Local\Temp\opencode\reVC-coop\build-wii-release\src\reVC.elf bytes 37476608
+raw sha256 788a5e7a521132800395d08d7cd20f40bb304ca04c1b4d4df8d1a3a916cc17a7
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4681500 memsz=4681500 flags=5
+PT_LOAD[2] off=4697632 vaddr=0x8047ae20 filesz=762064 memsz=762064 flags=6
+PT_LOAD[3] off=20208 vaddr=0x80534ef0 filesz=0 memsz=3949248 flags=6
+loadable bytes 5443564
+raw loadable sha256 a691ae73f8aeebf95f40f6045c4ba9953710037a36fd92c7de3c071c55147639
+stamp 'Dec 25 2026 03:22:18 UTC' git sha '2287aad6e3233fa35243919524a743edcfc27eae'
+normalizing stamp: 1 occurrence(s) of 'Dec 25 2026 03:22:18 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '2287aad6e3233fa35243919524a743edcfc27eae' -> NUL bytes
+normalized loadable sha256 27b48ca233ffa5f8ec0404832947a3d45e5b65077e14e12575076783b67c4f49
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+ELF: **37,476,608 bytes**, MD5 `305E56174D5AB5767A66034EE4875F23`,
+SHA256 `788a5e7a521132800395d08d7cd20f40bb304ca04c1b4d4df8d1a3a916cc17a7`.
+Converted DOL `build-wii-release/src/reVC.dol`: **5,443,856 bytes**, MD5
+`531201D71257530D4DB78AB8EC0572B6`, SHA256
+`ade9f8816989e3cc5014c78c3b94dd2525dd7b56375b9ddae80acf000a4d11d6`.
+Against the REVC-61 baseline: ELF 37,469,284 -> 37,476,608 (**+7,324 bytes**),
+DOL 5,443,664 -> 5,443,856 (**+192 bytes**); baseline ELF MD5
+`AFC44B1E7077D892BE5A3A2CD629DA38`, baseline DOL MD5
+`F7DF3455B065938B3904F256D2F92666`.
+
+### Hidden muted Dolphin evidence (REVC-62)
+
+Runner:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc62-audit-smoke' -MaxSeconds 420 -Elf 'C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf'
+```
+
+Runner result:
+
+```
+name=revc62-audit-smoke killed=False exitCode=0 elapsed=161.9s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc62-audit-smoke.log bytes=2535336
+```
+
+Log: `C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc62-audit-smoke.log`
+(log SHA256 `219ee14446fce5cb8708a5a0a9815750f5f47a867754c0f1646a844eb8b0aca1`).
+Key lines:
+
+```
+446:26:10:302 Core\Boot\Boot.cpp:546 N[BOOT]: Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+742:26:10:611 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: build wii libogc gcc 15.2.0
+1276:26:11:138 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 4 player(s), 400 s of free roam, then quit
+6695:26:14:384 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: base set
+6699:26:14:402 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: session on
+7771:26:16:573 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+7773:26:16:574 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 3 in
+7775:26:16:575 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 4 in
+13626:26:30:372 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in (riding along)
+27453:28:40:823 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 400 s played, quitting
+27644:28:40:844 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+27665:28:41:292 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Fault marker counts: `Invalid read` **0**, `Invalid write` **0**,
+`VK_ERROR_DEVICE_LOST` **0**, `HLE_OS.cpp.*PANIC` **0**,
+`CoreTiming.*assert` **0**.
+
+After the run the SD image was restored with `revc45-sd.py put` and verified
+with `python C:\Users\sherv\AppData\Local\Temp\opencode\revc58-check-sd.py`:
+
+```
+patched input-script.txt (INPUT-SC.TXT) size 1088
+patched autotest.txt (AUTOTEST.TXT) size 5
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### Not covered by REVC-62
+
+- **Runtime replay playback was not exercised in Dolphin.**  `CReplay::Update`
+  starts playback only on `CPad::GetPad(0)->GetFJustDown(0..2)` (F1/F2/F3), and
+  the Wii pad and the input-script steps do not produce those keys; co-op is
+  also suspended during replay by `CCoop::SessionBlocker`/`CCoop::Suspend`.
+  The replay fix is covered by the pure rule host test and compiled into the
+  release ELF.
+- **Hardware validation remains blocked**: Wii frame cost, Wiimote speaker
+  behaviour, VRes/remote reconnection, and a real four-controller session.
+- Law/police, traffic, streaming, HUD, camera and audio anchors remain on
+  player 1 by the documented design; mission/script content and player 1's
+  save/profile remain on slot 0.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
