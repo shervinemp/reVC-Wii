@@ -5191,6 +5191,14 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 	if(!bCanBeDamaged)
 		return;
 
+	// REVC-78: a remote-controlled RC vehicle destroyed by anything other
+	// than its own detonation/water path still has to hand remote control
+	// back.  Otherwise m_pRemoteVehicle stays on the wreck and the shared
+	// camera/centre keeps treating it as the player's vehicle forever.
+	if(PartyRemoteVehicleDropsOnBlowUp(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle == this,
+	                                   GetStatus() == STATUS_WRECKED))
+		CRemote::TakeRemoteControlledCarFromPlayer();
+
 	if(culprit == FindPlayerPed() || culprit == FindPlayerVehicle() || IsAnyPlayerAttack(culprit)){
 		CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel += 20;
 		CWorld::Players[CWorld::PlayerInFocus].m_fMediaAttention += 10.0f;
@@ -5222,7 +5230,11 @@ CAutomobile::BlowUpCar(CEntity *culprit)
 
 	m_fHealth = 0.0f;
 	m_nBombTimer = 0;
+	// REVC-78: a destroyed vehicle cannot carry its bomb into a hideout
+	// restore; CAutomobile::BlowUpCar already drops the type, match it (and
+	// drop the rigger) for cars too.
 	m_bombType = CARBOMB_NONE;
+	m_pBombRigger = nil;
 
 	TheCamera.CamShake(0.7f, GetPosition().x, GetPosition().y, GetPosition().z);
 

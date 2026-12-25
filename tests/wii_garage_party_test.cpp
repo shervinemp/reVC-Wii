@@ -254,6 +254,49 @@ main()
 		Check(bombTableOk, "stored bomb truth table for every car/bike flag pair");
 	}
 
+	// --- a stored bomb keeps its rigger slot in the flags field (REVC-78)
+	{
+		Check(GarageStoredCarRiggerCode(true, 0) == 1, "rigger code: player 1 is 1");
+		Check(GarageStoredCarRiggerCode(true, 1) == 2, "rigger code: player 2 is 2");
+		Check(GarageStoredCarRiggerCode(true, 2) == 3, "rigger code: player 3 is 3");
+		Check(GarageStoredCarRiggerCode(true, 3) == 4, "rigger code: player 4 is 4");
+		Check(GarageStoredCarRiggerCode(false, 1) == 0, "rigger code: non-player has no code");
+		Check(GarageStoredCarRiggerCode(true, -1) == 0, "rigger code: slot -1 has no code");
+		Check(GarageStoredCarRiggerCode(true, 4) == 0, "rigger code: slot 4 is outside the party");
+		Check(GarageStoredCarRiggerCode(true, INT_MIN) == 0, "rigger code: INT_MIN has no code");
+		Check(GarageStoredCarRiggerCode(true, INT_MAX) == 0, "rigger code: INT_MAX has no code");
+
+		Check(GarageStoredCarRiggerSlot(0) == -1, "rigger slot: code 0 is no rigger");
+		Check(GarageStoredCarRiggerSlot(1 << GARAGE_STORED_CAR_RIGGER_SHIFT) == 0,
+		      "rigger slot: code 1 is player 1");
+		Check(GarageStoredCarRiggerSlot(2 << GARAGE_STORED_CAR_RIGGER_SHIFT) == 1,
+		      "rigger slot: code 2 is player 2");
+		Check(GarageStoredCarRiggerSlot(3 << GARAGE_STORED_CAR_RIGGER_SHIFT) == 2,
+		      "rigger slot: code 3 is player 3");
+		Check(GarageStoredCarRiggerSlot(4 << GARAGE_STORED_CAR_RIGGER_SHIFT) == 3,
+		      "rigger slot: code 4 is player 4");
+		Check(GarageStoredCarRiggerSlot(5 << GARAGE_STORED_CAR_RIGGER_SHIFT) == -1,
+		      "rigger slot: code 5 is invalid");
+		Check(GarageStoredCarRiggerSlot(7 << GARAGE_STORED_CAR_RIGGER_SHIFT) == -1,
+		      "rigger slot: code 7 is invalid");
+		Check(GarageStoredCarRiggerSlot(0xF) == -1,
+		      "rigger slot: proof flags alone decode as no rigger");
+		Check(GarageStoredCarRiggerSlot((3 << GARAGE_STORED_CAR_RIGGER_SHIFT) | 0x1F) == 2,
+		      "rigger slot: the five proof flags do not disturb the rigger code");
+		Check(GarageStoredCarRiggerSlot((2 << GARAGE_STORED_CAR_RIGGER_SHIFT) | (1 << 11)) == 1,
+		      "rigger slot: bits above the rigger field are ignored");
+		Check(GarageStoredCarRiggerSlot((int)(0x80000000u | (4u << GARAGE_STORED_CAR_RIGGER_SHIFT))) == 3,
+		      "rigger slot: the sign bit does not affect decoding");
+		// Round-trip each player slot through the code and back.
+		bool roundTripOk = true;
+		for(int slot = 0; slot < 4; slot++){
+			const int code = GarageStoredCarRiggerCode(true, slot);
+			if(GarageStoredCarRiggerSlot(code << GARAGE_STORED_CAR_RIGGER_SHIFT) != slot)
+				roundTripOk = false;
+		}
+		Check(roundTripOk, "rigger slot: every player slot round-trips through the code");
+	}
+
 	if(failures != 0){
 		std::printf("garage party tests: %d failure(s)\n", failures);
 		return 1;

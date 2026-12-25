@@ -34,6 +34,14 @@
 #define BOAT_SOURCE "src/vehicles/Boat.cpp"
 #endif
 
+#ifndef BIKE_SOURCE
+#define BIKE_SOURCE "src/vehicles/Bike.cpp"
+#endif
+
+#ifndef AUTOMOBILE_SOURCE
+#define AUTOMOBILE_SOURCE "src/vehicles/Automobile.cpp"
+#endif
+
 static int failures;
 
 static std::string
@@ -209,9 +217,63 @@ main()
 	      "CStoredCar::RestoreCar no longer restores the bomb for cars only");
 	Check(restore.find("((CAutomobile*)pVehicle)->m_bombType = m_nCarBombType;") !=
 	      std::string::npos &&
-	      restore.find("if (m_nCarBombType != CARBOMB_NONE)\n\t\t\t((CAutomobile*)pVehicle)->m_pBombRigger = FindPlayerPed();") !=
+	      restore.find("if (m_nCarBombType != CARBOMB_NONE) {") !=
+	      std::string::npos &&
+	      restore.find("const int riggerSlot = GarageStoredCarRiggerSlot(m_nFlags);") !=
+	      std::string::npos &&
+	      restore.find("CPlayerPed *rigger = riggerSlot >= 0 ? CCoop::GetPlayerPed(riggerSlot) : nil;") !=
+	      std::string::npos &&
+	      restore.find("((CAutomobile*)pVehicle)->m_pBombRigger = rigger != nil ? rigger : FindPlayerPed();") !=
 	      std::string::npos,
-	      "CStoredCar::RestoreCar writes the bomb type and rigger for both classes");
+	      "CStoredCar::RestoreCar writes the bomb type and restores the stored rigger slot");
+	Check(restore.find("((CAutomobile*)pVehicle)->m_pBombRigger = FindPlayerPed();") ==
+	      std::string::npos,
+	      "CStoredCar::RestoreCar no longer discards the stored rigger for player 1");
+	// REVC-78: StoreCar records the rigger's player slot in m_nFlags only when
+	// a bomb is stored, through the shared encode rule.
+	Check(store.find("if (m_nCarBombType != CARBOMB_NONE) {") != std::string::npos &&
+	      store.find("pVehicle->m_pBombRigger != nil && pVehicle->m_pBombRigger->IsPed() &&") !=
+	      std::string::npos &&
+	      store.find("((CPed*)pVehicle->m_pBombRigger)->IsPlayer();") != std::string::npos &&
+	      store.find("const int riggerSlot = riggerIsPlayer ? CCoop::GetPlayerIndex(pVehicle->m_pBombRigger) : -1;") !=
+	      std::string::npos &&
+	      store.find("m_nFlags |= GarageStoredCarRiggerCode(riggerIsPlayer, riggerSlot) <<") !=
+	      std::string::npos &&
+	      store.find("GARAGE_STORED_CAR_RIGGER_SHIFT;") != std::string::npos,
+	      "CStoredCar::StoreCar records the player rigger slot in m_nFlags");
+	Check(src.find("#include \"Coop.h\"") != std::string::npos,
+	      "Garages.cpp includes Coop.h for the rigger lookup");
+
+	// REVC-78: destroying a vehicle drops its bomb type and rigger, so a wreck
+	// stored in a hideout cannot be restored as a fresh rigged vehicle.
+	const std::string bikeSrc = ReadAll(BIKE_SOURCE, "Bike.cpp");
+	const std::string bikeBlow = Slice(bikeSrc, "CBike::BlowUpCar(CEntity *culprit)",
+	                                   "CBike::SetUpWheelColModel", "CBike::BlowUpCar");
+	Check(bikeBlow.find("m_bombType = CARBOMB_NONE;") != std::string::npos &&
+	      bikeBlow.find("m_pBombRigger = nil;") != std::string::npos,
+	      "CBike::BlowUpCar clears the bomb type and rigger");
+	const std::string boatBlow = Slice(boatSrc, "CBoat::BlowUpCar(CEntity *culprit)",
+	                                   "CBoat::PreRender(void)", "CBoat::BlowUpCar");
+	Check(boatBlow.find("m_bombType = CARBOMB_NONE;") != std::string::npos &&
+	      boatBlow.find("m_pBombRigger = nil;") != std::string::npos,
+	      "CBoat::BlowUpCar clears the bomb type and rigger");
+	const std::string autoSrc = ReadAll(AUTOMOBILE_SOURCE, "Automobile.cpp");
+	const std::string carBlow = Slice(autoSrc, "CAutomobile::BlowUpCar(CEntity *culprit)",
+	                                  "CAutomobile::SetUpWheelColModel", "CAutomobile::BlowUpCar");
+	Check(carBlow.find("m_bombType = CARBOMB_NONE;") != std::string::npos &&
+	      carBlow.find("m_pBombRigger = nil;") != std::string::npos,
+	      "CAutomobile::BlowUpCar clears the bomb type and rigger");
+
+	// REVC-78: a remote-controlled RC vehicle destroyed through BlowUpCar hands
+	// remote control back through the shared rule and CRemote.
+	Check(carBlow.find("PartyRemoteVehicleDropsOnBlowUp(CWorld::Players[CWorld::PlayerInFocus].m_pRemoteVehicle == this,") !=
+	      std::string::npos &&
+	      carBlow.find("GetStatus() == STATUS_WRECKED))") != std::string::npos &&
+	      carBlow.find("CRemote::TakeRemoteControlledCarFromPlayer();") != std::string::npos,
+	      "CAutomobile::BlowUpCar releases the focused player's remote vehicle");
+	Check(carBlow.find("PartyRemoteVehicleDropsOnBlowUp") <
+	      carBlow.find("m_bombType = CARBOMB_NONE;"),
+	      "CAutomobile::BlowUpCar releases remote control before clearing the bomb");
 
 	// CarAtTheDoor still looks at the collector's door, not the rectangle.
 	const std::string atdoor = Slice(src, "CVehicle* CGarage::CarAtTheDoor()",

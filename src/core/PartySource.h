@@ -56,6 +56,17 @@ PartyVehicleIsParty(bool isPlayer1Vehicle, bool driverIsPlayer, bool driverIsPla
 	return driverIsPlayer && !driverIsPlayer1;
 }
 
+// Whether destroying this vehicle must hand back the focused player's remote
+// control (REVC-78).  Only the active remote vehicle qualifies, and only
+// while it is not already wrecked: BlowUpCar can run again on a wreck, and
+// resetting the lost-remote timer/doorstep flags a second time would delay
+// the cleanup CRemote already started.
+inline bool
+PartyRemoteVehicleDropsOnBlowUp(bool isFocusRemoteVehicle, bool alreadyWrecked)
+{
+	return isFocusRemoteVehicle && !alreadyWrecked;
+}
+
 // The player slot operating an entity (a helicopter pilot, a driver):
 // the driver if they are a player, else the fallback player slot (player 1).
 inline int

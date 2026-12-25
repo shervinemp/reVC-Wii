@@ -6,6 +6,7 @@
 
 #include "Bike.h"
 #include "Boat.h"
+#include "Coop.h"
 #include "DMAudio.h"
 #include "General.h"
 #include "Font.h"
@@ -2252,8 +2253,20 @@ void CStoredCar::StoreCar(CVehicle* pVehicle)
 	if (pVehicle->bExplosionProof) m_nFlags |= FLAG_EXPLOSIONPROOF;
 	if (pVehicle->bCollisionProof) m_nFlags |= FLAG_COLLISIONPROOF;
 	if (pVehicle->bMeleeProof) m_nFlags |= FLAG_MELEEPROOF;
-	if (GarageStoredCarKeepsBomb(pVehicle->IsCar(), pVehicle->IsBike()))
+	if (GarageStoredCarKeepsBomb(pVehicle->IsCar(), pVehicle->IsBike())) {
 		m_nCarBombType = ((CAutomobile*)pVehicle)->m_bombType; // NB: cast to CAutomobile is original behaviour
+#ifdef FIX_BUGS
+		// REVC-78: keep the bomb's rigger identity across the safehouse, not
+		// only its type.  The flags field has room for the player slot.
+		if (m_nCarBombType != CARBOMB_NONE) {
+			const bool riggerIsPlayer = pVehicle->m_pBombRigger != nil && pVehicle->m_pBombRigger->IsPed() &&
+				((CPed*)pVehicle->m_pBombRigger)->IsPlayer();
+			const int riggerSlot = riggerIsPlayer ? CCoop::GetPlayerIndex(pVehicle->m_pBombRigger) : -1;
+			m_nFlags |= GarageStoredCarRiggerCode(riggerIsPlayer, riggerSlot) <<
+				GARAGE_STORED_CAR_RIGGER_SHIFT;
+		}
+#endif
+	}
 }
 
 CVehicle* CStoredCar::RestoreCar()
@@ -2295,8 +2308,13 @@ CVehicle* CStoredCar::RestoreCar()
 	{
 		((CAutomobile*)pVehicle)->m_bombType = m_nCarBombType;
 #ifdef FIX_BUGS
-		if (m_nCarBombType != CARBOMB_NONE)
-			((CAutomobile*)pVehicle)->m_pBombRigger = FindPlayerPed();
+		if (m_nCarBombType != CARBOMB_NONE) {
+			// REVC-78: a partner may have rigged the bomb; restore that
+			// player if still present, else fall back to player 1 as before.
+			const int riggerSlot = GarageStoredCarRiggerSlot(m_nFlags);
+			CPlayerPed *rigger = riggerSlot >= 0 ? CCoop::GetPlayerPed(riggerSlot) : nil;
+			((CAutomobile*)pVehicle)->m_pBombRigger = rigger != nil ? rigger : FindPlayerPed();
+		}
 #endif
 	}
 	pVehicle->bHasBeenOwnedByPlayer = true;

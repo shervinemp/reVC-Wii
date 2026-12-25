@@ -2584,6 +2584,10 @@ CBike::BlowUpCar(CEntity *culprit)
 
 	m_fHealth = 0.0f;
 	m_nBombTimer = 0;
+	// REVC-78: match CAutomobile::BlowUpCar: a wreck does not keep its bomb
+	// (otherwise a stored wreck restores as a fresh rigged bike).
+	m_bombType = CARBOMB_NONE;
+	m_pBombRigger = nil;
 
 	TheCamera.CamShake(0.7f, GetPosition().x, GetPosition().y, GetPosition().z);
 

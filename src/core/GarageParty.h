@@ -284,4 +284,33 @@ GarageStoredCarKeepsBomb(bool isCar, bool isBike)
 	return isCar || isBike;
 }
 
+// Which player rigged a bomb that CStoredCar keeps across StoreCar() and
+// RestoreCar() (REVC-78).  m_nFlags is a 32-bit save field whose low bits are
+// the five proof flags; bits 8..10 hold the player slot + 1, 0 meaning no
+// player rigger (RestoreCar falls back to player 1 like the stock code).
+// This leaves the CStoredCar layout and save size unchanged.
+enum {
+	GARAGE_STORED_CAR_RIGGER_SHIFT = 8,
+	GARAGE_STORED_CAR_RIGGER_MASK = 0x7
+};
+
+inline int
+GarageStoredCarRiggerCode(bool riggerIsPlayer, int riggerSlot)
+{
+	if(!riggerIsPlayer || riggerSlot < 0 || riggerSlot >= 4)
+		return 0;
+	return riggerSlot + 1;
+}
+
+inline int
+GarageStoredCarRiggerSlot(int flags)
+{
+	const unsigned int uflags = (unsigned int)flags;
+	const int code = (uflags >> GARAGE_STORED_CAR_RIGGER_SHIFT) &
+	                 GARAGE_STORED_CAR_RIGGER_MASK;
+	if(code < 1 || code > 4)
+		return -1;
+	return code - 1;
+}
+
 #endif

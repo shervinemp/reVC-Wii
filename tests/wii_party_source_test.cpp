@@ -82,6 +82,16 @@ main()
 	Check(!PartyVehicleIsParty(false, false, true),
 	      "vehicle: a non-party vehicle with player 1 flagged is not the party's");
 
+	// --- destroying the remote-controlled vehicle releases remote control ---
+	Check(PartyRemoteVehicleDropsOnBlowUp(true, false),
+	      "remote: blowing up the active remote vehicle drops remote control");
+	Check(!PartyRemoteVehicleDropsOnBlowUp(false, false),
+	      "remote: blowing up an ordinary vehicle leaves remote control alone");
+	Check(!PartyRemoteVehicleDropsOnBlowUp(true, true),
+	      "remote: an already-wrecked remote vehicle is not released twice");
+	Check(!PartyRemoteVehicleDropsOnBlowUp(false, true),
+	      "remote: an ordinary wreck does not touch remote control");
+
 	// --- whose pad/ped is operating a vehicle -----------------------------
 	Check(PartyVehicleOperatorSlot(1, true, 0) == 1,
 	      "operator: partner 2 driving is the operator");
