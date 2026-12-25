@@ -3212,6 +3212,11 @@ SeatMenuDriver(CPlayerPed *ped, CVehicle *car)
 		return false;
 	ped->WarpPedIntoCar(car);
 	ped->SetObjective(OBJECTIVE_NONE);
+	// REVC-69: the car is parked for the menu start.  CVehicle::SetDriver also
+	// applies a weight-transfer torque from the ped's pre-seat position; the
+	// car must not carry any of it into the first physics frame.
+	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	return ped->bInVehicle && car->pDriver == ped;
 }
 
@@ -3616,6 +3621,10 @@ MenuSeatPassenger(CPlayerPed *ped, CVehicle *car)
 		ped->SetPedState(PED_DRIVING);
 		ped->bUsesCollision = false;
 		ped->AddInCarAnims(car, false);
+		// REVC-69: AddPassenger's weight-transfer torque uses the passenger's
+		// pre-seat position too; clear any residual spin before the first step.
+		car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+		car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 		return true;
 	}
 	return false;

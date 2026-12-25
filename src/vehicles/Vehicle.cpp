@@ -39,6 +39,7 @@
 #include "SaveBuf.h"
 #include "Coop.h"
 #include "PartySource.h"
+#include "SeatTorque.h"
 
 bool CVehicle::bWheelsOnlyCheat;
 bool CVehicle::bAllDodosCheat;
@@ -2027,11 +2028,12 @@ CVehicle::SetDriver(CPed *driver)
 
 	if(IsBike())
 		ApplyMoveForce(-0.02f*driver->m_fMass * GetUp());
-	else
-		ApplyTurnForce(0.0f, 0.0f, -0.02f*driver->m_fMass,
-			driver->GetPosition().x - GetPosition().x,
-			driver->GetPosition().y - GetPosition().y,
-			0.0f);
+	else{
+		float seatDx, seatDy;
+		if(SeatTorqueOffset(driver->GetPosition().x, driver->GetPosition().y,
+		                    GetPosition().x, GetPosition().y, seatDx, seatDy))
+			ApplyTurnForce(0.0f, 0.0f, -0.02f*driver->m_fMass, seatDx, seatDy, 0.0f);
+	}
 }
 
 bool
@@ -2041,11 +2043,12 @@ CVehicle::AddPassenger(CPed *passenger)
 
 	if(IsBike())
 		ApplyTurnForce(-0.02f*passenger->m_fMass * GetUp(), -0.1f*GetForward());
-	else
-		ApplyTurnForce(0.0f, 0.0f, -0.2f*passenger->m_fMass,
-			passenger->GetPosition().x - GetPosition().x,
-			passenger->GetPosition().y - GetPosition().y,
-			0.0f);
+	else{
+		float seatDx, seatDy;
+		if(SeatTorqueOffset(passenger->GetPosition().x, passenger->GetPosition().y,
+		                    GetPosition().x, GetPosition().y, seatDx, seatDy))
+			ApplyTurnForce(0.0f, 0.0f, -0.2f*passenger->m_fMass, seatDx, seatDy, 0.0f);
+	}
 
 	for(i = 0; i < m_nNumMaxPassengers; i++)
 		if(pPassengers[i] == nil){
@@ -2064,11 +2067,12 @@ CVehicle::AddPassenger(CPed *passenger, uint8 n)
 
 	if(IsBike())
 		ApplyTurnForce(-0.02f*passenger->m_fMass * GetUp(), -0.1f*GetForward());
-	else
-		ApplyTurnForce(0.0f, 0.0f, -0.2f*passenger->m_fMass,
-			passenger->GetPosition().x - GetPosition().x,
-			passenger->GetPosition().y - GetPosition().y,
-			0.0f);
+	else{
+		float seatDx, seatDy;
+		if(SeatTorqueOffset(passenger->GetPosition().x, passenger->GetPosition().y,
+		                    GetPosition().x, GetPosition().y, seatDx, seatDy))
+			ApplyTurnForce(0.0f, 0.0f, -0.2f*passenger->m_fMass, seatDx, seatDy, 0.0f);
+	}
 
 	if(n < m_nNumMaxPassengers && pPassengers[n] == nil){
 		pPassengers[n] = passenger;
