@@ -268,6 +268,10 @@ powerDown(void)
 	s_state = STATE_OFF;
 	s_pending = CLIP_NONE;
 	s_retryAt = 0;
+	// s_clipEnd is deliberately kept: the libogc stream alarm may still be
+	// draining the last clip on this channel, and WPAD_SendStreamData must not
+	// re-arm it before it has finished.  A channel change clears it instead,
+	// because the new channel has its own alarm.
 	// A call routed to the remote is over with it; the TV takes the rest of the line
 	// (the stream asks WiiSpeakerCallActive every frame).
 	s_call.active = false;
@@ -287,6 +291,7 @@ syncChannel(void)
 	s_channel = want;
 	s_state = STATE_OFF;
 	s_pending = CLIP_NONE;
+	s_clipEnd = 0;		// the old channel's stream does not occupy the new one
 	s_retryAt = 0;
 	s_call.active = false;
 	return s_channel;
@@ -659,6 +664,11 @@ WiiSpeakerService(void)
 		// stream send and both clip and call paths are all gated on STATE_ON.  Every
 		// remote sound was silent because of this one comparison.
 		if(WPAD_IsSpeakerEnabled(channel) != WPAD_ERR_NONE){
+			if(now > s_deadline){
+				WiiTraceReport("WII speaker: warm-up timed out\n");
+				powerDown();
+				return;
+			}
 			// Asking again is cheap and covers a configuration command that was lost
 			// in the Bluetooth queue; give the first attempt 500 ms before retrying.
 			if(now >= s_retryAt){
@@ -666,10 +676,6 @@ WiiSpeakerService(void)
 					(int)WPAD_IsSpeakerEnabled(channel));
 				WPAD_ControlSpeaker(channel, 1);
 				s_retryAt = now + millisecs_to_ticks(750);
-			}
-			if(now > s_deadline){
-				WiiTraceReport("WII speaker: warm-up timed out\n");
-				powerDown();
 			}
 			return;
 		}
@@ -682,6 +688,19 @@ WiiSpeakerService(void)
 		// allowed to take kWarmupTimeoutMs, which is longer than the ring's whole
 		// tolerance, so a lone ring was always discarded before it could ever play.
 		s_pendingTime = now;
+	}
+
+	// The speaker can lose its enabled state without the remote leaving (a
+	// status report after a reconnect or an extension handshake clears the
+	// state bit).  WPAD_SendStreamData silently does nothing while it is
+	// cleared, so go back through the warm-up instead of dropping clips and
+	// calls into a disabled speaker.
+	if(WPAD_IsSpeakerEnabled(channel) != WPAD_ERR_NONE){
+		WPAD_ControlSpeaker(channel, 1);
+		s_state = STATE_WARMING;
+		s_deadline = now + millisecs_to_ticks(kWarmupTimeoutMs);
+		s_retryAt = now + millisecs_to_ticks(500);
+		return;
 	}
 
 	// A line takes the one stream: anything still waiting is a clip and is dropped.

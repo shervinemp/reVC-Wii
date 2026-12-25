@@ -15,9 +15,10 @@ extern int8_t WiiRemoteSpeakerEnabled;
 
 // Each asks for one clip on the speaker's remote (player 1's, or the first
 // partner remote when player 1 is on a GameCube pad).  Safe to call whenever;
-// they are no-ops with the option off or no remote connected, and a request
-// that has waited too long behind another clip (or the speaker powering up) is
-// dropped rather than played late.
+// they are no-ops with the option off or no remote connected.  A request that
+// waits too long behind another clip is dropped rather than played late; a
+// request made while the speaker is powering up starts its wait clock when the
+// speaker is ready, so it still plays.
 void WiiSpeakerPlayTuneStatic(void);
 void WiiSpeakerPlayShot(void);
 void WiiSpeakerPlayRing(void);
@@ -31,13 +32,14 @@ void WiiSpeakerPlayRing(void);
 // page; persisted to the INI.
 extern int8_t WiiPhoneRemoteMode;
 
-// Brings the speaker up ahead of a call (when the phone is picked up), because a line
-// can only be routed to a speaker that is already on.
+// Brings the speaker up ahead of a call (when the phone is picked up) so the
+// speaker is ready when the first line arrives.  A line that starts sooner is
+// still accepted and buffered while the speaker finishes powering up.
 void WiiSpeakerWake(void);
 
 // Starts routing a line of the given length and sample rate.  False means the TV plays
-// it as usual: the option is off, there is no remote, the speaker is not up yet, or
-// something else is still streaming.
+// it as usual: the option is off, there is no remote, the sample rate is too low, a
+// previous line is still active, or the buffer could not be allocated.
 bool WiiSpeakerBeginCall(uint32_t lengthMs, uint32_t sampleRate);
 
 // Interleaved 16-bit samples in native byte order, as they are queued to the TV.
