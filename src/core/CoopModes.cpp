@@ -5738,6 +5738,12 @@ SeatRcRacer(int player)
 		return;
 	ped->WarpPedIntoCar(car);
 	ped->SetObjective(OBJECTIVE_NONE);
+	// REVC-70: the toy is parked for the grid.  WarpPedIntoCar's SetDriver
+	// applies the same weight-transfer torque from the racer's pre-seat
+	// position (RcSlot puts the toy 2.5 m ahead), so clear any residual spin
+	// before the first physics frame.
+	car->m_vecMoveSpeed = CVector(0.0f, 0.0f, 0.0f);
+	car->m_vecTurnSpeed = CVector(0.0f, 0.0f, 0.0f);
 	if(car->pDriver == ped)
 		COOP_LOG("WII coop: player %d seated in rc car\n", player + 1);
 }

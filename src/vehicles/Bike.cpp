@@ -156,6 +156,17 @@ CBike::CBike(int32 id, uint8 CreatedBy)
 	for(i = 0; i < 4; i++){
 		m_aGroundPhysical[i] = nil;
 		m_aGroundOffset[i] = CVector(0.0f, 0.0f, 0.0f);
+		// REVC-70: a fresh bike is processed once before its first collision
+		// has filled these in; never leave NaN/garbage for that frame.
+		m_aWheelColPoints[i].point = CVector(0.0f, 0.0f, 0.0f);
+		m_aWheelColPoints[i].normal = CVector(0.0f, 0.0f, 1.0f);
+		m_aWheelColPoints[i].pad1 = 0;
+		m_aWheelColPoints[i].pad2 = 0;
+		m_aWheelColPoints[i].surfaceA = SURFACE_DEFAULT;
+		m_aWheelColPoints[i].pieceA = 0;
+		m_aWheelColPoints[i].surfaceB = SURFACE_DEFAULT;
+		m_aWheelColPoints[i].pieceB = 0;
+		m_aWheelColPoints[i].depth = 0.0f;
 		m_aSuspensionSpringRatioPrev[i] = m_aSuspensionSpringRatio[i] = 1.0f;
 		m_aWheelTimer[i] = 0.0f;
 	}
