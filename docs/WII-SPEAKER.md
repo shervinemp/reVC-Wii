@@ -1,16 +1,20 @@
-# Wiimote speaker: libogc model, REVC-58 fixes, host test and REVC-59 audit
+# Wiimote speaker: libogc model, REVC-58 fixes, host test, REVC-59 audit and REVC-60 runtime evidence
 
 This document covers `src/wii-port/WiiSpeaker.cpp` and `src/wii-port/WiiSpeaker.h`
 (the remote speaker for radio static, player-1 gunshots, ringing payphones and
 phone-call speech). It records the libogc behaviour the code is built around, the
 three defects fixed in REVC-58, the host test, the REVC-59 mutation audit of that
-test, the release identities and the `coop-debug` rebase mapping.
+test, the REVC-60 runtime evidence in hidden muted Dolphin, the release identities
+and the `coop-debug` rebase mapping.
 
 **Hardware status:** the Wiimote speaker has never been heard on real hardware.
 All runtime evidence is from hidden, muted Dolphin runs (`Dolphin.DSP.Backend=No
-Audio Output`, `Dolphin.DSP.Muted=True`, `Dolphin.DSP.Volume=0`), so Dolphin can
-only prove that the game boots and runs without a fault; it cannot prove that a
-remote actually makes sound. Hardware validation remains blocked.
+Audio Output`, `Dolphin.DSP.Muted=True`, `Dolphin.DSP.Volume=0`). Under Dolphin's
+emulated Wiimote the speaker state machine was exercised in the running game:
+`WPAD_IsSpeakerEnabled` returned `WPAD_ERR_NONE` (0), the state machine reached
+`STATE_ON`, clips were handed to `WPAD_SendStreamData`, and a phone call stream
+started. Dolphin is muted, so it still cannot prove that a remote actually makes
+sound; hardware validation remains blocked.
 
 ## The libogc Wiimote speaker / stream model
 
@@ -434,32 +438,307 @@ Survivor classification:
 | `m94_noise_seed` | **Not a test gap.** It changes the xorshift seed used to synthesize the static/shot timbre; the wire format, lengths and state machine are unchanged. Pinning a PRNG waveform is not a behavioural contract (actual speaker audio is unverified on hardware). |
 | `m98_begin_channel_fail_warm` | **Equivalent (control).** The mutation inserts `if(false) return false;`, dead code. It confirms the harness reports equivalence rather than false kills. |
 
+## Runtime evidence (REVC-60)
+
+REVC-58/59 had never exercised the fixed speaker code in a running game: the
+REVC-56/59 logs had zero `WII speaker:` lines because no gunshot, radio retune,
+payphone ring or phone call happened. REVC-60 drives those paths in the running
+game under the same hidden, muted Dolphin setup, using the `coop-debug` build's
+`WII_CONSOLE_REPORT 1` OSReport mirror (`src/wii-port/WiiTrace.cpp`) so every
+`WiiTraceReport` line also appears in Dolphin's log.
+
+### What changed for this evidence
+
+- `src/wii-port/WiiSpeaker.cpp` (code commit `dff35f92`, cherry-picked to
+  `coop-debug` as `3bc5d4b2`): added one one-shot trace line,
+  `WII speaker: first clip streaming bytes=%u`, emitted immediately after the
+  first `WPAD_SendStreamData` for a clip (the clip counterpart of the existing
+  `WII speaker: first call streaming`). It does not change the state machine or
+  what is streamed; it makes the runtime proof show a stream was handed to
+  libogc, not merely that the speaker was enabled.
+- `coop-debug` only (`src/wii-port/WiiPad.cpp`, debug commit `ed5e250c`): the
+  existing `WII_SCRIPTED_INPUT` debug script accepts a `speaker` step
+  (`shot`, `static`, `ring`, `wake`, `call <length_ms> <sample_rate>`) and
+  `cheat <start_ms> weapons` (calls `WeaponCheat1`). The `speaker` step calls
+  the exact public entry points the game calls (`WiiSpeakerPlayShot`,
+  `WiiSpeakerPlayTuneStatic`, `WiiSpeakerPlayRing`, `WiiSpeakerWake`,
+  `WiiSpeakerBeginCall`/`WiiSpeakerFeedCall`/`WiiSpeakerEndCall`), logs
+  `chan=%d probe=%d`, and is compiled only into this branch's debug input-script
+  system. `definitive-qol` has no input-script reader at all
+  (`git grep -n "WII_SCRIPTED_INPUT\|loadInputScript\|WiiPadScriptedInput" --
+  src` returns nothing on `definitive-qol`; on `coop-debug` it is
+  `src/wii-port/WiiPad.cpp:2417-3444`).
+
+### Script used (on the shared SD image)
+
+`sd:/apps/reVC/input-script.txt` (1088 bytes, SHA256
+`20a95d6b01f8b627463a205a2d19ef18b1d2d4c89b83050325127cae9f2e6e54`; padded to
+the SD file's fixed size with `# pad N` comment lines):
+
+```text
+# REVC-60 Wiimote speaker runtime evidence (coop-debug input script)
+# Real gameplay gunshot: give weapons, cycle right 3x (zr=RightShoulder2) to
+# the Colt45, then hold fire (b=Circle) on foot.
+cheat 8000 weapons
+9000 150 1 zr
+9400 150 1 zr
+9800 150 1 zr
+10500 1500 1 b
+# Direct speaker entry points (debug-only speaker script step added in REVC-60):
+speaker 16000 shot
+speaker 22000 static
+speaker 28000 ring
+speaker 34000 wake
+speaker 40000 call 1000 22050
+```
+
+`sd:/apps/reVC/autotest.txt`: `4 060` (4 players, 60 s free roam).
+`revc58-check-sd.py` during the run reported:
+`autotest.txt 5 e2111cc5e754f1ccd2097804310d8e7196dedbbc9733692e26fbcf9c062e64e8`,
+`input-script.txt 1088 20a95d6b01f8b627463a205a2d19ef18b1d2d4c89b83050325127cae9f2e6e54`.
+
+Why these lines reach the speaker code:
+- `cheat 8000 weapons` calls `WeaponCheat1()` and gives player 1 the weapons.
+  The player starts on `WEAPONSLOT_UNARMED`; three `zr` (`RightShoulder2`,
+  `CycleWeaponRightJustDown`) presses move through `WEAPONSLOT_MELEE`,
+  `WEAPONSLOT_PROJECTILE`, `WEAPONSLOT_HANDGUN` (Colt45). Holding `b`
+  (`Circle` -> `CPad::GetWeapon`) fires, which calls `WiiSpeakerPlayShot()` from
+  `src/weapons/Weapon.cpp:368` (on foot) on the real gameplay path.
+- `speaker 16000 shot`, `speaker 22000 static`, `speaker 28000 ring`,
+  `speaker 34000 wake` call `WiiSpeakerPlayShot`, `WiiSpeakerPlayTuneStatic`,
+  `WiiSpeakerPlayRing` and `WiiSpeakerWake` once each. `speaker 40000 call 1000
+  22050` calls `WiiSpeakerBeginCall(1000, 22050)`, feeds 1024 frames of a quiet
+  440 Hz tone, then calls `WiiSpeakerEndCall`, exercising the call buffer/resample/
+  encode/stream-start path.
+
+### Exact command
+
+Runner (`revc56-run.ps1`), starting Dolphin hidden with the muted DSP settings
+and stopping only its own PID:
+
+```text
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc60-coop-clean' -MaxSeconds 420 -Elf 'C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf'
+```
+
+The script's `Start-Process` line is:
+
+```text
+Start-Process -FilePath 'D:/Emulators/dolphin-master-2503a-603-x64/Dolphin-x64/Dolphin.exe' -ArgumentList "-b -e `"$Elf`" -u `"C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27`" -C `"Dolphin.DSP.Backend=No Audio Output`" -C `"Dolphin.DSP.Muted=True`" -C `"Dolphin.DSP.Volume=0`" -C `"Dolphin.Interface.ConfirmStop=False`"" -WindowStyle Hidden -PassThru
+```
+
+Runner output:
+
+```text
+name=revc60-coop-clean killed=False exitCode=0 elapsed=78.6s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc60-coop-clean.log bytes=985715
+```
+
+SD writes before the run and restore after it:
+
+```text
+python C:\Users\sherv\AppData\Local\Temp\opencode\revc45-sd.py put input-script.txt C:\Users\sherv\AppData\Local\Temp\opencode\revc60-input-script.txt
+python C:\Users\sherv\AppData\Local\Temp\opencode\revc45-sd.py put autotest.txt C:\Users\sherv\AppData\Local\Temp\opencode\revc60-autotest.txt
+...
+python C:\Users\sherv\AppData\Local\Temp\opencode\revc45-sd.py put input-script.txt C:\Users\sherv\AppData\Local\Temp\opencode\revc45-input-script-orig.txt
+python C:\Users\sherv\AppData\Local\Temp\opencode\revc45-sd.py put autotest.txt C:\Users\sherv\AppData\Local\Temp\opencode\revc45-autotest-orig.txt
+python C:\Users\sherv\AppData\Local\Temp\opencode\revc58-check-sd.py
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### Log and raw lines
+
+Log:
+`C:\Users\sherv\AppData\Local\Temp\opencode\dolphin-profile-revc27\Logs\dolphin-revc56-revc60-coop-clean.log`
+(10,406 lines; exit 0; 0 matches for `Invalid read`, `Invalid write`,
+`VK_ERROR_DEVICE_LOST`, `HLE_OS...PANIC`, `CoreTiming...assert`; 0 matches for
+`WII speaker: still warming` or `WII speaker: warm-up timed out`).
+
+Relevant lines verbatim (the OSReport mirror prefixes each line with
+`Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: `):
+
+```text
+33:19:819 Core\Boot\Boot.cpp:546 N[BOOT]: Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+33:20:206 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: dol ed5e250ca3304857d41caa9f26509d8219310766   built Dec 25 2026 00:32:25 UTC
+33:20:730 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 4 player(s), 60 s of free roam, then quit
+33:24:313 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: script loaded, 10 steps
+33:32:811 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 cheat weapons at t=8006
+33:33:843 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 1) at t=9007
+33:34:308 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 (player 1) at t=9409
+33:34:795 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 (player 1) at t=9808
+33:35:758 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 4 (player 1) at t=10509
+33:36:376 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+33:36:380 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: first clip streaming bytes=300
+33:42:029 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 5 speaker shot at t=16014 chan=0 probe=0
+33:47:724 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 6 speaker static at t=22003 chan=0 probe=0
+33:47:737 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+33:53:528 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 7 speaker ring at t=28009 chan=0 probe=0
+33:53:542 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+33:59:564 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 8 speaker wake at t=34015 chan=0 probe=0
+33:59:580 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+34:05:022 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: call begin state=2 rate=22050 length=1000ms bytes=3400
+34:05:023 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: first call streaming
+34:05:024 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 9 speaker call at t=40005 chan=0 probe=0
+34:15:986 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 60 s played, quitting
+34:17:965 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Every `WII speaker:` line in that log (there are 7; this is the complete set):
+
+```text
+33:36:376 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+33:36:380 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: first clip streaming bytes=300
+33:47:737 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+33:53:542 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+33:59:580 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: ready
+34:05:022 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: call begin state=2 rate=22050 length=1000ms bytes=3400
+34:05:023 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII speaker: first call streaming
+```
+
+The SD image's `sd:/apps/reVC/debug.log` (read with `revc45-sd.py get debug.log`;
+16,336 bytes, no `WII input` SYS_Report lines because those are printed with
+`SYS_Report`, not `WiiTraceReport`) carries the same speaker trace lines:
+
+```text
+[1070474409] dol ed5e250ca3304857d41caa9f26509d8219310766   built Dec 25 2026 00:32:25 UTC
+[1070479690] WII autotest: 4 player(s), 60 s of free roam, then quit
+[1070495889] WII speaker: ready
+[1070495890] WII speaker: first clip streaming bytes=300
+[1070506917] WII speaker: ready
+[1070512923] WII speaker: ready
+[1070518929] WII speaker: ready
+[1070524901] WII speaker: call begin state=2 rate=22050 length=1000ms bytes=3400
+[1070524902] WII speaker: first call streaming
+[1070539716] WII autotest: 60 s played, quitting
+```
+
+### What the state machine did
+
+- **Player 1's remote was on WPAD channel 0** (`WII speaker` requests logged
+  `chan=0 probe=0`; `probe=0` is `WPAD_ERR_NONE`).
+- **`WPAD_IsSpeakerEnabled(0)` reached `WPAD_ERR_NONE` (0).** Every
+  OFF -> WARMING transition was followed by `WII speaker: ready` on a later
+  service tick, 13-16 ms after the request for the direct `static`/`ring`/`wake`
+  steps (`speaker static` request at 33:47:724 -> ready at 33:47:737; `speaker
+  ring` at 33:53:528 -> ready at 33:53:542; `speaker wake` at 33:59:564 -> ready
+  at 33:59:580). No `WII speaker: still warming (code N)` and no `WII speaker:
+  warm-up timed out` line appeared: Dolphin's emulated Wiimote accepted the
+  enable and reported code 0 on the first check. Warm-up timeout/recovery is
+  therefore still covered only by the host test (`warmup_timeout`,
+  `state_loss_recovery`).
+- **A clip was sent to libogc.** The first request came from the real gameplay
+  gunshot: step 4 (`b` held from t=10509) made the player fire; `WII speaker:
+  ready` appeared at 33:36:376 and `WII speaker: first clip streaming bytes=300`
+  at 33:36:380. `300` is `kShotBytes = 15 * 20`, so this was `WiiSpeakerPlayShot`
+  -> `request(CLIP_SHOT)` -> `WPAD_SendStreamData(channel, s_shot, 300)`, before
+  any `speaker` script step ran (the first one is at t=16000).
+- **`speaker shot` at 16 s ran while the speaker was still ON** from the gunfire
+  burst's linger (no new `ready` line), and extended the linger again. The
+  speaker powered down after the 4 s linger, which is why the next direct step
+  (`speaker static` at 22 s) logged `ready` again. The sequence then repeated
+  for `ring` (28 s) and `wake` (34 s); `wake` kept the speaker up for
+  `kWakeLingerMs = 8000 ms`.
+- **The phone call path started streaming.** At t=40000, while the speaker was
+  still ON from the 34 s wake, `WiiSpeakerBeginCall(1000, 22050)` logged
+  `call begin state=2 rate=22050 length=1000ms bytes=3400` (`state=2` is
+  `STATE_ON`; 3400 = 1000*3 + 400 slack rounded to 20 bytes). Feeding 1024
+  frames of the 440 Hz test tone made `encodeCall` write ADPCM and
+  `startCallStream` call `WPAD_SendStreamData` and log `WII speaker: first call
+  streaming`; `WiiSpeakerEndCall` then ended the line.
+- **No fault.** 10,406-line log, exit 0, no fault markers, clean shutdown
+  `Stop		---- Shutdown complete ----`.
+
+### QoL `definitive-qol` ELF with the same script
+
+Exact command:
+
+```text
+powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc60-qol' -MaxSeconds 420 -Elf 'C:/Users/sherv/Desktop/Projects/reVC-Wii/build-wii/src/reVC.elf'
+```
+
+Runner output:
+
+```text
+name=revc60-qol killed=False exitCode=0 elapsed=60.3s 
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc60-qol.log bytes=883211
+```
+
+Log:
+`C:\Users\sherv\AppData\Local\Temp\opencode\dolphin-profile-revc27\Logs\dolphin-revc56-revc60-qol.log`
+(9,053 lines; exit 0; 0 fault markers). **No `WII speaker:` line appeared, and
+that is expected on this branch:** `definitive-qol` has no scripted-input reader
+(the `WII_SCRIPTED_INPUT` block, `loadInputScript` and `WiiPadScriptedInput`
+exist only on `coop-debug`), so the SD image's `input-script.txt` is ignored
+and the 60 s free-roam autotest with nobody pressing anything never fires a gun
+or retunes a radio. The QoL build also has no OSReport mirror, so the Dolphin
+log contains no `WII` OSReport lines at all; its SD `sd:/apps/reVC/debug.log`
+(59 lines) shows the build, 60 s autotest, perf lines and no speaker lines:
+
+```text
+[1070602405] dol dff35f9273440fb319f7a55d34efd6dc962365b2   built Dec 25 2026 00:31:41 UTC
+[1070607685] WII autotest: 4 player(s), 60 s of free roam, then quit
+[1070617700] WII perf: 284 frames 28.3 fps | frame 35.2ms worst 5204ms | update 22.4 render 3.4 (skin 1.3, 6534 verts) gpu-wait 0.0 vsync-wait 9.3 | skin repeats 2 stalls 0 | players 1-4 state=9
+[1070627710] WII perf: 600 frames 59.9 fps | frame 16.6ms worst 17ms | update 4.0 render 4.6 (skin 2.1, 10981 verts) gpu-wait 0.0 vsync-wait 7.9 | skin repeats 3 stalls 0 | players 4-4 state=9
+[1070637720] WII perf: 600 frames 59.9 fps | frame 16.6ms worst 17ms | update 3.7 render 4.0 (skin 1.6, 8413 verts) gpu-wait 0.0 vsync-wait 8.8 | skin repeats 3 stalls 0 | players 4-4 state=9
+[1070647730] WII perf: 600 frames 59.9 fps | frame 16.6ms worst 20ms | update 3.9 render 4.3 (skin 1.8, 9450 verts) gpu-wait 0.0 vsync-wait 8.3 | skin repeats 3 stalls 0 | players 4-4 state=9
+[1070657740] WII perf: 600 frames 59.9 fps | frame 16.6ms worst 17ms | update 3.8 render 3.7 (skin 1.4, 7121 verts) gpu-wait 0.0 vsync-wait 9.0 | skin repeats 3 stalls 0 | players 4-4 state=9
+[1070667716] WII autotest: 60 s played, quitting
+```
+
+SD restore check after this run (`revc58-check-sd.py`):
+
+```text
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### What is proven and what remains limited
+
+Proven at runtime in the running game (hidden muted Dolphin, `coop-debug`
+build): channel selection (`chan=0`), `WPAD_Probe` success, speaker enable
+through `WPAD_ControlSpeaker`, `WPAD_IsSpeakerEnabled` returning
+`WPAD_ERR_NONE` (0), `STATE_OFF -> STATE_WARMING -> STATE_ON`, 4 s linger
+power-down and re-enable, a real gameplay gunshot reaching `WiiSpeakerPlayShot`
+and streaming a 300-byte shot clip, direct entry-point calls for
+`shot`/`static`/`ring`/`wake`, and the phone-call path allocating a 3400-byte
+buffer, encoding samples and starting its stream (`state=2`, `first call
+streaming`).
+
+Still limited: Dolphin's emulated Wiimote never returned a warm-up error in
+this run, so the `still warming (code N)` retry trace and `warm-up timed out`
+recovery were not runtime-exercised (host tests cover them). Real hardware
+speaker audio is still unheard; Dolphin is muted and proves the code path only,
+not audible output.
+
 ## Release identities (verified on disk)
 
-All values below were read from the files on 2026-12-24 (git hashes from
-`git show`, hashes from `Get-FileHash` / SHA-256; the worktree ELF loadable and
-normalized hashes were recomputed with
-`C:\Users\sherv\AppData\Local\Temp\opencode\revc44-release-gate.py`).
+All values below were read from the files on 2026-12-25 (git hashes from
+`git show`, hashes from `Get-FileHash`; the ELF loadable and normalized hashes
+were recomputed with
+`C:\Users\sherv\AppData\Local\Temp\opencode\revc44-release-gate.py`). REVC-60
+changed `src/wii-port/WiiSpeaker.cpp`, so both release builds were rebuilt; the
+REVC-59 identities (`definitive-qol` `326110bf`, rebased `coop-debug`
+`08a514a8`) are superseded.
 
-### `definitive-qol` (main repo, HEAD at verification `326110bf`)
+### `definitive-qol` (main repo, code commit `dff35f92`)
 
-- Build stamp: `Dec 24 2026 23:03:48 UTC` (`build-wii/wii_build_stamp.h`)
-- Embedded git sha: `g_GIT_SHA1 = "326110bf9d38fe6612b4eac29116685d9e3adca8"` (`build-wii/src/extras/GitSHA1.cpp`)
-- ELF `build-wii/src/reVC.elf`: **37,147,080 bytes**, MD5 `D4CC09065263947927E5666B42425E6C`, SHA256 `B1CD4C06B770005CD3A7BC450719F39989208ACFBD6DD1F6ECF35DBEDDA2FE0B`
-- DOL `build-wii/src/reVC.dol` and `dist/apps/reVC/boot.dol`: **5,390,192 bytes**, MD5 `D86609E912E9285D6A027C3682F35D25`, SHA256 `29172460227B44E55FE1D711ED968ED2A3C82B74CF90D739965C01743C473E68`
-- (The main-repo ELF loadable SHA256 is `bac5cceefb9314d7e2f743620127ad1d2504835216c961378c16477b3a39b3d7`, 5,389,932 loadable bytes; normalized loadable SHA256 is `214d8824c65088c34bf098c43a34c17bc84bbd23a8da5305b76ef3b617700340`.)
+- Build stamp: `Dec 25 2026 00:31:41 UTC` (`build-wii/wii_build_stamp.h`)
+- Embedded git sha: `g_GIT_SHA1 = "dff35f9273440fb319f7a55d34efd6dc962365b2"` (`build-wii/src/extras/GitSHA1.cpp`)
+- ELF `build-wii/src/reVC.elf`: **37,147,388 bytes**, MD5 `8452678EC7D8B9233EF88D05219FB542`, SHA256 `DC273249024316DABAAD918B5E0535F62A03E68B65F4A82FA7737BF04B6005C9`
+- DOL `build-wii/src/reVC.dol` and `dist/apps/reVC/boot.dol`: **5,390,320 bytes**, MD5 `7AC152FA6607B155400A076D8A2E30A0`, SHA256 `F5A5B689A2AB0060992A046B6B6C210343892A744B6E922EB90163840B5D1824`
+- (Main-repo ELF loadable bytes 5,390,048; raw loadable SHA256 `556900f4cd5374cf407cc49db584c089da3a772e8b4110deeaec5e99e1cae122`; normalized loadable SHA256 `1b6e037cb81df8d4197c93c2db8be7828e47b27ea83e99f2d96ab299185dfdb3`; `__wrap_` symbols 0; no `WII memguard` strings.)
 
-### Rebased `coop-debug` (worktree `C:\Users\sherv\AppData\Local\Temp\opencode\reVC-coop`, HEAD at verification `08a514a8`)
+### Rebased `coop-debug` (worktree `C:\Users\sherv\AppData\Local\Temp\opencode\reVC-coop`, code HEAD `ed5e250c` = WiiSpeaker trace cherry-pick `3bc5d4b2` + coop-debug speaker script commit `ed5e250c`)
 
-- Build stamp: `Dec 24 2026 22:52:23 UTC` (`build-wii-release/wii_build_stamp.h`)
-- Embedded git sha: `g_GIT_SHA1 = "08a514a8c4aa8a582d6277c5c59151dd1060a843"` (`build-wii-release/src/extras/GitSHA1.cpp`)
-- ELF `build-wii-release/src/reVC.elf`: **37,451,544 bytes**
-  - raw SHA256 `dad05d2390a771a240b5995d0d506250230dc9199dd9959640481b75d9f0e5ac`
-  - loadable bytes 5,441,068; raw loadable SHA256 `4d6e599273d9750e3c13f1ecd5a4598990fe527713c4977d5dd45f025cd9b590`
-  - normalized loadable SHA256 (build stamp and git sha replaced by NULs) `d6d0baaf5f8daabaedee04407e34618e2f332d1d219672b0ccaa0bf13d0d097f`
-- DOL `build-wii-release/src/reVC.dol`: **5,441,360 bytes**, MD5 `712D0F01A20F829BA535B693E977A162`, SHA256 `BD6B84A3BEEF8C817ACAC18434AA4580916F35751003615D78E023B5687DBC40`
+- Build stamp: `Dec 25 2026 00:32:25 UTC` (`build-wii-release/wii_build_stamp.h`)
+- Embedded git sha: `g_GIT_SHA1 = "ed5e250ca3304857d41caa9f26509d8219310766"` (`build-wii-release/src/extras/GitSHA1.cpp`)
+- ELF `build-wii-release/src/reVC.elf`: **37,456,300 bytes**
+  - MD5 `BE3B3A2EB7D34B691266EF8CCFC794A9`
+  - raw SHA256 `ae59c4a07340a2dae2cf5f1aea290d16aabea19cb50b548493ec5eb17a9ad1d5`
+  - loadable bytes 5,441,364; raw loadable SHA256 `86f52caf4e10c38a8dc7a879eb0024fe4bc9d9a762a76141bb09dca7551cea40`
+  - normalized loadable SHA256 (build stamp and git sha replaced by NULs) `b90206931b87b693ab9f930d89770be99d0a746fb117e3704468bd5cb9abb6d3`
+- DOL `build-wii-release/src/reVC.dol`: **5,441,680 bytes**, MD5 `CBF2A716B5B24864487C0FAB6E74F419`, SHA256 `F5B3E655F25E281DF84D4B51B15F16BFF9ABBB498D8B8E6167B330CD604F7D63`
 - `REVC_WII_MEMSET_GUARD=OFF`; the release gate reports `__wrap_ symbols: 0`, no `WII memguard` strings.
-- Because REVC-59 changed only tests and docs (no `src/` file), no release rebuild was needed; the binaries above remain the build of `definitive-qol` `326110bf` and rebased `coop-debug` `08a514a8`, and `CMakeLists.txt` does not compile `tests/` or `docs/`.
 
 ## `coop-debug` rebase mapping (old -> new)
 
