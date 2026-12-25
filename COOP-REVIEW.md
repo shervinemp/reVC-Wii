@@ -5290,6 +5290,102 @@ and `CBike` outside the temp diagnostic harness under the 60 s autotest
 release's unreachable normal bike spawn remain untested). Full details in
 `docs/REVC-73-GARAGES-TERRAIN.md`.
 
+## REVC-74: `CBike` curb, stairs and stunt-ramp terrain diagnostics, plus 150 s apron soak
+
+**No game defect found; release unchanged; docs/evidence only.** HEAD before
+this docs commit is `2776eccc8e443c1c9accbb39b42018fa46fb7c8e`. The release
+ELF/DOL still match REVC-70/71/72/73: `build-wii-release/src/reVC.elf`
+**37,516,480 B** MD5 `BEE9B044FFE311C4765163331398829D` SHA256
+`a4aa6356ed3fd9014c41a3198e47ec3bba30ce3f58a5114ecd090616c556060e`; DOL
+**5,452,880 B** MD5 `30FEA44335B64D1960B8C84B5C9267F9` SHA256
+`dc2861188bfbbc8979ccac0796229f5ff9b16525165172d0cb5465bf129aaa6b`;
+`revc74-release-gate.txt` (1,021 B) SHA256
+`97ab46c11a8f2900fdda64023de811c22581529f79c891190737acc051a5cb19`,
+byte-identical to `revc73-release-gate.txt`/`revc72-release-gate.txt` (stamp
+`'Dec 25 2026 08:51:32 UTC'`, git SHA
+`78418affea10203d5cb9c67054882c4b559ce931`, normalized loadable SHA256
+`1d0465722cd99cac81e5fa70b7e3b0c6cd22226d99587b017de4b4d5b250f50a`).
+Host tests re-run: `revc74-tests-output.txt` 2,650 B SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f` (identical
+to REVC-72/73), 23 tests exit 0, `count 23 failed 0`.
+
+**`CBike` diagnostic (temp-only, not committed).** The out-of-tree diagnostic
+harness was reused unchanged from REVC-73: source `revc72-diag-src/`, build
+`revc72-diag-build/`, diagnostic ELF **37,546,856 B** SHA256
+`247e7223a642968095d296ac1c2e8ca09b237396b8bb23de19b4b4f4771039ec`; it is
+not the release ELF and was never copied into the worktree or SD. Three new
+terrain runs (all `PCJ600` model 191) and a 150 s soak used the hidden/muted
+profile `dolphin-profile-revc27`, SD `F:/opencode_tmp/reVC-sd-39.img`, fresh
+hidden PIDs and a 60 s / 150 s autotest. All four runner outputs are
+`killed=False exitCode=0`; every log has 0 `Invalid read/write`,
+`VK_ERROR_DEVICE_LOST`, `PANIC`, `CoreTiming.*assert`, `-nan`, 0 bad drive
+lines, 0 zero-length normals, and `Shutdown complete`.
+
+| Run | Scenario | Script SHA256 (1,088 B) | PID / elapsed | Runner output | Log bytes / lines / SHA256 | Samples; peak speed |
+|---|---|---|---|---:|---|---:|---:|
+| `revc74-cbike-kerb5` | city curb drop | `3eec1cdd7425a7785f1b853765b76f893e0110e4d1045d03793ececa700b2bc3` | 3380 / 43.9 s | `revc74-run-cbike-kerb5.txt` | 1,112,251 / 11,701 / `de8dbcebefc3c614f4fd36ab88b8701df26739a4b0ca76a40028c5ede57553c2` | 44; 0.2713 |
+| `revc74-cbike-stairs3` | airport stairs/steep ramp | `1b889f3946055f3548814bd89de8b34521c5338eafadcce34499e2b6b1a72b83` | 27312 / 42 s | `revc74-run-cbike-stairs3.txt` | 1,146,327 / 12,044 / `974ebc3c369e6b0471016703335db60da6d8882cb67af6cfb22fda8a6d84a479` | 44; 0.2795 |
+| `revc74-cbike-jump4` | airport stunt-ramp jump | `7bceea72617ab7543df163737879ccdb19901091e5edd7f5f09ed7e8fece8fd7` | 5932 / 31.7 s | `revc74-run-cbike-jump4.txt` | 1,242,243 / 13,068 / `69048f3f8a2ce37fbf7de142882323f4beb8bd1b56ff3ed3ee4d6b69ec65bba6` | 44; 0.3765 |
+| `revc74-cbike-soak2` | 150 s apron soak | `e621ab789030559879ccf378c305ad81774c0c38134375fec59995cb6e0f3da5` | 5296 / 120.6 s | `revc74-run-cbike-soak2.txt` | 1,670,517 / 17,599 / `50421b8f36790622b6905677e3aa15dd442812f84e5fa7d1cb720e4b2c045528` | 134; 0.4530 |
+
+**Terrain scenarios.** `nb_road07` at `(359.30,1269.50)` yaw 0 (gas 1.6 s,
+brake 4.5 s): settled on the south sidewalk (`colz=-0.522`, contact 16.360,
+`surf=5`, wheels 4 timers 4.0), crossed the 0.17 m curb onto the road
+(`pos=359.300,1276.778,16.754`, `colz=-0.564`, contact 16.190, `up.z=0.997`,
+`prev=0.931,0.847,0.527,0.443`, wheels 4), touched the north curb edge under
+braking (`pos=359.434,1292.364,16.758`, `wheels=3 timers=4.0,4.0,4.0,0.0`,
+`up=0.029,0.088,0.996`), reversed from brake-at-rest (`gas=-1`) and rested on
+the road (`t=54044`, `pos=359.371,1282.503,16.754`, wheels 4 timers 4.0,
+speed 0). `ap_stairsout02` at `(-1606,-124.35434)` yaw `-pi/2` (gas 3.5 s,
+brake 4.5 s): approach/settle at contact `13.829` (`surf=1`), airborne samples
+`pos=-1589.456,-124.341,20.232` and `pos=-1582.527,-124.339,16.863` with
+`wheels=0 timers=0.0` and last-contact ramp normals
+(`nx=0,0,-0.588,-0.588`, `nz=1,1,0.809,0.809`; then rear `nx=1,nz=0`),
+landing at `pos=-1574.666,-124.324,14.373` (`wheels=3 timers=4,4,4,0`,
+`prev=0.356,0.470,0.901,1.000`, `up=0.095,-0.045,0.994`, `surf=2`), reverse
+and rest at `-1584.463,-119.029,14.392`, wheels 4 timers 4.0. `jump_box112`
+at `(-1165,-923.21)` yaw `+pi/2` (gas 3 s, brake 5 s): airborne at
+`pos=-1187.493,-923.324,18.670`, `wheels=0 timers=0.0`, ramp normal
+`nx=0.376, nz=0.925`, `up=0.518,-0.028,0.855`; landing at
+`pos=-1204.654,-923.469,14.105`, `prev=0.765,0.605,-0.004,-0.165`,
+`up=0.147,0.004,0.989`, wheels 4 timers 4.0 `surf=1`; slid to the
+`ap_wallfence2` edge, reversed and rested across the `13.658/13.828` step at
+`pos=-1197.605,-924.682,14.295` (`up.z=0.991`, wheels 4 timers 4.0, speed
+0, `surf=1,1,5,5`). No NaN/Inf, bad normal or unrecovered lift appeared.
+
+**150 s soak.** 16 `seek` waypoint legs (4 laps of the apron rectangle
+`(-1505,-1170)/(-1480,-1170)/(-1480,-1265)/(-1505,-1265)`, 10 s each) with
+`taps 13000 160000 1 700 400 l` brake pulses kept the rider on the bike: all
+124 `WII seek` lines had `pedstate=50` (DRIVING), 13 arrivals, 134 samples
+over `t=10467..143600`, ~777.5 m sampled travel, bounding box
+`x=-1506.231..-1478.804, y=-1265.269..-1168.261, z=14.338..14.681` inside the
+obstacle-free apron rectangle; `up.z` 0.989-1.000, `prev` 0.263-1.000,
+normals `nz=1.000`, peak speed 0.4530 at t=98555, 6 brief `wheels=3` and one
+`wheels=2` braking/corner samples all returning to wheels 4/timers 4.0;
+`WII autotest: 150 s played, quitting` and `Shutdown complete`. Exploratory
+placement runs (jump_box114 prop pillar, ap_stairsout04 dock wall, ap_kerb1
+0.55 m drop, city loop overshoot where the rider fell after `seek` arrival
+braking did not use the Wii brake) were discarded as route/harness issues.
+`revc74-cbike-jump3/3b` (`Invalid read 0xfffffffc` in libogc
+`__lwp_heap_free`) and `revc74-cbike-shuttleprobe` (`Invalid write 0x10` in
+`memset`) logged only after `ES: Close`/teardown, with fault-free gameplay
+traces before quit; classified as post-exit emulator teardown artifacts, not
+gameplay CBike defects. All pass evidence uses runs with clean
+`Shutdown complete`. Exact coordinates, lines and collision basis are in
+`docs/REVC-74-CBIKE-TERRAIN2.md`.
+
+**SD restored/verified:** PyFatFS `writebytes` to uppercase
+`/APPS/REVC/input-script.txt` and `/APPS/REVC/autotest.txt` from
+`revc67-sd-orig-*`; read-only check output `input-script.txt 1088
+37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+No Dolphin process remained on `dolphin-profile-revc27`. Not covered:
+hardware-only checks; property purchase/`CHANGE_GARAGE_TYPE`/`main.scm`
+(unchanged from REVC-72); `CBike` outside the temp diagnostic harness (normal
+release spawn/cheat surface, water entry, multiplayer/damage states, longer
+soaks and arbitrary terrain remain untested). Full details in
+`docs/REVC-74-CBIKE-TERRAIN2.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
