@@ -4722,6 +4722,92 @@ speaker, VRes/remote reconnection, four physical controllers); only garage
 index 4 was converted in this run (same hideout switch/strict rule as the
 other hideouts).
 
+## REVC-68: regression and wider-garage validation of the REVC-67 release
+
+**Result: no defect found.** The REVC-67 release ELF/DOL are unchanged
+(identity re-read on disk and release gate re-run: ELF 37,512,932 B MD5
+`BA7F1BD8596580D17BE697A965CE626A` SHA256
+`1bfe1f3183b275eb8cbdb533a0bfa6fb244c54f141994822df7d2fc749f68b9c`; DOL
+5,452,432 B MD5 `3A91A0F5704262B76F9CBFFA6770DCBD` SHA256
+`8f9f35fd15c056e44b2d0f96bd2dbe3ba59113b73dd4017c41a803d426d189b0`; gate
+loadable 5,452,148 B, normalized loadable SHA256
+`7ef16798348d7e954f2e8074b3ca290d6c05e4cc1a28f87e7b6e29febb4f6afe`,
+stamp/git sha `5f3e60c9`, `__wrap_` 0, no `WII memguard`). All 22 host tests
+pass (`count 22 failed 0`, `wii_speaker_test` 227 checks / 0 failures;
+`revc68-tests-output.txt`). Full record and key log lines:
+`docs/REVC-68-REGRESSION.md`.
+
+Six cited hidden muted Dolphin rehearsals were run on that ELF in profile
+`dolphin-profile-revc27` (SD `F:/opencode_tmp/reVC-sd-39.img`, runner
+`revc67-run.ps1`); each ended `killed=False exitCode=0` with 0 fault markers
+(`Invalid read`, `Invalid write`, `VK_ERROR_DEVICE_LOST`,
+`HLE_OS.cpp.*PANIC`, `CoreTiming.*assert` all 0) and no Dolphin process was left
+on the profile:
+
+| Rehearsal | PID / result | Log (under `dolphin-profile-revc27/Logs/`) | Bytes / lines / SHA256 |
+|---|---|---|---|
+| REVC-64 HD replay + co-op quicksave/load (`revc64-input-script.txt`, autotest `4 150`) | `pid=49016`; `name=revc68-revc64-hd-quicksave killed=False exitCode=0 elapsed=129.9s` | `dolphin-revc56-revc68-revc64-hd-quicksave.log` | 1,495,474 / 15,438 / `b3962fd3c0a23c5e7b4ca9acecee42ae7bfd3b56301320b18c287e0739621542` |
+| REVC-65 garage respray with partner driver (`revc61-garage-passenger.txt`, autotest `4 120`) | `pid=27276`; `name=revc68-revc65-garage-passenger killed=False exitCode=0 elapsed=100.1s` | `dolphin-revc56-revc68-revc65-garage-passenger.log` | 1,365,991 / 13,557 / `4c1a94f5d3922cd6ed7323a48b1c1a112e3cc344a17e7c3d0cd769dacf34fc1f` |
+| REVC-67 index-4 hideout boundary/full (`revc67-input-script.txt`, autotest `4 120`) | `pid=51860`; `name=revc68-revc67-hideout-index4 killed=False exitCode=0 elapsed=117.2s` | `dolphin-revc56-revc68-revc67-hideout-index4.log` | 1,200,828 / 12,325 / `4a7044568a41119350f537d6b92c34d0229a911cd885cd023db747d1e2e58c57` |
+| Wider index 0, type 5 -> hideout 17 (`revc68-wider-idx0.txt`, autotest `4 060`) | `pid=51748`; `name=revc68-wider-idx0 killed=False exitCode=0 elapsed=33.5s` | `dolphin-revc56-revc68-wider-idx0.log` | 1,106,520 / 11,390 / `2e3927d3356166d88f7118b188efeb2bfa51ee6b20f8c8a6a6cb40f4ef04f97f` |
+| Wider index 3, type 5 -> hideout 18 (`revc68-wider-idx3.txt`, autotest `4 060`) | `pid=41964`; `name=revc68-wider-idx3 killed=False exitCode=0 elapsed=37.2s` | `dolphin-revc56-revc68-wider-idx3.log` | 1,045,146 / 10,743 / `157b8a1a88d0e8f08aeef5a7b3b34f9466a5f0f0a562feb27ababefa0fe7f3a0` |
+| Wider index 6, type 23 -> hideout 25 (`revc68-wider-idx6.txt`, autotest `4 060`) | `pid=43280`; `name=revc68-wider-idx6 killed=False exitCode=0 elapsed=38.9s` | `dolphin-revc56-revc68-wider-idx6.log` | 1,099,458 / 11,267 / `8257bfc042c40d5ebe585d00869dbd16e01cb14db740107e72fb0cf16c27e6d2` |
+
+**Regression evidence.** Rehearsal 1: `WII replay: save-to-HD result ok=1
+bytes=800008`, `load-from-HD result ok=1 bytes=800008 slots=8 final=0`,
+`started mode=1 party_peds=4 partner_peds=3`, `ended frames=474
+player_peds=4 partner_peds=3`; `[SAVEDEBUG] GenericSave OK totalSize=201728`,
+`save quicksave ok=1 at t=85016`, `load quicksave valid=1 at t=95009`,
+`WII game: loading saved game`, `WII load: shutdown (live world)`, `WII load:
+done`, all partners rejoined (`partner 2/3/4 joined`, `player 2/3/4 in`) and
+steps 21/22 ran after the load. Rehearsal 2: `WII coop: respray on player 2's
+car`, `respray froze player 2's controls`, `garage released controls`. Rehearsal
+3 reproduced the index-4 boundary/full evidence exactly: foot exact 2.8 m
+`distSq=7.83999968` equal to `footRadiusSq` with `strict=0` and state 0 (2.79 m
+opens `distSq=7.78409863`, `open foot=1 ... state=3`); in-car exact 10.0 m
+`distSq=100` equal to `carRadiusSq` with `strict=0` and state 0 (9.9 m opens
+`distSq=98.0099945`, `open foot=0 car=1 ... state=3`); 4 stored cars gave
+`full branch ... stored=4 max=4 nearDoor=1` and `full message GA_21 ...
+nearDoor=1` while state stayed 0, with GA_21 repeat cadence 18,001 ms.
+
+**Wider evidence.** Free-roam `freeroam_miami.scm` has 21 `SET_GARAGE`
+instructions (types 5×5, 1×13, 23×1, 19×1, 4×1); bounds and door positions were
+read with `gset`/`glog` in `revc68-wider-explore` (PID 9088, exit 0, 0 faults).
+Each of indices 0, 3, 6 was rehearsed in a fresh session: outside foot boundary
+stayed closed and 2.79 m opened; index 3's corner point `(329.099976,
+434.508270)` has `distSq=7.83999968` **exactly** equal to `footRadiusSq` with
+`strict=0` and state 0 across two glogs (no open line until the inside warp),
+while indices 0/6 used the nearest representable outside foot point 2.800048 m
+(`distSq=7.84027338 > 7.83999968`, `strict=0`, state 0; 2.79 m `distSq=7.78431797`
+opened). All three had exact in-car equality `distSq=100 == carRadiusSq` with
+`strict=0` and state 0 (9.9 m `distSq=98.00988/98.01048` opened via
+`open foot=0 car=1 ... state=3`). With 4 stored cars all three logged `full
+branch ... nearDoor=1` and `full message GA_21 ... nearDoor=1` while staying
+state 0 stored 4 (glog `distSq=1`, `1`, `0.345471859` from the door) and a
+repeat GA_21 18,001 ms later. An earlier combined wider run
+(`revc68-wider-garages3`, PID 8952, exit 0, 0 faults, log SHA256
+`7ede722e186c8a59f808e9b3a5e8b864acc9baddefe599941fc8edebd5218577`) was
+discarded as evidence for test-script reasons only (it reset to 4 stored cars
+while the car was still inside the open radius so the one-shot full-branch log
+fired at `nearDoor=0`, and later full checks fell inside the shared 18 s GA_21
+timer; co-op lead-teleport also moved the test car when player 1 was warped).
+Per-index fresh sessions with the car moved away before seeding 4 cars cleared
+it; no game source changed.
+
+**SD restore proof.** After the runs the originals were restored with
+`revc45-sd.py put` from `revc67-sd-orig-input-script.bin` and
+`revc67-sd-orig-autotest.bin`; `revc58-check-sd.py` verified:
+
+```
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+Not covered: hardware-only checks remain blocked (real Wii frame cost, Wiimote
+speaker, VRes/remote reconnection, four physical controllers); only free-roam
+indices 0, 3, 6 (plus 4 in REVC-67) were exercised, not the other free-roam
+garages or the `main.scm` property-purchase `CHANGE_GARAGE_TYPE` path.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
