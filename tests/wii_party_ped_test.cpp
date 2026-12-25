@@ -15,7 +15,9 @@
 #include "PartyPed.h"
 #include "GarageParty.h"
 
+#include <climits>
 #include <cstdio>
+#include <limits>
 
 static int failures;
 static const char *caseName;
@@ -72,6 +74,8 @@ main()
 	Check(!PartyLeaderIsPlayer(-100), "negative slot is not a player");
 	Check(!PartyLeaderIsPlayer(4), "slot 4 is out of range");
 	Check(!PartyLeaderIsPlayer(99), "large slot is out of range");
+	Check(!PartyLeaderIsPlayer(INT_MIN), "INT_MIN slot is not a player");
+	Check(!PartyLeaderIsPlayer(INT_MAX), "INT_MAX slot is not a player");
 
 	// --- PartyThreatIgnored: mission friend / gang7 / leader ---------
 	caseName = "threat from partner ped";
@@ -109,6 +113,14 @@ main()
 		"out-of-range attacker slot is not a player");
 	Check(!PartyThreatIgnored(true, true, false, -2, true, false),
 		"negative attacker slot is not a player");
+	Check(!PartyThreatIgnored(true, true, false, INT_MIN, true, false),
+		"INT_MIN attacker slot is not a player");
+	Check(!PartyThreatIgnored(true, true, false, INT_MAX, true, false),
+		"INT_MAX attacker slot is not a player");
+	Check(!PartyThreatIgnored(false, false, true, INT_MIN, true, false),
+		"gang7 does not ignore an INT_MIN attacker slot");
+	Check(!PartyThreatIgnored(false, false, true, INT_MAX, true, false),
+		"gang7 does not ignore an INT_MAX attacker slot");
 
 	caseName = "threat from leader";
 	Check(PartyThreatIgnored(false, false, false, -1, false, true),
@@ -216,6 +228,20 @@ main()
 		Check(GarageWorkingPlayerSlot(d, 2) == 0,
 			"two drivers in one car resolves to the lower slot");
 	}
+	{
+		GaragePartyDriver d[4] = {
+			Driver(false, false, false),
+			Driver(true, true, true),
+			Driver(false, false, false),
+			Driver(false, false, false),
+		};
+		Check(GarageWorkingPlayerSlot(d, INT_MAX) == 1,
+			"INT_MAX count clamps to the four player slots");
+		Check(GarageWorkingPlayerSlot(d, INT_MIN) == -1,
+			"INT_MIN count has no players");
+		Check(GarageWorkingPlayerSlot(d, -1) == -1,
+			"negative count has no players");
+	}
 
 	// --- GarageNearestVehicleSlot: nearest party vehicle, not player 1 --
 	caseName = "garage nearest vehicle";
@@ -294,6 +320,29 @@ main()
 		};
 		Check(GarageNearestVehicleSlot(v, 5) == -1,
 			"count clamps to the four player slots");
+	}
+	{
+		GaragePartyVehicle v[3] = {
+			Vehicle(true, true, std::numeric_limits<float>::quiet_NaN()),
+			Vehicle(true, true, 25.0f),
+			Vehicle(true, true, 4.0f),
+		};
+		Check(GarageNearestVehicleSlot(v, 3) == 2,
+			"NaN distance is ignored rather than winning");
+	}
+	{
+		GaragePartyVehicle v[4] = {
+			Vehicle(true, true, 9.0f),
+			Vehicle(false, true, 0.0f),
+			Vehicle(false, true, 0.0f),
+			Vehicle(false, true, 0.0f),
+		};
+		Check(GarageNearestVehicleSlot(v, INT_MAX) == 0,
+			"INT_MAX count clamps to the four player slots");
+		Check(GarageNearestVehicleSlot(v, INT_MIN) == -1,
+			"INT_MIN count finds no vehicle");
+		Check(GarageNearestVehicleSlot(v, -1) == -1,
+			"negative count finds no vehicle");
 	}
 
 	// --- GaragePartyWithin: on-foot vs in-car radius, inclusive --------
@@ -377,6 +426,40 @@ main()
 		Check(!GaragePartyWithin(m, 5, 100.0f, 400.0f),
 			"count clamps to the four player slots");
 	}
+	{
+		GaragePartyMember m[2] = {
+			Member(true, false, std::numeric_limits<float>::quiet_NaN()),
+			Member(true, false, 4.0f),
+		};
+		Check(!GaragePartyWithin(m, 2, 1.0f, 1.0f),
+			"NaN distance is ignored");
+		Check(GaragePartyWithin(m, 2, 4.0f, 1.0f),
+			"valid partner distance still matches after NaN");
+	}
+	{
+		GaragePartyMember onFoot[1] = { Member(true, false, 0.0f) };
+		GaragePartyMember inCar[1] = { Member(true, true, 0.0f) };
+		Check(!GaragePartyWithin(onFoot, 1, std::numeric_limits<float>::quiet_NaN(), 1.0f),
+			"NaN radius matches nobody");
+		Check(!GaragePartyWithin(inCar, 1, 1.0f, std::numeric_limits<float>::quiet_NaN()),
+			"NaN in-car radius matches nobody");
+		Check(GaragePartyWithin(inCar, 1, std::numeric_limits<float>::quiet_NaN(), 1.0f),
+			"NaN on-foot radius does not affect an in-car member");
+	}
+	{
+		GaragePartyMember m[4] = {
+			Member(false, false, 0.0f),
+			Member(true, false, 4.0f),
+			Member(false, false, 0.0f),
+			Member(false, false, 0.0f),
+		};
+		Check(GaragePartyWithin(m, INT_MAX, 4.0f, 4.0f),
+			"INT_MAX count clamps to the four player slots");
+		Check(!GaragePartyWithin(m, INT_MIN, 4.0f, 4.0f),
+			"INT_MIN count matches nobody");
+		Check(!GaragePartyWithin(m, -1, 4.0f, 4.0f),
+			"negative count matches nobody");
+	}
 
 	// --- GaragePlayerClearsDoor / GaragePartyClearsDoor ---------------
 	caseName = "garage door clearance";
@@ -414,6 +497,15 @@ main()
 		bool fifthOnly[5] = { false, false, false, false, true };
 		Check(!GaragePartyClearsDoor(fifthOnly, 5),
 			"count clamps to the four player slots");
+	}
+	{
+		bool partnerOnly[4] = { false, true, false, false };
+		Check(GaragePartyClearsDoor(partnerOnly, INT_MAX),
+			"INT_MAX count clamps to the four player slots");
+		Check(!GaragePartyClearsDoor(partnerOnly, INT_MIN),
+			"INT_MIN count needs no clearance");
+		Check(!GaragePartyClearsDoor(partnerOnly, -1),
+			"negative count needs no clearance");
 	}
 
 	if (failures != 0) {

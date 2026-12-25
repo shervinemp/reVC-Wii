@@ -1769,20 +1769,34 @@ void CReplay::MarkEverythingAsNew(void)
 	}
 }
 
+#ifdef NINTENDO_WII
+// (REVC-64) the user-files directory the HD replay file lives in.
+extern const char *_psGetUserFilesFolder();
+#endif
+
 void CReplay::SaveReplayToHD(void)
 {
 	CFileMgr::SetDirMyDocuments();
+#ifdef NINTENDO_WII
+	// (REVC-64) runtime evidence for the F2 save-to-HD path: exact path and
+	// whether the open succeeded, plus the bytes actually written.
+	REPLAY_LOG("WII replay: save-to-HD attempt path=%s/replay.rep\n", _psGetUserFilesFolder());
+#endif
 	int fw = CFileMgr::OpenFileForWriting("replay.rep");
 #ifdef FIX_REPLAY_BUGS
 	if (fw == 0) {
 #else
 	if (fw < 0){ // BUG?
 #endif
+#ifdef NINTENDO_WII
+		REPLAY_LOG("WII replay: save-to-HD FAILED open path=%s/replay.rep\n",
+		           _psGetUserFilesFolder());
+#endif
 		printf("Couldn't open replay.rep for writing");
 		CFileMgr::SetDir("");
 		return;
 	}
-	CFileMgr::Write(fw, "gta3_7f", sizeof("gta3_7f"));
+	size_t written = CFileMgr::Write(fw, "gta3_7f", sizeof("gta3_7f"));
 	int current;
 	for (current = 0; current < NUM_REPLAYBUFFERS; current++)
 		if (BufferStatus[current] == REPLAYBUFFER_RECORD)
@@ -1792,40 +1806,62 @@ void CReplay::SaveReplayToHD(void)
 		if (BufferStatus[first] == REPLAYBUFFER_RECORD || BufferStatus[first] == REPLAYBUFFER_PLAYBACK)
 			break;
 	for(int i = first; ; i = (i + 1) % NUM_REPLAYBUFFERS){
-		CFileMgr::Write(fw, (char*)Buffers[i], sizeof(Buffers[i]));
+		written += CFileMgr::Write(fw, (char*)Buffers[i], sizeof(Buffers[i]));
 		if (BufferStatus[i] == REPLAYBUFFER_RECORD)
 			break;
 	}
 	CFileMgr::CloseFile(fw);
 	CFileMgr::SetDir("");
+#ifdef NINTENDO_WII
+	REPLAY_LOG("WII replay: save-to-HD result ok=1 bytes=%u path=%s/replay.rep\n",
+	           (unsigned)written, _psGetUserFilesFolder());
+#endif
 }
 
 void CReplay::PlayReplayFromHD(void)
 {
 	CFileMgr::SetDirMyDocuments();
+#ifdef NINTENDO_WII
+	// (REVC-64) runtime evidence for the F3 load-from-HD path.
+	REPLAY_LOG("WII replay: load-from-HD attempt path=%s/replay.rep\n",
+	           _psGetUserFilesFolder());
+#endif
 	int fr = CFileMgr::OpenFile("replay.rep", "rb");
 	if (fr == 0) {
+#ifdef NINTENDO_WII
+		REPLAY_LOG("WII replay: load-from-HD FAILED open path=%s/replay.rep\n",
+		           _psGetUserFilesFolder());
+#endif
 		printf("Couldn't open replay.rep for reading");
 #ifdef FIX_REPLAY_BUGS
 	CFileMgr::SetDir("");
 #endif
 		return;
 	}
-	CFileMgr::Read(fr, gString, 8);
+	size_t read = CFileMgr::Read(fr, gString, 8);
 	if (strncmp(gString, "gta3_7f", sizeof("gta3_7f"))){
 		CFileMgr::CloseFile(fr);
+#ifdef NINTENDO_WII
+		REPLAY_LOG("WII replay: load-from-HD FAILED bad magic bytes=%u path=%s/replay.rep\n",
+		           (unsigned)read, _psGetUserFilesFolder());
+#endif
 		printf("Wrong file type for replay");
 		CFileMgr::SetDir("");
 		return;
 	}
 	int slot;
-	for (slot = 0; CFileMgr::Read(fr, (char*)Buffers[slot], sizeof(Buffers[slot])); slot++)
+	for (slot = 0; (read = CFileMgr::Read(fr, (char*)Buffers[slot], sizeof(Buffers[slot]))) != 0; slot++)
 		BufferStatus[slot] = REPLAYBUFFER_PLAYBACK;
+	const int loadedSlots = slot;
 	BufferStatus[slot - 1] = REPLAYBUFFER_RECORD;
 	while (slot < NUM_REPLAYBUFFERS)
 		BufferStatus[slot++] = REPLAYBUFFER_UNUSED;
 	CFileMgr::CloseFile(fr);
 	CFileMgr::SetDir("");
+#ifdef NINTENDO_WII
+	REPLAY_LOG("WII replay: load-from-HD result ok=1 bytes=%u slots=%d final=%u path=%s/replay.rep\n",
+	           (unsigned)(8 + 100000 * loadedSlots), loadedSlots, (unsigned)read, _psGetUserFilesFolder());
+#endif
 	TriggerPlayback(REPLAYCAMMODE_ASSTORED, 0.0f, 0.0f, 0.0f, false);
 	bPlayingBackFromFile = true;
 	bAllowLookAroundCam = true;

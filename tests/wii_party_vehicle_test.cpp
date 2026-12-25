@@ -11,7 +11,9 @@
 
 #include "PartyVehicle.h"
 
+#include <climits>
 #include <cstdio>
+#include <limits>
 
 static int failures;
 static const char *caseName;
@@ -56,6 +58,24 @@ main()
 		"non-player slot is left alone");
 	Check(PartyUpsideDownCounterStep(4, 5, true, true) == 5,
 		"out-of-range slot is left alone");
+	Check(PartyUpsideDownCounterStep(INT_MIN, 5, true, true) == 5,
+		"INT_MIN slot is left alone");
+	Check(PartyUpsideDownCounterStep(INT_MAX, 5, true, true) == 5,
+		"INT_MAX slot is left alone");
+	Check(PartyUpsideDownCounterStep(0, INT_MIN, true, true) == INT_MIN + 2,
+		"INT_MIN previous grows by two without overflow");
+	Check(PartyUpsideDownCounterStep(0, INT_MIN, true, false) == INT_MIN + 1,
+		"INT_MIN previous grows by one without overflow");
+	Check(PartyUpsideDownCounterStep(0, INT_MAX, true, true) == INT_MAX,
+		"INT_MAX previous saturates instead of overflowing");
+	Check(PartyUpsideDownCounterStep(3, INT_MAX, true, false) == INT_MAX,
+		"INT_MAX previous saturates by one instead of overflowing");
+	Check(PartyUpsideDownCounterStep(0, INT_MAX, false, true) == 0,
+		"upright resets INT_MAX to zero");
+	Check(PartyUpsideDownCounterStep(0, INT_MIN, false, true) == 0,
+		"upright resets INT_MIN to zero");
+	Check(PartyUpsideDownCounterStep(0, 5, false, true) == 0,
+		"deeply flag without upside-down still resets");
 
 	caseName = "upside-down ignition threshold";
 	Check(!PartyUpsideDownIgnites(-1), "negative counter does not ignite");
@@ -63,6 +83,8 @@ main()
 	Check(!PartyUpsideDownIgnites(6), "six is the last non-igniting value");
 	Check(PartyUpsideDownIgnites(7), "seven ignites");
 	Check(PartyUpsideDownIgnites(8), "eight ignites");
+	Check(!PartyUpsideDownIgnites(INT_MIN), "INT_MIN does not ignite");
+	Check(PartyUpsideDownIgnites(INT_MAX), "INT_MAX ignites");
 
 	// A partner enters a car upside down for a few frames: 4 side frames then
 	// 2 deep frames reaches 8 > 6 and ignites the engine.
@@ -97,6 +119,10 @@ main()
 		"no wanted for a vehicle with no player driver");
 	Check(!PartyLawRamRaisesWanted(true, 4, true, true, true),
 		"no wanted for an out-of-range player slot");
+	Check(!PartyLawRamRaisesWanted(true, INT_MIN, true, true, true),
+		"no wanted for an INT_MIN player slot");
+	Check(!PartyLawRamRaisesWanted(true, INT_MAX, true, true, true),
+		"no wanted for an INT_MAX player slot");
 	Check(!PartyLawRamRaisesWanted(true, 1, false, true, true),
 		"no wanted when the law car is abandoned");
 	Check(!PartyLawRamRaisesWanted(true, 1, true, false, true),
@@ -124,6 +150,26 @@ main()
 		"a non-player vehicle does not count");
 	Check(!PartyVehicleAlarmNear(1, true, true, 4.0f, 0.0f),
 		"a non-positive radius does not count");
+	Check(!PartyVehicleAlarmNear(1, true, true, 0.0f, 0.0f),
+		"a zero radius does not count even at zero distance");
+	Check(!PartyVehicleAlarmNear(1, true, true, 4.0f, -1.0f),
+		"a negative radius does not count");
+	Check(!PartyVehicleAlarmNear(1, true, true, 4.0f,
+		std::numeric_limits<float>::quiet_NaN()),
+		"a NaN radius does not count");
+	Check(!PartyVehicleAlarmNear(1, true, true, -1.0f, 20.0f),
+		"a negative squared distance does not count");
+	Check(!PartyVehicleAlarmNear(1, true, true,
+		std::numeric_limits<float>::quiet_NaN(), 20.0f),
+		"a NaN squared distance does not count");
+	Check(PartyVehicleAlarmNear(1, true, true, 0.0f, 20.0f),
+		"zero distance within a positive radius counts");
+	Check(!PartyVehicleAlarmNear(INT_MIN, true, true, 4.0f, 20.0f),
+		"INT_MIN player slot does not count");
+	Check(!PartyVehicleAlarmNear(INT_MAX, true, true, 4.0f, 20.0f),
+		"INT_MAX player slot does not count");
+	Check(!PartyVehicleAlarmNear(4, true, true, 4.0f, 20.0f),
+		"slot 4 does not count");
 
 	if (failures != 0) {
 		std::printf("party vehicle tests: %d failure(s)\n", failures);

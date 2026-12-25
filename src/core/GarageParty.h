@@ -45,9 +45,15 @@ GaragePlayerInside(const GaragePlayerPlace &place)
 // Whether the party counts as outside the garage: every present player's
 // body, or their vehicle if they are in one, is outside.  With one player this
 // is exactly the stock test (FindPlayerVehicle() ? it : FindPlayerPed()).
+// A null array or non-positive count is vacuously outside (nobody present);
+// count is clamped to the four player slots, like the other party rules.
 inline bool
 GaragePartyOutside(const GaragePlayerPlace *places, int count)
 {
+	if(places == 0 || count <= 0)
+		return true;
+	if(count > 4)
+		count = 4;
 	for(int i = 0; i < count; i++){
 		if(!GaragePlayerOutside(places[i]))
 			return false;
@@ -56,12 +62,15 @@ GaragePartyOutside(const GaragePlayerPlace *places, int count)
 }
 
 // Whether every present player is entirely inside the garage.  Nobody
-// present is not "everybody inside".
+// present (or a null array) is not "everybody inside"; count is clamped to
+// the four player slots.
 inline bool
 GaragePartyInside(const GaragePlayerPlace *places, int count)
 {
-	if(count <= 0)
+	if(places == 0 || count <= 0)
 		return false;
+	if(count > 4)
+		count = 4;
 	for(int i = 0; i < count; i++){
 		if(!GaragePlayerInside(places[i]))
 			return false;
@@ -152,7 +161,8 @@ GarageNearestVehicleSlot(const GaragePartyVehicle *vehicles, int count)
 	for(int i = 0; i < count; i++){
 		if(!vehicles[i].present || !vehicles[i].inVehicle)
 			continue;
-		if(vehicles[i].distanceSq < 0.0f)
+		// Negative or NaN squared distances are invalid, not the nearest car.
+		if(!(vehicles[i].distanceSq >= 0.0f))
 			continue;
 		if(best < 0 || vehicles[i].distanceSq < bestDist){
 			best = i;
@@ -183,7 +193,8 @@ GaragePartyWithin(const GaragePartyMember *members, int count,
 	if(count > 4)
 		count = 4;
 	for(int i = 0; i < count; i++){
-		if(!members[i].present || members[i].distanceSq < 0.0f)
+		// Negative or NaN squared distances are invalid and never match.
+		if(!members[i].present || !(members[i].distanceSq >= 0.0f))
 			continue;
 		const float radiusSq = members[i].inVehicle ? inCarRadiusSq : onFootRadiusSq;
 		if(radiusSq >= 0.0f && members[i].distanceSq <= radiusSq)

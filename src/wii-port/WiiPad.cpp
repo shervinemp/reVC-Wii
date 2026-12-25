@@ -28,6 +28,7 @@
 #include "WiiPointerAim.h"
 #include "WiiSpeaker.h"
 #include "WiiTrace.h"
+#include "GenericGameStorage.h"
 #include "World.h"
 #include "Wanted.h"
 #include "crossplatform.h"
@@ -2419,6 +2420,15 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // run can trigger and exit replay:
 //   replay <start_ms> <seconds>   press F1 at start_ms, again <seconds> later
 //   replay <start_ms> stop        press F1 once at start_ms
+//
+// (REVC-64) adds three debug-only steps to exercise the HD replay file and the
+// co-op save/load path in an unattended run:
+//   replaykey <start_ms> f1|f2|f3   press that replay function key for one frame
+//                                   (F2 saves replay.rep, F3 loads and plays it)
+//   save <start_ms>                 SaveGameForPause into the quicksave slot
+//                                   while the whole party is present
+//   load <start_ms>                 load that quicksave through the same flags
+//                                   the pause-menu Load Game option sets
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2426,7 +2436,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER, SCRIPT_REPLAY };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER, SCRIPT_REPLAY, SCRIPT_REPLAYKEY, SCRIPT_SAVE, SCRIPT_LOAD };
 
 struct ScriptedStep
 {
@@ -2469,6 +2479,8 @@ struct ScriptedStep
 	// whether its second (exit) press has been made.
 	bool replayKeyDown;
 	bool replaySecond;
+	// REVC-64: which CPad::TempKeyState.F[] index a replaykey step presses.
+	int replayKeyIndex;
 	// REVC-47: the seekrun step's last target, so a new crate or the drop
 	// ring re-arms the arrival latch instead of holding the old brake.
 	bool runHasTarget;
@@ -2951,6 +2963,11 @@ loadInputScript(void)
 		int replayFields = 0;
 		char replayArg[32] = {0};
 		unsigned int replaySeconds = 0;
+		// (REVC-64) debug steps for replaykey / save / load.
+		int replayKeyFields = 0;
+		char replayKeyName[32] = {0};
+		int saveFields = 0;
+		int loadFields = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2995,8 +3012,18 @@ loadInputScript(void)
 									cheatFields = std::sscanf(line, "cheat %u %31s", &start, cheatName);
 									if(cheatFields != 2){
 										speakerFields = std::sscanf(line, "speaker %u %31s", &start, speakerName);
-										if(speakerFields != 2)
+										if(speakerFields != 2){
 											replayFields = std::sscanf(line, "replay %u %31s", &start, replayArg);
+											if(replayFields != 2){
+												// (REVC-64)
+												replayKeyFields = std::sscanf(line, "replaykey %u %31s", &start, replayKeyName);
+												if(replayKeyFields != 2){
+													saveFields = std::sscanf(line, "save %u", &start);
+													if(saveFields != 1)
+														loadFields = std::sscanf(line, "load %u", &start);
+												}
+											}
+										}
 									}
 								}
 							}
@@ -3153,6 +3180,29 @@ loadInputScript(void)
 			step.start = start;
 			step.player = 1;
 			step.duration = replaySeconds * 1000;
+		}else if(replayKeyFields == 2){
+			// (REVC-64) F1/F2/F3 map directly to CPad::TempKeyState.F[0..2].
+			if(std::strcmp(replayKeyName, "f1") == 0)
+				step.replayKeyIndex = 0;
+			else if(std::strcmp(replayKeyName, "f2") == 0)
+				step.replayKeyIndex = 1;
+			else if(std::strcmp(replayKeyName, "f3") == 0)
+				step.replayKeyIndex = 2;
+			else
+				continue;
+			step.kind = SCRIPT_REPLAYKEY;
+			step.start = start;
+			step.player = 1;
+		}else if(saveFields == 1){
+			// (REVC-64) quicksave with the whole party present.
+			step.kind = SCRIPT_SAVE;
+			step.start = start;
+			step.player = 1;
+		}else if(loadFields == 1){
+			// (REVC-64) load that quicksave through the pause-menu route.
+			step.kind = SCRIPT_LOAD;
+			step.start = start;
+			step.player = 1;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3429,6 +3479,45 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				CPad::TempKeyState.F[0] = 255;
 				SYS_Report("WII input: step %d replay key F1 down (second) at t=%u\n",
 				           i, t);
+			}
+			break;
+		case SCRIPT_REPLAYKEY:
+			// (REVC-64) one-frame edge on F1/F2/F3; releasing on the next
+			// frame keeps each press a fresh just-down edge.
+			if(!step.applied){
+				step.applied = true;
+				CPad::TempKeyState.F[step.replayKeyIndex] = 255;
+				step.replayKeyDown = true;
+				SYS_Report("WII input: step %d replay key F%d down at t=%u\n",
+				           i, step.replayKeyIndex + 1, t);
+			}else if(step.replayKeyDown){
+				CPad::TempKeyState.F[step.replayKeyIndex] = 0;
+				step.replayKeyDown = false;
+			}
+			break;
+		case SCRIPT_SAVE:
+			// (REVC-64) the engine's own quicksave entry point (the same one
+			// the post-mission quicksave uses), with partners present.
+			if(!step.applied){
+				step.applied = true;
+				const bool ok = SaveGameForPause(SAVE_TYPE_QUICKSAVE_FOR_SCRIPT);
+				SYS_Report("WII input: step %d save quicksave ok=%d at t=%u\n",
+				           i, ok ? 1 : 0, t);
+			}
+			break;
+		case SCRIPT_LOAD:
+			// (REVC-64) the same flags the pause-menu Load Game option sets,
+			// followed by the slot validity check that fills LoadFileName.
+			if(!step.applied){
+				step.applied = true;
+				const bool valid = CheckSlotDataValid(SLOT_COUNT);
+				SYS_Report("WII input: step %d load quicksave valid=%d at t=%u\n",
+				           i, valid ? 1 : 0, t);
+				if(valid){
+					FrontEndMenuManager.m_nCurrSaveSlot = SLOT_COUNT;
+					FrontEndMenuManager.m_bWantToLoad = true;
+					FrontEndMenuManager.DoSettingsBeforeStartingAGame();
+				}
 			}
 			break;
 		}

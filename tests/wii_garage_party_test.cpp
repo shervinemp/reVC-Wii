@@ -10,10 +10,26 @@
 // GS_OPENED and restarted the respray over and over.  These checks pin the
 // party rule down: every present player counts, a player in a vehicle counts
 // as their vehicle, and single-player is unchanged.
+//
+// REVC-64 adds named failure messages (so a mutation audit can name the exact
+// failing assertion) and checks the array guards: null arrays and out-of-range
+// counts must be handled like every sibling rule, not read out of bounds.
 
 #include "GarageParty.h"
 
+#include <climits>
 #include <cstdio>
+
+static int failures;
+
+static void
+Check(bool ok, const char *what)
+{
+	if (!ok) {
+		std::printf("FAIL: %s\n", what);
+		failures++;
+	}
+}
 
 static GaragePlayerPlace
 OnFoot(bool outside)
@@ -42,26 +58,18 @@ InCar(bool outside)
 int
 main()
 {
-	int failures = 0;
-
 	// --- single player is the stock test --------------------------------
 	{
 		GaragePlayerPlace p = OnFoot(true);
-		if(!GaragePlayerOutside(p))
-			failures++;
-		if(GaragePartyOutside(&p, 1) != true)
-			failures++;
-		if(GaragePartyInside(&p, 1) != false)
-			failures++;
+		Check(GaragePlayerOutside(p), "single on foot outside");
+		Check(GaragePartyOutside(&p, 1) == true, "party of one on foot outside");
+		Check(GaragePartyInside(&p, 1) == false, "party of one on foot not inside");
 	}
 	{
 		GaragePlayerPlace p = InCar(false);
-		if(GaragePlayerOutside(p))
-			failures++;
-		if(GaragePartyOutside(&p, 1) != false)
-			failures++;
-		if(GaragePartyInside(&p, 1) != true)
-			failures++;
+		Check(!GaragePlayerOutside(p), "single in car inside is not outside");
+		Check(GaragePartyOutside(&p, 1) == false, "party of one in car inside");
+		Check(GaragePartyInside(&p, 1) == true, "party of one in car inside is inside");
 	}
 
 	// --- player 1 outside, partner's car inside ------------------------
@@ -70,64 +78,91 @@ main()
 	// 2's car is in the garage.
 	{
 		GaragePlayerPlace places[2] = { OnFoot(true), InCar(false) };
-		if(GaragePartyOutside(places, 2) != false)
-			failures++;
-		if(GaragePartyInside(places, 2) != false)
-			failures++;
+		Check(GaragePartyOutside(places, 2) == false, "player 1 outside, partner car inside");
+		Check(GaragePartyInside(places, 2) == false, "player 1 outside, partner car inside is not all inside");
 	}
 
 	// --- player 1 in their car inside, partner outside -----------------
 	{
 		GaragePlayerPlace places[2] = { InCar(false), OnFoot(true) };
-		if(GaragePartyOutside(places, 2) != false)
-			failures++;
+		Check(GaragePartyOutside(places, 2) == false, "player 1 in car inside, partner outside");
 	}
 
 	// --- partner on foot inside keeps the party in ---------------------
 	{
 		GaragePlayerPlace places[2] = { OnFoot(true), OnFoot(false) };
-		if(GaragePartyOutside(places, 2) != false)
-			failures++;
+		Check(GaragePartyOutside(places, 2) == false, "partner on foot inside");
 	}
 
 	// --- everybody outside is outside ----------------------------------
 	{
 		GaragePlayerPlace places[4] = { OnFoot(true), InCar(true), OnFoot(true), InCar(true) };
-		if(GaragePartyOutside(places, 4) != true)
-			failures++;
+		Check(GaragePartyOutside(places, 4) == true, "all four outside (mixed)");
 	}
 	{
 		GaragePlayerPlace places[4] = { InCar(true), OnFoot(true), OnFoot(true), InCar(true) };
-		if(GaragePartyOutside(places, 4) != true)
-			failures++;
+		Check(GaragePartyOutside(places, 4) == true, "all four outside (mixed, slot 1 first)");
 	}
 
 	// --- one of four inside keeps the party in -------------------------
 	{
 		GaragePlayerPlace places[4] = { OnFoot(true), InCar(true), InCar(false), OnFoot(true) };
-		if(GaragePartyOutside(places, 4) != false)
-			failures++;
+		Check(GaragePartyOutside(places, 4) == false, "one of four inside keeps party in");
 	}
 
 	// --- every player entirely inside ----------------------------------
 	{
 		GaragePlayerPlace places[4] = { InCar(false), InCar(false), OnFoot(false), InCar(false) };
-		if(GaragePartyInside(places, 4) != true)
-			failures++;
-		if(GaragePartyOutside(places, 4) != false)
-			failures++;
+		Check(GaragePartyInside(places, 4) == true, "all four inside");
+		Check(GaragePartyOutside(places, 4) == false, "all four inside is not outside");
 	}
 	{
 		GaragePlayerPlace places[4] = { InCar(false), InCar(true), InCar(false), InCar(false) };
-		if(GaragePartyInside(places, 4) != false)
-			failures++;
+		Check(GaragePartyInside(places, 4) == false, "one of four outside is not all inside");
 	}
 
 	// --- nobody present is not "everybody inside"; outside is vacuous --
-	if(GaragePartyOutside(nullptr, 0) != true)
-		failures++;
-	if(GaragePartyInside(nullptr, 0) != false)
-		failures++;
+	Check(GaragePartyOutside(nullptr, 0) == true, "outside with no players is vacuous");
+	Check(GaragePartyInside(nullptr, 0) == false, "inside with no players is false");
+	Check(GaragePartyOutside(nullptr, 4) == true, "null array with count is vacuously outside");
+	Check(GaragePartyInside(nullptr, 4) == false, "null array with count is not inside");
+	Check(GaragePartyOutside(nullptr, INT_MAX) == true, "null array with INT_MAX is vacuously outside");
+	Check(GaragePartyInside(nullptr, INT_MAX) == false, "null array with INT_MAX is not inside");
+
+	// --- count bounds: negative and above four -------------------------
+	{
+		GaragePlayerPlace places[4] = { OnFoot(true), OnFoot(true), OnFoot(true), OnFoot(true) };
+		Check(GaragePartyOutside(places, -1) == true, "negative count is vacuously outside");
+		Check(GaragePartyInside(places, -1) == false, "negative count is not inside");
+		Check(GaragePartyOutside(places, INT_MIN) == true, "INT_MIN count is vacuously outside");
+		Check(GaragePartyInside(places, INT_MIN) == false, "INT_MIN count is not inside");
+		Check(GaragePartyOutside(places, INT_MAX) == true, "INT_MAX count clamps to four (outside)");
+		Check(GaragePartyInside(places, INT_MAX) == false, "INT_MAX count clamps to four (outside)");
+	}
+	{
+		GaragePlayerPlace places[4] = { InCar(false), InCar(false), InCar(false), InCar(false) };
+		Check(GaragePartyInside(places, INT_MAX) == true, "INT_MAX count clamps to four (inside)");
+	}
+	{
+		// An interior entry beyond slot 4 must not be read.
+		GaragePlayerPlace places[5] = {
+			OnFoot(true), OnFoot(true), OnFoot(true), OnFoot(true), InCar(false)
+		};
+		Check(GaragePartyOutside(places, 5) == true, "outside count clamps to four");
+		Check(GaragePartyInside(places, 5) == false, "inside count clamps to four (fifth inside ignored)");
+	}
+	{
+		GaragePlayerPlace places[5] = {
+			InCar(false), InCar(false), InCar(false), InCar(false), OnFoot(true)
+		};
+		Check(GaragePartyInside(places, 5) == true, "inside count clamps to four (fifth outside ignored)");
+	}
+	{
+		GaragePlayerPlace places[5] = {
+			InCar(false), InCar(true), InCar(false), InCar(false), InCar(false)
+		};
+		Check(GaragePartyOutside(places, 5) == false, "outside count clamps to four (slot 2 inside)");
+	}
 
 	// --- the vehicle is what counts when a player is in one ------------
 	{
@@ -137,44 +172,38 @@ main()
 		p.vehicleInside = false;
 		p.pedOutside = false;
 		p.pedInside = true;
-		if(!GaragePlayerOutside(p))
-			failures++;
-		if(GaragePlayerInside(p))
-			failures++;
+		Check(GaragePlayerOutside(p), "in vehicle uses vehicleOutside, not pedOutside");
+		Check(!GaragePlayerInside(p), "in vehicle uses vehicleInside, not pedInside");
 	}
 
 	// --- centring excepts the working car/driver, not player 1's --------
 	{
 		int workingCar = 1, playerCar = 2;
-		if(GarageCentreException(workingCar, playerCar) != workingCar)
-			failures++;
+		Check(GarageCentreException(workingCar, playerCar) == workingCar,
+			"working car beats player 1's car");
 		int workingPed = 3, playerPed = 4;
-		if(GarageCentreException(workingPed, playerPed) != workingPed)
-			failures++;
+		Check(GarageCentreException(workingPed, playerPed) == workingPed,
+			"working ped beats player 1's ped");
 		// No working entity: fall back to player 1's.
-		if(GarageCentreException(0, playerCar) != playerCar)
-			failures++;
-		if(GarageCentreException(0, playerPed) != playerPed)
-			failures++;
+		Check(GarageCentreException(0, playerCar) == playerCar,
+			"no working car falls back to player 1's car");
+		Check(GarageCentreException(0, playerPed) == playerPed,
+			"no working ped falls back to player 1's ped");
 		// Working and player-1 entity are the same: still that one.
-		if(GarageCentreException(playerCar, playerCar) != playerCar)
-			failures++;
+		Check(GarageCentreException(playerCar, playerCar) == playerCar,
+			"same working and player car");
 	}
 
 	// --- the garage freezes the working driver's pad --------------------
 	{
-		if(GarageFrozenPadSlot(0) != 0)
-			failures++;
-		if(GarageFrozenPadSlot(1) != 2)
-			failures++;
-		if(GarageFrozenPadSlot(2) != 3)
-			failures++;
-		if(GarageFrozenPadSlot(3) != 4)
-			failures++;
-		if(GarageFrozenPadSlot(-1) != 0)
-			failures++;
-		if(GarageFrozenPadSlot(4) != 0)
-			failures++;
+		Check(GarageFrozenPadSlot(0) == 0, "driver slot 0 freezes pad 0");
+		Check(GarageFrozenPadSlot(1) == 2, "driver slot 1 freezes pad 2");
+		Check(GarageFrozenPadSlot(2) == 3, "driver slot 2 freezes pad 3");
+		Check(GarageFrozenPadSlot(3) == 4, "driver slot 3 freezes pad 4");
+		Check(GarageFrozenPadSlot(-1) == 0, "negative driver slot falls back to pad 0");
+		Check(GarageFrozenPadSlot(4) == 0, "driver slot 4 falls back to pad 0");
+		Check(GarageFrozenPadSlot(INT_MIN) == 0, "INT_MIN driver slot falls back to pad 0");
+		Check(GarageFrozenPadSlot(INT_MAX) == 0, "INT_MAX driver slot falls back to pad 0");
 	}
 
 	if(failures != 0){

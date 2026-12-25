@@ -11,6 +11,7 @@
 
 #include "PartyReplay.h"
 
+#include <climits>
 #include <cstdio>
 
 static int failures;
@@ -42,6 +43,8 @@ main()
 	Check(!PartyReplayPedTypeIsPlayer(5), "CIVFEMALE is not a player ped type");
 	Check(!PartyReplayPedTypeIsPlayer(6), "COP is not a player ped type");
 	Check(!PartyReplayPedTypeIsPlayer(99), "large ped type is not a player");
+	Check(!PartyReplayPedTypeIsPlayer(INT_MIN), "INT_MIN ped type is not a player");
+	Check(!PartyReplayPedTypeIsPlayer(INT_MAX), "INT_MAX ped type is not a player");
 
 	if (failures != 0) {
 		std::printf("party replay tests: %d failure(s)\n", failures);

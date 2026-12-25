@@ -15,6 +15,7 @@
 #include "PartyFight.h"
 #include "PartyWorld.h"
 
+#include <climits>
 #include <cstdio>
 
 static int failures;
@@ -40,6 +41,12 @@ main()
 	Check(PartyFightObjectiveMatches(-1, 3), "no objective accepts partner 4");
 	Check(PartyFightObjectiveMatches(4, 1), "out-of-range objective is treated as non-player");
 	Check(PartyFightObjectiveMatches(99, 0), "large objective slot keeps stock meaning");
+	Check(PartyFightObjectiveMatches(INT_MIN, 0), "INT_MIN objective is treated as non-player");
+	Check(PartyFightObjectiveMatches(INT_MAX, 3), "INT_MAX objective is treated as non-player");
+	Check(PartyFightObjectiveMatches(-1, INT_MIN), "no objective accepts an INT_MIN candidate");
+	Check(PartyFightObjectiveMatches(-1, INT_MAX), "no objective accepts an INT_MAX candidate");
+	Check(!PartyFightObjectiveMatches(0, INT_MIN), "player 1 objective rejects INT_MIN candidate");
+	Check(!PartyFightObjectiveMatches(0, INT_MAX), "player 1 objective rejects INT_MAX candidate");
 
 	// --- PartyFightObjectiveMatch: a player objective only matches itself --
 	caseName = "fight objective player 1";
@@ -76,6 +83,12 @@ main()
 	Check(PartyFightSamePlayerTarget(2, 2), "partner 3 matches partner 3");
 	Check(PartyFightSamePlayerTarget(3, 3), "partner 4 matches partner 4");
 	Check(!PartyFightSamePlayerTarget(4, 4), "out-of-range slots do not match");
+	Check(!PartyFightSamePlayerTarget(INT_MIN, INT_MIN), "INT_MIN slots do not match");
+	Check(!PartyFightSamePlayerTarget(INT_MAX, INT_MAX), "INT_MAX slots do not match");
+	Check(!PartyFightSamePlayerTarget(0, INT_MIN), "player 1 does not match INT_MIN collider");
+	Check(!PartyFightSamePlayerTarget(0, INT_MAX), "player 1 does not match INT_MAX collider");
+	Check(!PartyFightSamePlayerTarget(INT_MIN, 0), "INT_MIN objective does not match player 1");
+	Check(!PartyFightSamePlayerTarget(INT_MAX, 0), "INT_MAX objective does not match player 1");
 
 	// --- PartyWorldPedIsKept: every player slot is detached, not deleted ----
 	caseName = "world ped removal";
@@ -85,6 +98,8 @@ main()
 	Check(PartyWorldPedIsKept(2), "partner 3's ped is kept");
 	Check(PartyWorldPedIsKept(3), "partner 4's ped is kept");
 	Check(!PartyWorldPedIsKept(4), "slot 4 is out of range");
+	Check(!PartyWorldPedIsKept(INT_MIN), "INT_MIN slot is out of range");
+	Check(!PartyWorldPedIsKept(INT_MAX), "INT_MAX slot is out of range");
 
 	// --- PartyWorldAnyPlayerOnSurface: streaming protects any player's floor -
 	caseName = "world surface protection";
@@ -114,6 +129,17 @@ main()
 		bool fifthOnly[5] = { false, false, false, false, true };
 		Check(!PartyWorldAnyPlayerOnSurface(fifthOnly, 5),
 			"count clamps to the four player slots");
+		Check(!PartyWorldAnyPlayerOnSurface(fifthOnly, INT_MAX),
+			"INT_MAX count clamps to the four player slots");
+		Check(!PartyWorldAnyPlayerOnSurface(fifthOnly, INT_MIN),
+			"INT_MIN count is false");
+		Check(!PartyWorldAnyPlayerOnSurface(fifthOnly, -1),
+			"negative count is false");
+	}
+	{
+		bool player4[4] = { false, false, false, true };
+		Check(PartyWorldAnyPlayerOnSurface(player4, INT_MAX),
+			"INT_MAX count still sees player 4's surface");
 	}
 
 	if (failures != 0) {

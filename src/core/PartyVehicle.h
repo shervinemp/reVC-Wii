@@ -18,7 +18,8 @@
 // CPlayerInfo::Process's upside-down counter, run every 32nd frame:
 // +2 when the car is more than 60 degrees past vertical, +1 when it is on its
 // side/roof past the threshold, reset to 0 otherwise.  Only slots 0..3 are
-// updated; a non-player slot keeps whatever it had.
+// updated; a non-player slot keeps whatever it had.  Saturates at INT_MAX
+// rather than overflowing.
 inline int
 PartyUpsideDownCounterStep(int playerSlot, int previous,
                              bool upsideDown, bool deeplyUpsideDown)
@@ -27,7 +28,12 @@ PartyUpsideDownCounterStep(int playerSlot, int previous,
 		return previous;
 	if(!upsideDown)
 		return 0;
-	return previous + (deeplyUpsideDown ? 2 : 1);
+	const int step = deeplyUpsideDown ? 2 : 1;
+	// Saturate instead of overflowing a signed int (undefined behaviour).
+	// previous is always non-negative in the game, so the threshold is safe.
+	if(previous > 0x7fffffff - step)
+		return 0x7fffffff;
+	return previous + step;
 }
 
 // The stock threshold for setting the engine alight is `counter > 6`.
@@ -54,11 +60,15 @@ PartyLawRamRaisesWanted(bool isLawEnforcer, int attackerPlayerSlot,
 // CAutomobile::ScanForCrimes and CCopPed::ScanForCrimes: a player's car with
 // its alarm going within 20 m of a cop / police car raises the party's wanted
 // level.  The old check looked only at FindPlayerVehicle() -- player 1's car.
+// Negative or NaN squared distances are invalid and never count as near.
 inline bool
 PartyVehicleAlarmNear(int playerSlot, bool isCar, bool alarmOn,
                         float distanceSq, float radius)
 {
 	if(playerSlot < 0 || playerSlot >= 4)
+		return false;
+	// A squared distance below zero (or NaN) is invalid, not "within 20 m".
+	if(!(distanceSq >= 0.0f))
 		return false;
 	return isCar && alarmOn && radius > 0.0f && distanceSq < radius*radius;
 }
