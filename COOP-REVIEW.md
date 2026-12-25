@@ -2694,6 +2694,362 @@ contains "WII memguard guard" etc: []
 
 Converted DOL `build-wii-release/src/reVC.dol`: 5,441,296 bytes, MD5 `7A75206F005B68B90B988FAC68AB4365`, SHA256 `4006352FE785E4A0597886D7BF5F8AAE8565888EB25784A625F1A1FD6C6FFC73` (unchanged from REVC-56).
 
+## REVC-61: the Ped/PedAI party audit, and the garage driver
+
+**Result:** ten player-1-only defects (three in `src/peds/PedAI.cpp`, seven in
+`src/control/Garages.cpp`) were found and fixed in commit `ee953f3a`
+(`src/core/PartyPed.h` + `src/core/GarageParty.h` + `tests/wii_party_ped_test.cpp`).
+`src/peds/Ped.cpp` had no remaining real defect beyond sites already covered by
+the party-wide `IsPlayer()` predicate or by the shared player-1 wallet/wanted
+design, and was not changed.  All 16 host tests pass.  The release was rebuilt
+from `ee953f3a`, and both hidden muted Dolphin runs exited 0 with 0 fault
+markers.
+
+### Enumeration and classification
+
+Counts are per source line in the current tree (`coop-debug` at `ee953f3a`),
+grouped by function.  `CPed::IsPlayer()` (`src/peds/Ped.cpp:7824-7825`) is
+true for `PEDTYPE_PLAYER1..4`, so a site whose only question is "is this ped a
+player?" is already party-wide.  `CWorld::Players` slots are 0=player 1,
+1..3=players 2..4.  Classification: **(a)** correctly player-1-only by design,
+**(b)** applies / must apply to every present party member, **(c)** needs a
+party-wide rule.
+
+- `src/peds/Ped.cpp`: 99 lines containing `IsPlayer()` / 101 occurrences.
+  Three are comments (`2442`, `2702`, `7511`); one code line is in the
+  never-defined `#ifdef CAR_AIRBREAK` (`2875`); the mixed line `4802` also
+  contains `FindPlayerPed()`.  Direct non-`IsPlayer` reads: 9 `FindPlayerPed`,
+  1 `FindPlayerSpeed`, 11 `PlayerInFocus`, 2 `CPad::GetPad(0)`, 2
+  `PEDTYPE_PLAYER1` (the `IsPlayer` definition), 0 `FindPlayerEntity`, 0
+  `FindPlayerCoors`, 0 `FindPlayerHeading`, 0 `GetPlayer()`, 0
+  `m_pPlayerPed`, 0 `Players[0]`, 0 `Pads[0]`; the two `FindPlayerVehicle`
+  matches are the `FindPlayerVehicleApproaching` helper name/declaration (lines
+  53 and 8902), not a direct `FindPlayerVehicle()` call.
+- `src/peds/PedAI.cpp`: 68 `IsPlayer()` lines at `d2a64847`, 71 now because
+  the new `PartyAttackPlayerSlot` helper has three.  Direct non-`IsPlayer`
+  reads at `d2a64847`: 9 `FindPlayerPed`, 1 `FindPlayerVehicle`, 1
+  `CPad::GetPad(0)`, 0 `PlayerInFocus`, 0 `FindPlayerEntity`, 0
+  `FindPlayerCoors`, 0 `FindPlayerHeading`, 0 `GetPlayer()`, 0 `m_pPlayerPed`,
+  0 `Players[0]`, 0 `Pads[0]` (the new helper also has two comment lines
+  naming `FindPlayerPed`/`FindPlayerVehicle`).
+- Across the `Ped.cpp` / `PedAI.cpp` audit, excluding the three comment lines
+  and counting the mixed `Ped.cpp:4802` once: **33 sites classified (a)**,
+  **172 classified (b)**, **2 classified (c)**.
+
+#### `IsPlayer()` sites in `src/peds/Ped.cpp` (99 lines)
+
+Every row below is **(b)**, action **none**, unless noted: the predicate is on
+the ped itself, the target, a driver/passenger, or a near ped, and `IsPlayer()`
+already covers all four player ped types.  Verified in the current tree.
+
+| Function | Lines | Count | Class | Action |
+|---|---|---|---|---|
+| `SetMoveAnim` | 700 | 1 | (b) | none; leader `IsPlayer()` covers partners |
+| `RestorePreviousState` | 855 | 1 | (b) | none |
+| `ScanForThreats` | 942 | 1 | (b) | none; near-player check |
+| `ClearLookFlag` | 1138 | 1 | (b) | none |
+| `MoveHeadToLook` | 1191 | 1 | (b) | none |
+| `ClearAimFlag` | 1285 | 1 | (b) | none |
+| `AimGun` | 1298, 1308, 1317 | 3 | (b) | none |
+| `RestoreGunPosition` | 1334 | 1 | (b) | none |
+| `WillChat` | 1456 | 1 | (b) | none; stranger `IsPlayer()` covers partners |
+| `WorkOutHeadingForMovingFirstPerson` | 1567 | 1 | (b) | none; own pad via `GetPadFromPlayer` |
+| `UpdatePosition` | 1615, 1623 | 2 | (b) | none |
+| `ProcessControl` | 1881, 1954, 1985, 1990, 2018, 2207, 2221, 2223, 2256, 2280, 2293, 2387, 2442, 2506, 2538, 2554, 2626, 2702, 2710, 2828, 2875, 2917, 2980, 2997 | 24 | (b) 21 + (a) 1 + 2 comments | 2875 is under `#ifdef CAR_AIRBREAK` (never defined) — no action; 2442/2702 are comments; 2443/2538/2554/2712 read the ped's own pad; 2917-2931 party-wide boat boarder; 2207-2223 party bump timer |
+| `ProcessEntityCollision` | 3036, 3158, 3189 | 3 | (b) | none |
+| `PlayFootSteps` | 3390, 3400 | 2 | (b) | none |
+| `SetDirectionToWalkAroundObject` | 3594, 3620 | 2 | (b) | none; own move speed fixed in REVC-53 |
+| `PedSetOutCarCB` | 4175, 4185, 4202, 4253, 4264 | 5 | (b) | none; 4202 hooker driver `IsPlayer()` covers partners |
+| `PedSetDraggedOutCarCB` | 4330 | 1 | (b) | none |
+| `PedSetInCarCB` | 4370, 4415, 4429, 4433, 4459, 4606, 4608 | 7 | (b) | none; all seat/entry uses cover partners |
+| `AddWeaponModel` | 4664 | 1 | (b) | none |
+| `RemoveWeaponModel` | 4695 | 1 | (b) | none |
+| `SetCurrentWeapon` | 4802 | 1 | (a)/(b) mixed | `IsPlayer()` updates every player; the `FindPlayerPed()` guard is the stock early-init null check, listed under non-`IsPlayer` reads below. No action. |
+| `RemoveWeaponWhenEnteringVehicle` | 4886, 4892 | 2 | (b) | none |
+| `ReplaceWeaponWhenExitingVehicle` | 4907 | 1 | (b) | none |
+| `PreRender` | 4930, 5007 | 2 | (b) | none |
+| `Render` | 5158, 5175 | 2 | (b) | none |
+| `Idle` | 5269 | 1 | (b) | none |
+| `SetFall` | 5304, 5328 | 2 | (b) | none |
+| `Fall` | 5369, 5405 | 2 | (b) | none |
+| `SetLanding` | 5497 | 1 | (b) | none |
+| `SetGetUp` | 5544 | 1 | (b) | none; partner takes the `IsPlayer()` branch, not pad 0 |
+| `SetWanderPath` | 6175 | 1 | (b) | none |
+| `SetEvasiveStep` | 6942, 6960 | 2 | (b) | none |
+| `SetEvasiveDive` | 7025, 7041, 7099, 7124 | 4 | (b) | none |
+| `SetDie` | 7192 | 1 | (b) | none |
+| `AnswerMobile` | 7511 | 1 | comment | `// bool unused = IsPlayer();` — not code |
+| `SeekCar` | 7619, 7621, 7624, 7706, 7716 | 5 | (b) | none; seat rules identical for partners |
+| `FlagToDestroyWhenNextProcessed` | 9016 | 1 | (b) | none |
+| `FinishLaunchCB` | 9370, 9409 | 2 | (b) | none; jump launch/party separation for any player |
+| `SetRadioStation` | 9509 | 1 | (b) | none |
+| `WarpPedIntoCar` | 9555 | 1 | (b) | none |
+| `AttachPedToEntity` | 9628, 9634, 9646 | 3 | (b) | none; mission attach uses any player |
+| `PositionAttachedPed` | 9698 | 1 | (b) | none |
+| `Undress` | 9755 | 1 | (b) | none; model change covers any player |
+
+#### Non-`IsPlayer` player reads in `src/peds/Ped.cpp`
+
+| Site | Class | Why / action |
+|---|---|---|
+| `CalculateNewVelocity` 1510 `FindPlayerPed() == this` | (a) | Non-reticle fallback; Standard co-op takes `CCoop::UsesReticleAim()` first. Stock player-1 mouse camera path only. No action. |
+| `ProcessControl` 2876 `CPad::GetPad(0)` | (a) | Inside `#ifdef CAR_AIRBREAK`, never defined; dead code. No action. |
+| `ProcessControl` 2993 `SetLeader(FindPlayerPed())` | (a) | `FANNYMAGNET` keyboard/debug cheat, not exposed on Wii (COOP-REVIEW REVC-56). No action. |
+| `PedSetOutCarCB` 4203-4208 `Players[PlayerInFocus]` (6 lines) | (a) | `PlayerInFocus` is left at player 1 by co-op; this is the shared hooker/wallet slot, and the hooker's own `CivilianPed` logic checks `pDriver->IsPlayer()`, so a partner-driven car works. No action. |
+| `PedSetInCarCB` 4404 `farePlayer` fallback | (b) | Already party-wide: REVC-53 finds the first present player in the bus; fallback is only the impossible no-ped case. No action. |
+| `PedSetInCarCB` 4416-4419 `Players[PlayerInFocus]` (4 lines) | (a) | Same shared hooker slot as above; `PlayerInFocus == 0`. No action. |
+| `PedSetInCarCB` 4509 `ped != FindPlayerPed()` | (a) | Inside `CharCreatedBy == RANDOM_CHAR`; partners are `MISSION_CHAR` (`Coop.cpp:1468`), so they never enter it. No action. |
+| `SetCurrentWeapon` 4802 `FindPlayerPed() && IsPlayer()` | (a) | Null guard for early initialisation; the `IsPlayer()` branch updates every player. Co-op `SessionBlocker` rejects a nil lead, so no partner runs without player 1. No action. |
+| `PreRender` 5114 `FindPlayerSpeed()` | (a) | Cosmetic rain-splash suppression for every ped near the shared camera, using the stock player-1 speed. No gameplay or party identity. No action. |
+| `SetGetUp` 5546 `CPad::GetPad(0)` | (a) | Only the `!IsPlayer()` branch; partners take the `if (IsPlayer())` branch at 5544. No action. |
+| `SetEvasiveDive` 7125 `FindPlayerPed()->m_pWanted` | (a) | Law reads player 1; `ShareWantedLevel` mirrors a partner's rise to the party. No action. |
+| `IsPlayer` 7821, 7824 `PEDTYPE_PLAYER1` | (b) | 7821 is `#if 0`; 7824 is the actual party-wide predicate (`PLAYER1 || PLAYER2 || PLAYER3 || PLAYER4`). Verified. No action. |
+| `Wait` 8902 `FindPlayerVehicleApproaching` | (b) | Already party-wide: REVC-53 helper scans all four `CWorld::Players`. No action. |
+| `DeleteSunbatheIdleAnimCB` 8976 `FindPlayerPed()` fallback | (b) | Already party-wide: `NearestPlayerPed` scans all four; fallback only if no players. No action. |
+| `Solicit` 9098 `Players[PlayerInFocus].m_nMoney` | (a) | Shared wallet, `PlayerInFocus == 0`. No action. |
+| `FinishLaunchCB` 9392 `ped == FindPlayerPed()` | (a) | Non-reticle fallback; Standard co-op uses `IsFacingAim` for every player. No action. |
+| `Undress` 9751 `this == FindPlayerPed()` | (a) | Scripted change-of-clothes during missions/cutscenes; co-op is suspended there (`SessionBlocker`). No action. |
+
+#### `IsPlayer()` sites in `src/peds/PedAI.cpp` (71 lines)
+
+Every row is **(b)**, action **none**, unless noted: the self/target/driver
+checks already cover `PEDTYPE_PLAYER2..4`; the pad reads inside these paths
+were fixed in REVC-53.  The three new lines 73/76/79 are in the new
+`PartyAttackPlayerSlot` helper added by REVC-61.
+
+| Function | Lines | Count | Class | Action |
+|---|---|---|---|---|
+| `PartyAttackPlayerSlot` (new) | 73, 76, 79 | 3 | (b) | Added by REVC-61 to find any player slot, driver or passenger; feeds `PartyThreatIgnored` |
+| `SetObjective` | 192, 380, 397 | 3 | (b) | none; driver pad fallback is 0 only for non-player drivers |
+| `ClearObjective` | 619 | 1 | (b) | none |
+| `UpdateFromLeader` | 713, 734 | 2 | (b) | none; leader includes partners |
+| `ProcessObjective` | 953, 1156, 1282, 1321, 1600, 1801, 1908, 1910, 2062, 2076 | 10 | (b) | none; REVC-53 own move speed/leave-car/enter-car/AnyPlayerWantsCar verified |
+| `ReactToPointGun` | 2209, 2216, 2244, 2255, 2273 | 5 | (b) | none; the leader early-out is fixed below |
+| `ReactToAttack` | 2296, 2303 | 2 | (b) | none; the leader guard is fixed below |
+| `PedAnimAlignCB` | 2508 | 1 | (b) | none; REVC-53 bike-drag any player verified |
+| `PedAnimDoorOpenCB` | 2655, 2667, 2770 | 3 | (b) | none; seat player's own pad fixed REVC-53 |
+| `PedAnimPullPedOutCB` | 2854 | 1 | (b) | none; own pad fixed REVC-53 |
+| `PedAnimGetInCB` | 2921, 2934, 2935, 2987, 3003, 3014 | 6 | (b) | none; REVC-53 quick jump-in uses entering player's own pad |
+| `PedAnimDoorCloseCB` | 3113 | 1 | (b) | none |
+| `PedAnimStepOutCarCB` | 3276 | 1 | (b) | none; REVC-53 own pad |
+| `SetCarJack` | 3752 | 1 | (b) | none |
+| `SetBeingDraggedFromCar` | 3827 | 1 | (b) | none |
+| `SetExitCar` | 4199, 4208, 4213, 4320, 4394, 4417, 4574 | 7 | (b) | none; own pads via `GetPadFromPlayer` |
+| `ExitCar` | 4646 | 1 | (b) | none |
+| `GetNearestDoor` | 4766, 4767 | 2 | (b) | none |
+| `PedSetQuickDraggedOutCarPositionCB` | 5135, 5147 | 2 | (b) | none |
+| `PedSetDraggedOutCarPositionCB` | 5224, 5240, 5252 | 3 | (b) | none |
+| `SetEnterTrain` | 5379 | 1 | (b) | none |
+| `RegisterThreatWithGangPeds` | 5514, 5526 | 2 | (b) | none here; the player-attacker early-out is fixed below |
+| `Duck` | 5996 | 1 | (b) | none |
+| `KillCharOnFootArmed` | 6476, 6499, 6512, 6531, 6532, 6596 | 6 | (b) | none; own target pad fixed REVC-53; wanted reads are player 1 by design |
+| `KillCharOnFootMelee` | 6753, 6814, 6847, 6848, 6887 | 5 | (b) | none; own target pad fixed REVC-53; wanted reads are player 1 by design |
+
+#### Non-`IsPlayer` player reads in `src/peds/PedAI.cpp`
+
+| Site | Class | Why / action |
+|---|---|---|
+| `SetObjective` 399 `CPad::GetPad(0)` | (a) | Only when `m_carInObjective->pDriver` is not a player; a player driver gets their own pad (REVC-53). No action. |
+| `ProcessObjective` 954, 968 `FindPlayerPed()->m_pWanted` | (a) | Cop chasing any player reads the shared wanted level; law reads player 1. No action. |
+| `ProcessObjective` 1932 `FindPlayerVehicle()` (`bHeldHostageInCar`) | (a) | Only under `CTheScripts::IsPlayerOnAMission()`; co-op is suspended during missions. No action. |
+| `ReactToPointGun` 2195 (old) `FindPlayerPed() == m_leader` | (b) | **Fixed (REVC-61):** now `PartyLeaderIsPlayer(CCoop::GetPlayerIndex(m_leader))` at line 2222. |
+| `ReactToAttack` 2295 (old) `FindPlayerPed() != m_leader` | (b) | **Fixed (REVC-61):** now any player leader at line 2322. |
+| `PedAnimDoorOpenCB` 2670 `FindPlayerPed()->SetWantedLevelNoDrop(1)` | (a) | Shared wanted level; a rise on player 1 is mirrored to the party by `ShareWantedLevel`. No action. |
+| `PedAnimGetInCB` 3015 `FindPlayerPed()->SetWantedLevelNoDrop(1)` | (a) | Same shared wanted rule. No action. |
+| `RegisterThreatWithGangPeds` 5468-5470 (old) `FindPlayerPed()`/`FindPlayerVehicle()` | (c) | **Fixed (REVC-61):** replaced by `PartyAttackPlayerSlot` + `PartyThreatIgnored` at lines 5495-5504. |
+| `KillCharOnFootArmed` 6500, 6513, 6730 `FindPlayerPed()->m_pWanted` | (a) | Target `IsPlayer()` includes partners; the ignored/cops flags are player 1's shared law state. No action. |
+| `KillCharOnFootMelee` 6782, 6795 `FindPlayerPed()->m_pWanted` | (a) | Same. No action. |
+
+#### Garage and seat-entry paths
+
+| Site | Class | Action |
+|---|---|---|
+| `CGarage::PedInCarToWorkOn` (`Garages.cpp:1466`) | (b) | **Fixed (REVC-61):** returned the first player in the car regardless of seat; now driver first via `GarageWorkingPlayerSlot` (`GarageParty.h`).  This fixes the frozen pad, `m_pBombRigger`, `CenterCarInGarage` exception and `WhichPlayersCar` log for partner-driven cars with player 1 aboard. |
+| `CGarage::CarAtTheDoor` (`Garages.cpp:1624`) | (c) | **Fixed (REVC-61):** returned player 1's vehicle whenever player 1 was in one, even across the map; now the nearest party vehicle via `GarageNearestVehicleSlot`, so the partner's car at the collector's door is seen. |
+| Collector garage distance (`Garages.cpp:962-975`) | (b) | **Fixed (REVC-61):** close test now uses `GaragePartyWithin` over all present players (40 m), not `FindPlayerCoors()` of player 1. |
+| Collector garage controls (`Garages.cpp:992-1012`) | (b) | **Fixed (REVC-61):** freeze/release every present player's own pad (`SetPartyControlsDisabledForGarage`), not `CPad::GetPad(0)`. |
+| Hideout garage `GS_OPENED` (`Garages.cpp:1224-1255`) | (c) | **Fixed (REVC-61):** close/full/force-close tests now use party members and nearest party vehicle (`GaragePartyWithin`, `GarageNearestVehicleSlot`). |
+| Hideout garage `GS_FULLYCLOSED` (`Garages.cpp:1266-1302`) | (c) | **Fixed (REVC-61):** door opens for any present player near the garage (on foot 2.8 m, in vehicle 10 m), and the full-garage message uses the nearest party vehicle at the door, not player 1's. |
+| Rotating garage door collision (`Garages.cpp:552-557`) | (b) | **Fixed (REVC-61):** every present player's door/standing state is checked via `GaragePlayerClearsDoor` / `GaragePartyClearsDoor`, not only player 1's. |
+| `CGarage::IsPlayerOutsideGarage` / `IsPlayerEntirelyInsideGarage` | (c) | Already fixed REVC-52 via `GaragePartyOutside` / `GaragePartyInside`; re-verified. No action. |
+| `CGarage::CarToWorkOn` | (b) | Already fixed REVC-52: chooses a party car inside the garage, player 1 first; re-verified. No action beyond `PedInCarToWorkOn` driver selection. |
+| Respray / bomb shop freeze, release and money/wanted (`Garages.cpp:576-625`, `755-786`) | (a)/(b) | Controls: driver pad fixed REVC-52, now the correct driver via `PedInCarToWorkOn`, and release loops over every present player. Wallet/wanted: player 1 by design (shared wallet, law reads player 1). |
+| `CGarage::CenterCarInGarage` (`Garages.cpp:2495-2501`) | (b) | Already fixed REVC-52 to except working car/driver; with `PedInCarToWorkOn` fixed it now excepts the actual driver when player 1 rides as passenger. |
+| `AnyPlayerInThisVehicle`, `ThrowCarsNearDoorOutOfGarage`, `StoreAndRemoveCarsForThisHideout` | (c) | Already party-wide (6df35296); re-verified. `CancelPlayerEnteringCars` stays player 1 but is guarded by `AnyPlayerInThisVehicle` for every party member. No action. |
+| `CGarage::Update` camera (`Garages.cpp:407-420`) | (a) | Player 1's camera by design; cosmetic. No action. |
+| Mission/script/hideout-script/keepcar garages (`GARAGE_MISSION*`, `GARAGE_FOR_SCRIPT_*`, `GARAGE_KEEPS_OPENING_FOR_SPECIFIC_CAR`, `GARAGE_MISSION_KEEPCAR`) | (a) | Mission/script content; co-op is suspended during missions (`SessionBlocker`). Left on player 1 as before. |
+| `CGarages::GivePlayerDetonator` (`Garages.cpp:2351`) | (a) | Detonator is player 1's; the party's bomb money/detonator stay player 1's by the REVC-52 design. No action. |
+| `PedSetInCarCB`, `PedSetOutCarCB`, `SeekCar` (`Ped.cpp:4354-4618`, `7538-7741`) | (b) | Re-audited; every branch that matters to players uses `IsPlayer()` (true for PLAYER1..4), own pad (`GetPadFromPlayer`), and the REVC-53 bus-fare / player-seek rules. No remaining player-1 assumption found. |
+| `PedAnimDoorOpenCB`, `PedAnimPullPedOutCB`, `PedAnimGetInCB`, `PedAnimDoorCloseCB`, `PedAnimStepOutCarCB`, `PedAnimAlignCB`, `SetEnterCar`, `SetExitCar`, `ExitCar`, `SetCarJack`, `SetBeingDraggedFromCar`, `WarpPedIntoCar` | (b) | Re-audited; own pads fixed REVC-53, all player branches use `IsPlayer()`/`IsAnyPlayerPed`, no remaining `FindPlayerPed()`/`Pads[0]` seat assumption found. |
+
+### The pure rule module and host test
+
+`src/core/PartyPed.h`:
+
+- `PartyLeaderIsPlayer(int leaderSlot)` — slots 0..3 are human players; -1/out-of-range are no leader or an NPC.
+- `PartyThreatIgnored(bool missionChar, bool playerFriend, bool gang7, int attackerPlayerSlot, bool attackerIsPlayerPed, bool attackerIsLeader)` — the party-wide replacement for the `RegisterThreatWithGangPeds` early-outs.  Mission friends ignore any player's attack (ped or vehicle); gang7 ignores any player's ped; a leader is still ignored.
+
+`src/core/GarageParty.h` additions:
+
+- `GarageWorkingPlayerSlot(const GaragePartyDriver*, int count)` — driver of the working vehicle first, then the first present rider, else -1.
+- `GarageNearestVehicleSlot(const GaragePartyVehicle*, int count)` — the present player's vehicle nearest the garage, else -1 (ties keep the lower slot; negative distances are ignored).
+- `GaragePartyWithin(const GaragePartyMember*, int count, float onFootRadiusSq, float inCarRadiusSq)` — any present player within the on-foot or in-car radius (inclusive; negative radii/distances ignored).
+- `GaragePlayerClearsDoor(...)` / `GaragePartyClearsDoor(...)` — whether a player/door needs the rotating door non-solid.
+
+`tests/wii_party_ped_test.cpp` covers all of the above including 0/negative/out-of-range slots, absent players, player 1 not present, `count` clamping at 4, boundary equality, tie-breaking and fallbacks.
+
+Host build and run:
+
+```
+C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I src/core tests/wii_party_ped_test.cpp -o wii_party_ped_test
+./wii_party_ped_test
+```
+
+Before the fix, compiling the same test against temporary copies of the headers with the old player-1-only / first-rider rules gave:
+
+```
+FAIL: leader slot range: slot 1 is player 2
+FAIL: leader slot range: slot 2 is player 3
+FAIL: leader slot range: slot 3 is player 4
+FAIL: threat from partner ped: mission friend ignores a partner's attack
+FAIL: threat from partner ped: gang7 ignores a partner's attack
+FAIL: threat from partner ped: mission friend ignores a partner's vehicle attack
+FAIL: threat from partner ped: mission friend gang7 ignores player 3's attack
+FAIL: threat non-player: mission friend ignores player 4's ped attack
+FAIL: garage working player: partner 2 driving with player 1 passenger picks the driver
+FAIL: garage working player: player 3 driving with player 1 and player 4 passengers
+FAIL: garage nearest vehicle: partner 2's nearer car beats player 1's far car
+FAIL: garage nearest vehicle: partner at the door wins over player 1 across the map
+FAIL: garage nearest vehicle: strictly nearer slot wins over an equal-distance lower slot
+FAIL: garage nearest vehicle: negative distance is ignored, zero distance is valid
+FAIL: garage party within: player 1 absent, partner 2 near
+FAIL: garage party within: valid partner distance still matches
+FAIL: garage party door clearance: partner 2 under the door clears it
+FAIL: garage party door clearance: player 3 under the door clears it
+FAIL: garage party door clearance: player 1 absent, partner 2 under the door clears it
+party ped tests: 19 failure(s)
+```
+
+After the fix:
+
+```
+party ped tests: all passed
+exit=0
+```
+
+### All host tests (16: the 15 existing plus the new one)
+
+Command: `C:/devkitPro/msys2/usr/bin/g++.exe -std=c++17 -Wall -Wextra -I src/core tests/wii_*_test.cpp` with `-I src/wii-port` for `wii_memguard_test` and `-I tests/speaker_stub -I src/wii-port -g` for `wii_speaker_test`, then each executable run directly.  Exact output (`count 16`):
+
+```
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_memguard_test : exit=0 :
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_party_ped_test : exit=0 : party ped tests: all passed
+wii_party_source_test : exit=0 : party source tests: all passed
+wii_pedtype_test : exit=0 : pedtype tests: all passed
+wii_pitch_spot_test : exit=0 :
+wii_rc_result_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_speaker_test : exit=0 : scenario clip_lifecycle         checks=18 failures=0 | scenario warmup_pending_plays   checks=5 failures=0 | scenario priority               checks=5 failures=0 | scenario warmup_timeout         checks=4 failures=0 | scenario call_basic             checks=17 failures=0 | scenario call_resampling        checks=12 failures=0 | scenario call_waits_for_ring    checks=7 failures=0 | scenario call_consecutive       checks=7 failures=0 | scenario ownership              checks=11 failures=0 | scenario channel_switch         checks=6 failures=0 | scenario state_loss_recovery    checks=7 failures=0 | scenario pending_age            checks=5 failures=0 | scenario protocol_constants     checks=20 failures=0 | scenario warmup_deadline        checks=5 failures=0 | scenario powerdown_and_abort    checks=14 failures=0 | scenario call_guards            checks=28 failures=0 | scenario call_encoding          checks=9 failures=0 | scenario call_buffers           checks=13 failures=0 | scenario wake_and_modes         checks=6 failures=0 | scenario partner_handoff        checks=3 failures=0 | scenario priority_refresh       checks=4 failures=0 | scenario pending_age_bounds     checks=6 failures=0 | scenario state_loss_pending     checks=6 failures=0 | scenario linger_after_stream    checks=9 failures=0 | wii_speaker: 227 checks, 0 failures - all tests passed
+wii_venue_search_test : exit=0 :
+```
+
+### Release identity at REVC-61
+
+Built from code commit `ee953f3a` with `cmake --build build-wii-release --target reVC -j4` (configured `REVC_WII_MEMSET_GUARD=OFF`), run from the MSYS shell because the cache was created there.  Exact `revc44-release-gate.py` output:
+
+```
+file build-wii-release/src/reVC.elf bytes 37469284
+raw sha256 bfa4749a1e28ae729bf9291d7496c5843e3b8d1ebc5c5d5cef456847a2e8e080
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4681300 memsz=4681300 flags=5
+PT_LOAD[2] off=4697440 vaddr=0x8047ad60 filesz=762064 memsz=762064 flags=6
+PT_LOAD[3] off=20016 vaddr=0x80534e30 filesz=0 memsz=3949248 flags=6
+loadable bytes 5443364
+raw loadable sha256 48712adddac544dc41edcc71702d9ec3267644eda0c6f708d674d7bae70cbd2f
+stamp 'Dec 25 2026 01:45:19 UTC' git sha 'ee953f3ac0a48e5719ec278261e0bfae885279ed'
+normalizing stamp: 1 occurrence(s) of 'Dec 25 2026 01:45:19 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of 'ee953f3ac0a48e5719ec278261e0bfae885279ed' -> NUL bytes
+normalized loadable sha256 0f8df9d0217ca6f6e60f704cdc5030b9057dbfa31ec851f3ac3a79c90d1d3394
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+ELF MD5 `AFC44B1E7077D892BE5A3A2CD629DA38`.  Converted DOL `build-wii-release/src/reVC.dol`: 5,443,664 bytes, MD5 `F7DF3455B065938B3904F256D2F92666`, SHA256 `b89924b4f217918e3eb9b96b201407b66d2243389486fa9ec731ffa0a5119902`.
+
+Baseline before this change was ELF 37,456,300 bytes MD5 `BE3B3A2EB7D34B691266EF8CCFC794A9`, DOL 5,441,680 bytes MD5 `CBF2A716B5B24864487C0FAB6E74F419`.  New ELF is +12,984 bytes, new DOL is +1,984 bytes.
+
+### Hidden muted Dolphin evidence
+
+Runner: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\sherv\AppData\Local\Temp\opencode\revc56-run.ps1 -Name 'revc61-garage-passenger' -MaxSeconds 420 -Elf 'C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf'` (with the SD image's `input-script.txt` set to a 1,088-byte script: partner 2 enters the driver seat, player 1 the right-front passenger seat, then partner 2's car is warped into the Ocean Beach Pay'n'Spray).
+
+Log: `C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc61-garage-passenger.log`
+
+```
+50:12:859 Core\Boot\Boot.cpp:546 N[BOOT]: Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+50:13:279 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: build wii libogc gcc 15.2.0
+50:13:878 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 4 player(s), 400 s of free roam, then quit
+50:17:249 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: base set
+50:17:288 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: session on
+50:19:587 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+50:19:588 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 3 in
+50:19:590 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 4 in
+50:32:965 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 5 (player 2) warp to -2.5 -1257.4 at t=22001
+50:33:102 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray on player 2's car
+50:33:102 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: respray froze player 2's controls
+50:35:804 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: garage released controls
+53:34:767 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 400 s played, quitting
+53:34:958 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+53:35:693 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Runner result: `name=revc61-garage-passenger killed=False exitCode=0 elapsed=218s`.  Fault markers: `Invalid read` 0, `Invalid write` 0, `VK_ERROR_DEVICE_LOST` 0, `HLE_OS.cpp.*PANIC` 0, `CoreTiming.*assert` 0.
+
+A second smoke run used `input-script-coop-cheats.txt` (the existing co-op cheat script) and the same autotest:
+
+Log: `C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-revc61-coop-cheats.log`
+
+```
+55:24:997 Core\Boot\Boot.cpp:546 N[BOOT]: Booting from executable: C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+55:25:425 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: build wii libogc gcc 15.2.0
+55:26:041 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 4 player(s), 400 s of free roam, then quit
+55:29:314 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: base set
+55:29:347 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: session on
+55:31:516 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+55:31:518 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 3 in
+55:31:520 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 4 in
+55:39:487 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 1) hurt 40 -> health=60 armour=0 at t=12010
+55:39:487 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) hurt 40 -> health=60 armour=0 at t=12010
+55:40:844 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: health cheat healed=0xf health=100,100,100,100
+55:43:490 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: armour cheat armoured=0xf armour=100,100,100,100
+00:34:370 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 400 s played, quitting
+00:34:408 Core\IOS\ES\ES.cpp:571 I[IOS_ES]: ES: Close
+00:35:146 Core\Core.cpp:521 I[CONSOLE]: Stop		---- Shutdown complete ----
+```
+
+Runner result: `name=revc61-coop-cheats killed=False exitCode=0 elapsed=321.8s`.  Fault markers: `Invalid read` 0, `Invalid write` 0, `VK_ERROR_DEVICE_LOST` 0, `HLE_OS.cpp.*PANIC` 0, `CoreTiming.*assert` 0.
+
+After each run the SD image was restored and verified with `python C:\Users\sherv\AppData\Local\Temp\opencode\revc58-check-sd.py`; exact output:
+
+```
+autotest.txt 5 ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1
+input-script.txt 1088 37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49
+```
+
+### Not covered by REVC-61
+
+- Replay playback of a recorded partner (partners are not recorded; co-op suspends during replay via `SessionBlocker`).
+- Hardware-only checks: Wii frame cost, librw async-present/skin-ring changes, Wii Remote speaker behaviour, and VRes/remote reconnect behaviour.
+- `PedFight.cpp`'s remaining `FindPlayerPed()`/`PlayerInFocus` sites were outside this unit; the seat-entry and combat callbacks named in the brief were checked, and the remaining ones are shared wanted/stat/player-1 camera reads or the REVC-53 pad fix (`PedFight.cpp:3493-3494`).
+- Mission/script garages and scripted change-of-clothes (`Undress`) remain player-1-only because co-op is suspended in missions/cutscenes (`CCoop::SessionBlocker`).
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
