@@ -3,7 +3,20 @@
 #include "General.h"
 #include "FileMgr.h"
 #include "PedType.h"
+#include "PedTypeMask.h"
 #include "SaveBuf.h"
+#ifdef NINTENDO_WII
+#include "WiiTrace.h"
+#endif
+
+// Co-op (REVC-55): the ped-type relationships come from
+// DATA/PED.DAT and decide who avoids and who fears the party.  On the Wii
+// port debug() is compiled out, so the running table goes to the log instead.
+#ifdef NINTENDO_WII
+#define PEDTYPE_LOG(...) WiiTraceReport(__VA_ARGS__)
+#else
+#define PEDTYPE_LOG(...) debug(__VA_ARGS__)
+#endif
 
 CPedType *CPedType::ms_apPedType[NUM_PEDTYPES];
 CPedStats *CPedStats::ms_apPedStats[NUM_PEDSTATS];
@@ -27,7 +40,68 @@ CPedType::Initialise(void)
 	}
 	debug("Loading ped data...\n");
 	LoadPedData();
+	// Co-op (REVC-55): the shipped Vice City PED.DAT already names
+	// PLAYER1..4 (and CIVMALE/CIVFEMALE Avoid lists all four), but the
+	// original data format only ever wrote PLAYER1.  If a line for a partner
+	// is missing, the default above leaves that type on PED_FLAG_PLAYER1 and
+	// its flag in no mask: nothing avoids it and no Threat list can match it.
+	// Give a missing partner its own flag (and player 1's speeds), and widen
+	// every mask that names PLAYER1 to name it too.  With the shipped file
+	// nothing is missing and every mask is left exactly as read.
+	uint32 playerFlags[4];
+	for(int i = 0; i < 4; i++)
+		playerFlags[i] = ms_apPedType[PEDTYPE_PLAYER1 + i]->m_flag;
+	const uint32 missingPlayers = PedTypeMissingPlayerFlags(playerFlags);
+	if(missingPlayers != 0){
+		for(int i = 1; i < 4; i++){
+			if(!(missingPlayers & PedTypePlayerFlag(i)))
+				continue;
+			CPedType *missingType = ms_apPedType[PEDTYPE_PLAYER1 + i];
+			missingType->m_flag = PedTypePlayerFlag(i);
+			missingType->unknown1 = ms_apPedType[PEDTYPE_PLAYER1]->unknown1;
+			missingType->unknown2 = ms_apPedType[PEDTYPE_PLAYER1]->unknown2;
+			missingType->unknown3 = ms_apPedType[PEDTYPE_PLAYER1]->unknown3;
+			missingType->unknown4 = ms_apPedType[PEDTYPE_PLAYER1]->unknown4;
+			missingType->unknown5 = ms_apPedType[PEDTYPE_PLAYER1]->unknown5;
+		}
+		for(int i = 0; i < NUM_PEDTYPES; i++){
+			ms_apPedType[i]->m_threats = PedTypeWidenPlayerMask(ms_apPedType[i]->m_threats, missingPlayers);
+			ms_apPedType[i]->m_avoid = PedTypeWidenPlayerMask(ms_apPedType[i]->m_avoid, missingPlayers);
+		}
+	}
+	LogPlayerRelationships();
 	debug("CPedType ready\n");
+}
+
+void
+CPedType::LogPlayerRelationships(void)
+{
+	for(int i = PEDTYPE_PLAYER1; i <= PEDTYPE_PLAYER4; i++){
+		PEDTYPE_LOG("WII coop: pedtype PLAYER%d flag=0x%08x threats=0x%08x avoid=0x%08x\n",
+		            i + 1, ms_apPedType[i]->m_flag, ms_apPedType[i]->m_threats,
+		            ms_apPedType[i]->m_avoid);
+	}
+	PEDTYPE_LOG("WII coop: pedtype CIVMALE flag=0x%08x threats=0x%08x avoid=0x%08x\n",
+	            ms_apPedType[PEDTYPE_CIVMALE]->m_flag,
+	            ms_apPedType[PEDTYPE_CIVMALE]->m_threats,
+	            ms_apPedType[PEDTYPE_CIVMALE]->m_avoid);
+	PEDTYPE_LOG("WII coop: pedtype CIVFEMALE flag=0x%08x threats=0x%08x avoid=0x%08x\n",
+	            ms_apPedType[PEDTYPE_CIVFEMALE]->m_flag,
+	            ms_apPedType[PEDTYPE_CIVFEMALE]->m_threats,
+	            ms_apPedType[PEDTYPE_CIVFEMALE]->m_avoid);
+	PEDTYPE_LOG("WII coop: pedtype COP flag=0x%08x threats=0x%08x avoid=0x%08x\n",
+	            ms_apPedType[PEDTYPE_COP]->m_flag,
+	            ms_apPedType[PEDTYPE_COP]->m_threats,
+	            ms_apPedType[PEDTYPE_COP]->m_avoid);
+	PEDTYPE_LOG("WII coop: pedtype GANG1 flag=0x%08x threats=0x%08x avoid=0x%08x\n",
+	            ms_apPedType[PEDTYPE_GANG1]->m_flag,
+	            ms_apPedType[PEDTYPE_GANG1]->m_threats,
+	            ms_apPedType[PEDTYPE_GANG1]->m_avoid);
+	uint32 playerFlags[4];
+	for(int i = 0; i < 4; i++)
+		playerFlags[i] = ms_apPedType[PEDTYPE_PLAYER1 + i]->m_flag;
+	PEDTYPE_LOG("WII coop: pedtype missing players=0x%08x\n",
+	            PedTypeMissingPlayerFlags(playerFlags));
 }
 
 void

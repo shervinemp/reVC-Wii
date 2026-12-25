@@ -15,6 +15,7 @@
 #include "Pad.h"
 #include "PedIK.h"
 #include "PedPlacement.h"
+#include "PedType.h"
 #include "Phones.h"
 #include "PlayerPed.h"
 #include "WiiPointerAim.h"
@@ -1412,6 +1413,11 @@ SpawnPartner(CPlayerPed *lead, int player)
 	// LoadPedPool would hand a second one to CWorld::Players[0].  It still
 	// answers true to IsPlayer(), which is what the rest of the engine asks.
 	partner->m_nPedType = PEDTYPE_PLAYER2 + (player - 1);
+	// REVC-55: CPlayerPed's constructor ran as PEDTYPE_PLAYER1 and cached that
+	// type's Threat mask in m_fearFlags (Ped.cpp:371).  Refresh it from the
+	// partner's own type now that the type is set -- 0 for PLAYER2..4 in the
+	// shipped PED.DAT, but a data file that gives them a threat mask is seen.
+	partner->m_fearFlags = CPedType::GetThreats(partner->m_nPedType);
 	// What COMMAND_CREATE_PLAYER does for player 1, and what protects them: a
 	// RANDOM_CHAR is fair game for CPopulation::RemovePedsIfThePoolGetsFull, and
 	// a vehicle with only RANDOM_CHARs aboard is one the engine may delete.

@@ -2409,7 +2409,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS };
 
 struct ScriptedStep
 {
@@ -2910,6 +2910,7 @@ loadInputScript(void)
 		unsigned int moneyAmount = 0;
 		int downFields = 0;
 		int arrestFields = 0;
+		int attacksFields = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2944,8 +2945,11 @@ loadInputScript(void)
 				moneyFields = std::sscanf(line, "money %u %u", &start, &moneyAmount);
 				if(moneyFields < 2){
 					downFields = std::sscanf(line, "down %u %d", &start, &player);
-					if(downFields < 2)
+					if(downFields < 2){
 						arrestFields = std::sscanf(line, "arrest %u %d", &start, &player);
+						if(arrestFields < 2)
+							attacksFields = std::sscanf(line, "attacks %u", &start);
+					}
 				}
 			}
 		}
@@ -3043,6 +3047,9 @@ loadInputScript(void)
 			step.kind = SCRIPT_ARREST;
 			step.start = start;
 			step.player = player;
+		}else if(attacksFields == 1){
+			step.kind = SCRIPT_ATTACKS;
+			step.start = start;
 		}else{
 			const int fields = std::sscanf(line, "%u %u %d %127s %d %d",
 			                               &start, &duration, &player, buttons, &stickX, &stickY);
@@ -3232,6 +3239,13 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 					ped->SetPedState(PED_ARRESTED);
 				SYS_Report("WII input: step %d (player %d) arrested at t=%u\n",
 				           i, step.player, t);
+			}
+			break;
+		case SCRIPT_ATTACKS:
+			if(!step.applied){
+				step.applied = true;
+				EverybodyAttacksPlayerCheat();
+				SYS_Report("WII input: step %d attacks at t=%u\n", i, t);
 			}
 			break;
 		}

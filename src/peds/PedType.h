@@ -78,6 +78,7 @@ public:
 	static void Initialise(void);
 	static void Shutdown(void);
 	static void LoadPedData(void);
+	static void LogPlayerRelationships(void);
 	static ePedType FindPedType(char *type);
 	static uint32 FindPedFlag(char *type);
 	static void Save(uint8 *buf, uint32 *size);

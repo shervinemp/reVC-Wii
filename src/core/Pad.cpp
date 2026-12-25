@@ -47,9 +47,12 @@
 #include "libpad.h"
 #endif
 
+#include "PedTypeMask.h"
+
 #ifdef NINTENDO_WII
 #include "Coop.h"
 #include "WiiPad.h"
+#include "WiiTrace.h"
 #endif
 
 CPad Pads[MAX_PADS];
@@ -495,7 +498,7 @@ void MayhemCheat()
 {
 	CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
 	for (int i = PEDTYPE_CIVMALE; i < PEDTYPE_SPECIAL; i++)
-		CPedType::SetThreats(i, PED_FLAG_PLAYER1 | PED_FLAG_PLAYER2 | PED_FLAG_PLAYER3 | PED_FLAG_PLAYER4 |
+		CPedType::SetThreats(i, PedTypeAllPlayerFlags() |
 			PED_FLAG_CIVMALE | PED_FLAG_CIVFEMALE | PED_FLAG_COP | PED_FLAG_GANG1 |
 			PED_FLAG_GANG2 | PED_FLAG_GANG3 | PED_FLAG_GANG4 | PED_FLAG_GANG5 |
 			PED_FLAG_GANG6 | PED_FLAG_GANG7 | PED_FLAG_GANG8 | PED_FLAG_GANG9 |
@@ -508,10 +511,22 @@ void EverybodyAttacksPlayerCheat()
 {
 	CHud::SetHelpMessage(TheText.Get("CHEAT1"), true);
 	for (int i = PEDTYPE_CIVMALE; i < PEDTYPE_SPECIAL; i++)
-		CPedType::AddThreat(i, PED_FLAG_PLAYER1);
+		CPedType::AddThreat(i, PedTypeEverybodyAttacksMask());
 
 	CStats::CheatedCount += 1000;
 	CPad::bHasPlayerCheated = true;
+	// REVC-55: log which player flags the cheat actually put in the ped types'
+	// Threat masks (CIVMALE is the common witness used by the hidden check).
+	CPedType::LogPlayerRelationships();
+#ifdef NINTENDO_WII
+	const uint32 attackThreats = CPedType::GetThreats(PEDTYPE_CIVMALE);
+	WiiTraceReport("WII coop: pedtype everybody attacks players=0x%08x PLAYER2=%d PLAYER3=%d PLAYER4=%d CIVMALE threats=0x%08x\n",
+	                attackThreats & PedTypeAllPlayerFlags(),
+	                (attackThreats & PED_FLAG_PLAYER2) != 0,
+	                (attackThreats & PED_FLAG_PLAYER3) != 0,
+	                (attackThreats & PED_FLAG_PLAYER4) != 0,
+	                attackThreats);
+#endif
 }
 
 void WeaponsForAllCheat()
