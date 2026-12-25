@@ -3031,6 +3031,129 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,438,160 bytes, MD5
 `4F4D396F0E2F81106C30EE037F754EC7`, SHA256
 `FF9F650C3EC1989BFD959036C019978D0A0D4E38F609D3BE7C1E7485DC05CF6A`.
 
+### Party-wide cheats and the REVC-56 source audit
+
+**What was added for the hidden check.**  `src/wii-port/WiiPad.cpp` gained two
+debug-only input-script steps: `hurt <start_ms> <player> <amount>` (enum line
+2417, parser 2964, step setup 3073, dispatch 3285), which lowers that player's
+health (never below 1) and armour and reports the result; and
+`cheat <start_ms> health|armour` (enum 2417, parser 2966, step setup 3077-3086,
+dispatch 3299), which calls `HealthCheat` or `ArmourCheat` once.
+
+`input-script-coop-cheats.txt` (1,088 bytes, SHA256
+`c7373d77c7ae53b5f0a0a94323d1aa86838d3aa3b598dede3d6d5a89c084f5aa`)
+hurts players 1 and 2 by 40 at 12 s, then runs the health cheat at 14 s and the
+armour cheat at 18 s.  `autotest.txt` was `4 030`.  Both SD files were
+restored afterwards and verified: `input-script.txt` 1,088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt` 5 bytes `4 400` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+
+The runner used the private profile `dolphin-profile-revc27` (`[DSP] Backend =
+No Audio Output`, `Muted = True`, `Volume = 0`; `[Interface] ConfirmStop =
+False`), SD image `F:/opencode_tmp/reVC-sd-39.img`, and `Start-Process
+-WindowStyle Hidden`:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc56-run.ps1 -Name before-cheats -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc56-work/reVC-before.elf
+name=before-cheats killed=False exitCode=0 elapsed=32.8s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-before-cheats.log bytes=862290
+
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc56-run.ps1 -Name after-cheats -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+name=after-cheats killed=False exitCode=0 elapsed=51s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-after-cheats.log bytes=859866
+```
+
+**Before** (`dolphin-revc56-before-cheats.log`, HEAD `1be2690f` plus only the
+hurt/cheat steps and the cheat logs, with the pre-fix helper; banner
+`dol 1be2690f6fd5de6f0d8e8f954349e76e516df6d4-dirty   built Dec 24 2026 21:02:21 UTC`,
+raw ELF SHA256
+`251d7561fecfe987f8758eacb429dfca7bd91c8bcba4913ca14705146a1a8648`):
+
+```
+05:30:894 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 1) hurt 40 -> health=60 armour=0 at t=12010
+05:30:894 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) hurt 40 -> health=60 armour=0 at t=12010
+05:32:039 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: health cheat healed=0x1 health=100,60,100,100
+05:32:039 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 cheat health at t=14012
+05:33:948 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: armour cheat armoured=0x1 armour=100,0,0,0
+05:33:948 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 cheat armour at t=18016
+05:37:301 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+```
+
+**After** (`dolphin-revc56-after-cheats.log`, code commit `3b358f7a`; banner
+`dol 3b358f7ad86a814d489529af5339bf68cceee511   built Dec 24 2026 21:33:06 UTC`):
+
+```
+34:47:568 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 1) hurt 40 -> health=60 armour=0 at t=12010
+34:47:568 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) hurt 40 -> health=60 armour=0 at t=12010
+34:49:432 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: health cheat healed=0xf health=100,100,100,100
+34:49:432 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 cheat health at t=14012
+34:53:071 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: armour cheat armoured=0xf armour=100,100,100,100
+34:53:071 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 cheat armour at t=18016
+34:59:478 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+```
+
+Counts: both logs have `Invalid read` 0, `Invalid write` 0, `PANIC` 0,
+`CoreTiming.*assert` 0, `session off` 0 and exit 0.  Before: health cheat
+`healed=0x1` (player 1 only), player 2 left at 60 health / 0 armour; armour
+cheat `armoured=0x1`, player 2 left at 0.  After: `healed=0xf` with everyone at
+100 health and `armoured=0xf` with everyone at 100 armour (players 3 and 4 were
+present in the four-player autotest too).  Before log 8,823 lines, SHA256
+`021476567301b411eb92bb0b41651bc9518eb8606cce072440ccd5561e0b2c60`;
+after log 8,802 lines, SHA256
+`87499a9896af238311f3dcfaae1ebd7dac17332bd5f8ee8bb7cd5ee8c97c9737`.
+
+**Host test.**  `tests/wii_party_source_test.cpp` pins the pure rules in
+`src/core/PartySource.h`.  Against the pre-fix stub it exited 1 with
+`party source tests: 21 failure(s)`; with the fix it prints
+`party source tests: all passed` (exit 0).  All fourteen host tests pass with
+`g++ -std=c++17 -Wall -Wextra` (`-I src/core`, plus `-I src/wii-port` for the
+memguard test): `wii_rc_result_test`, `wii_pitch_spot_test`,
+`wii_memguard_test`, `wii_venue_search_test`, `wii_run_target_test`,
+`wii_shift_chase_test`, `wii_dance_prompt_test`, `wii_arena_clear_test`,
+`wii_garage_party_test`, `wii_party_pad_test`, `wii_death_arrest_test`,
+`wii_arm_gesture_test`, `wii_pedtype_test`, `wii_party_source_test`.
+
+**What was fixed.**  Health/armour/kangaroo cheats now reach every present
+player (and health repairs each present player's vehicle); partner
+`CWorld::Players[]` profile values are copied from player 1; Hunter/Sea
+Sparrow/Sparrow gun auto-aim uses the actual pilot; the bike ram bonus and
+crash sound recognise partner vehicles; timed car bombs credit the driver then
+the rigger and register the culprit reference; script fires keep any player in
+control and tear gas affects partners; the beachball and collision bookkeeping
+recognise every player; the disabled-controls vehicle clears around its real
+driver and the car gear door/force gate is party-wide; an NPC boat reacts to
+any player on board; and the wall-climb cheat applies to any player-driven car.
+The complete 104-file enumeration and the by-design classifications are in
+`COOP-REVIEW.md`, section "REVC-56: the party as the source and target of
+gameplay actions".
+
+**Release identity at REVC-56.**  Built from code commit
+`3b358f7ad86a814d489529af5339bf68cceee511` with
+`REVC_WII_MEMSET_GUARD:BOOL=OFF` (0 `__wrap_` symbols, no "WII memguard"
+string):
+
+```
+file build-wii-release/src/reVC.elf bytes 37451488
+raw sha256 ebd7deed63c1974d35ba5cbb550ca230d040de5e382633f89711780d77165af3
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4679124 memsz=4679124 flags=5
+PT_LOAD[2] off=4695264 vaddr=0x8047a4e0 filesz=761872 memsz=761872 flags=6
+PT_LOAD[3] off=17648 vaddr=0x805344f0 filesz=0 memsz=3948480 flags=6
+loadable bytes 5440996
+raw loadable sha256 4c3f80c73f316f8cfdb247d2cc1abb1b6a3c419b2e6254582e2f7f4206691e56
+stamp 'Dec 24 2026 21:33:06 UTC' git sha '3b358f7ad86a814d489529af5339bf68cceee511'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 21:33:06 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '3b358f7ad86a814d489529af5339bf68cceee511' -> NUL bytes
+normalized loadable sha256 35028d0761a96af5b0e2abb5641435033285249cf09bf3963bc45ee8716a6604
+__wrap_ symbols: 0
+contains "WII memguard": False
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,441,296 bytes, MD5
+`7A75206F005B68B90B988FAC68AB4365`, SHA256
+`4006352FE785E4A0597886D7BF5F8AAE8565888EB25784A625F1A1FD6C6FFC73`.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end

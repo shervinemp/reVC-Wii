@@ -528,6 +528,19 @@ nothing.
   first drives it: health and armour to them, the weapons and the money to
   the shared arsenal and wallet. The AI and the law still read player 1 alone,
   by design: they chase and target the anchor.
+- **Cheats, vehicle sources and profile values (REVC-56).** Every pad can
+  reach the cheat strings (`CPad::DoCheats` loops every pad) and the Wii cheat
+  page, so the health, armour and light-body (`KangarooCheat`) cheats affect
+  every present player, the health cheat repairs each present player's
+  vehicle, and the wall-climb cheat applies to any player-driven vehicle.
+  Each partner's `CWorld::Players[]` entry mirrors player 1's profile values
+  (max health/armour, fireproof, fast reload, infinite sprint, drive-by
+  allowed) while the wallet stays player 1's, so partner pickups and vehicle
+  bonuses use the party's real maxima.  Script fires leave any player in
+  control, tear gas affects partners even though they are `MISSION_CHAR`, the
+  beachball responds to any player on foot, and a timed car bomb is credited
+  to its driver (then its bomb-shop rigger) rather than always player 1.  The
+  AI and the law still read player 1 alone, by design.
 - **Ped types and relationships.** The shipped `DATA/PED.DAT` already defines
   all four player types (`PLAYER1..PLAYER4`, flags `1`, `2`, `4`, `8`), and
   the CIVMALE and CIVFEMALE `Avoid` lines name all four, so pedestrians keep

@@ -2011,16 +2011,488 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,438,160 bytes, MD5
 `4F4D396F0E2F81106C30EE037F754EC7`, SHA256
 `FF9F650C3EC1989BFD959036C019978D0A0D4E38F609D3BE7C1E7485DC05CF6A`.
 
+## REVC-56: the party as the source and target of gameplay actions
+
+The REVC-52 `IsPlayer()` audit and the REVC-53 pad-read audit left the
+remaining implicit player-1 reads to be checked.  This pass enumerated every
+raw occurrence under `src/` of `FindPlayerPed(`, `FindPlayerVehicle(`,
+`FindPlayerCoors(`, `FindPlayerHeading(`, `Players[CWorld::PlayerInFocus]`,
+`Players[0]`, `GetPad(0)` and `Pads[0]`, classified each file, and fixed every
+remaining place in a gameplay system where a partner's action or experience
+wrongly used player 1's state, pad or vehicle.  There is no bare `PlayerPed()`
+function in the tree (only `FindPlayerPed()` and `CCoop::GetPlayerPed()`).
+Single-player is unchanged: every new rule returns the stock answer when only
+slot 0 is present.
+
+### Enumeration (src/, 104 files, 1,687 raw matches)
+
+Counts are raw textual matches, including comments and strings, as in the
+REVC-52 audit.  Column keys: **FPe** `FindPlayerPed(`, **FVe**
+`FindPlayerVehicle(`, **FCo** `FindPlayerCoors(`, **FHe**
+`FindPlayerHeading(`, **PIF** `Players[CWorld::PlayerInFocus]`, **P0**
+`Players[0]`, **G0** `GetPad(0)`, **Pd0** `Pads[0]`.  Every row is classified;
+"by design" means one of the anchor/camera/HUD/script/save/streaming/replay
+rules in `COUCH-COOP-DESIGN.md`, or a helper declaration/comment.
+
+| File | FPe | FVe | FCo | FHe | PIF | P0 | G0 | Pd0 | Total | Classification |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `src/animation/CutsceneMgr.cpp` | 5 | 0 | 0 | 0 | 3 | 0 | 8 | 0 | 16 | by design: cutscenes are player 1 / session off |
+| `src/audio/AudioLogic.cpp` | 8 | 8 | 0 | 0 | 5 | 1 | 0 | 12 | 34 | by design: player 1 engine/radio/listener audio; cosmetic |
+| `src/audio/MusicManager.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 4 | 0 | 6 | by design: radio/station keys are player 1's; cosmetic |
+| `src/audio/PolRadio.cpp` | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | by design: police radio reads player 1 wanted |
+| `src/control/CarAI.cpp` | 15 | 28 | 18 | 0 | 6 | 0 | 0 | 0 | 67 | by design: law/traffic anchor on player 1; partner passengers already handled |
+| `src/control/CarCtrl.cpp` | 6 | 18 | 16 | 0 | 2 | 0 | 0 | 0 | 42 | by design: traffic/law anchor on player 1 |
+| `src/control/Darkel.cpp` | 17 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 19 | reviewed: kills any player (REVC-53/54); rampage weapon/stat on shared profile |
+| `src/control/GameLogic.cpp` | 11 | 0 | 2 | 0 | 6 | 0 | 6 | 0 | 25 | by design: player 1 wasted/busted, shortcut taxi, save |
+| `src/control/Garages.cpp` | 36 | 28 | 9 | 0 | 9 | 0 | 10 | 0 | 92 | reviewed: Pay'n'Spray/bomb shop party-aware (REVC-52); mission/hideout/camera remain player 1 |
+| `src/control/Phones.cpp` | 1 | 2 | 0 | 0 | 1 | 0 | 3 | 0 | 7 | by design: scripted payphones/campaign messages are player 1's |
+| `src/control/Pickups.cpp` | 2 | 4 | 4 | 0 | 9 | 0 | 1 | 0 | 20 | reviewed: already party-aware (REVC-52); shared wallet/arsenal routes to player 1; asset/camera anchor |
+| `src/control/Remote.cpp` | 0 | 2 | 0 | 0 | 10 | 0 | 0 | 0 | 12 | by design: remote-control mission feature is player 1 (session off in missions) |
+| `src/control/Replay.cpp` | 3 | 1 | 1 | 0 | 1 | 2 | 6 | 0 | 14 | by design: replay is player 1's |
+| `src/control/RoadBlocks.cpp` | 6 | 2 | 4 | 0 | 0 | 0 | 0 | 0 | 12 | by design: law roadblocks read player 1 anchor |
+| `src/control/Script.cpp` | 2 | 0 | 1 | 0 | 2 | 6 | 6 | 0 | 17 | by design: mission script is player 1's |
+| `src/control/Script2.cpp` | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | by design: mission script is player 1's |
+| `src/control/Script3.cpp` | 4 | 0 | 2 | 0 | 6 | 0 | 2 | 0 | 14 | by design: mission script is player 1's |
+| `src/control/Script4.cpp` | 3 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 6 | by design: mission script is player 1's |
+| `src/control/Script5.cpp` | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | by design: mission script is player 1's |
+| `src/control/Script6.cpp` | 0 | 0 | 4 | 0 | 1 | 0 | 1 | 0 | 6 | by design: mission script is player 1's |
+| `src/control/Script7.cpp` | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1 | by design: mission script is player 1's |
+| `src/control/Script8.cpp` | 0 | 0 | 1 | 0 | 1 | 0 | 1 | 0 | 3 | by design: mission script is player 1's |
+| `src/control/SetPieces.cpp` | 7 | 7 | 5 | 0 | 0 | 0 | 0 | 0 | 19 | by design: world set pieces around player 1 anchor |
+| `src/core/AnimViewer.cpp` | 0 | 0 | 0 | 0 | 0 | 3 | 1 | 0 | 4 | by design: debug viewer uses Players[0] |
+| `src/core/Cam.cpp` | 14 | 10 | 0 | 0 | 6 | 0 | 80 | 0 | 110 | by design: camera follows player 1 / shared camera |
+| `src/core/Camera.cpp` | 40 | 78 | 70 | 0 | 2 | 0 | 20 | 0 | 210 | by design: camera follows player 1 |
+| `src/core/ControllerConfig.cpp` | 1 | 5 | 0 | 0 | 0 | 0 | 3 | 0 | 9 | by design: controller/menu UI; player 1 pad config |
+| `src/core/Coop.cpp` | 1 | 0 | 1 | 0 | 0 | 1 | 1 | 0 | 4 | FIXED: SharePlayerProfile (max health/armour, flags); rest is party helper code |
+| `src/core/Coop.h` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | helper comment only (FindPlayerPed stays player 1 by design) |
+| `src/core/CoopModes.cpp` | 1 | 0 | 0 | 0 | 20 | 2 | 0 | 0 | 23 | by design: shared wallet/slot 0, Koth player 1 revive; per-player mode logic uses CCoop::GetPlayerPed |
+| `src/core/DeathFlow.h` | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | helper comment only |
+| `src/core/EventList.cpp` | 8 | 0 | 2 | 0 | 1 | 0 | 0 | 0 | 11 | reviewed: crime location any player; wanted/shared player 1 by design |
+| `src/core/Fire.cpp` | 7 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | FIXED: StartScriptFire any player keeps control; ProcessFire already any player; player 1 contact remains |
+| `src/core/Frontend.cpp` | 0 | 0 | 0 | 0 | 0 | 8 | 0 | 0 | 8 | by design: frontend/menu; player 1 skin |
+| `src/core/FrontendTriggers.h` | 0 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 3 | by design: frontend/menu |
+| `src/core/Frontend_PS2.cpp` | 0 | 0 | 0 | 0 | 1 | 0 | 57 | 0 | 58 | by design: frontend/menu |
+| `src/core/Game.cpp` | 1 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 3 | by design: load/init clears all slots; player 1 debug coords |
+| `src/core/GarageParty.h` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | helper comments only |
+| `src/core/Pad.cpp` | 41 | 12 | 1 | 0 | 1 | 4 | 69 | 1 | 129 | FIXED: HealthCheat/ArmourCheat/KangarooCheat party-wide; by design: menu/cheat strings read every pad, ChangePlayer player 1 model, VehicleCheat anchor |
+| `src/core/PartySource.h` | 3 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 6 | HELPER (comments only; no engine site) |
+| `src/core/PlayerInfo.cpp` | 9 | 15 | 4 | 1 | 45 | 0 | 5 | 0 | 79 | by design: FindPlayer* definitions; CPlayerInfo::Process only runs for slot 0; save/profile player 1 |
+| `src/core/PlayerInfo.h` | 5 | 2 | 1 | 1 | 0 | 0 | 0 | 0 | 9 | by design: declarations; party predicates documented |
+| `src/core/Pools.cpp` | 0 | 0 | 0 | 0 | 4 | 2 | 0 | 0 | 6 | by design: save/load is player 1's; partners excluded by pedtype |
+| `src/core/Radar.cpp` | 0 | 1 | 0 | 3 | 0 | 0 | 0 | 0 | 4 | by design: HUD radar follows player 1 |
+| `src/core/References.cpp` | 5 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 9 | by design: player 1 references on death/load |
+| `src/core/Stats.cpp` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | by design: shared profile stats |
+| `src/core/Streaming.cpp` | 6 | 0 | 5 | 0 | 0 | 3 | 0 | 0 | 14 | by design: streaming anchor around player 1; remote vehicle slot 0 |
+| `src/core/User.cpp` | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 3 | by design: profile/save slot 0 |
+| `src/core/Wanted.cpp` | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | by design: wanted/law anchor is player 1 |
+| `src/core/World.cpp` | 4 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | FIXED: SetPedsChoking affects partner; by design: streaming/anchor, fall removal and script chase |
+| `src/core/ZoneCull.cpp` | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 2 | by design: streaming anchor |
+| `src/core/Zones.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | by design: anchor |
+| `src/core/config.h` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | by design: comment/macro text only |
+| `src/core/main.cpp` | 1 | 0 | 1 | 0 | 0 | 0 | 66 | 0 | 68 | by design: frontend/menu pad 0 |
+| `src/core/re3.cpp` | 0 | 7 | 1 | 0 | 0 | 0 | 0 | 0 | 8 | by design: debug menu/input |
+| `src/entities/Entity.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | by design: disabled #if 0 skeleton dump |
+| `src/entities/Physical.cpp` | 1 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 6 | FIXED: beachball bounce any player, collision bookkeeping any player, wall-climb cheat party vehicles; shared havoc stats by design |
+| `src/extras/custompipes.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | by design: renderer effect anchor |
+| `src/extras/debugmenu.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | by design: debug menu pad 0 |
+| `src/extras/screendroplets.cpp` | 0 | 1 | 0 | 0 | 0 | 0 | 3 | 0 | 4 | by design: screen effect/camera anchor |
+| `src/modelinfo/VehicleModelInfo.cpp` | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | by design: traffic colour avoids player 1's car only (cosmetic) |
+| `src/objects/Object.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | FIXED: beachball kick/bounce any player on foot; remaining match is a comment |
+| `src/peds/AimAssist.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 4 | by design: player 1 camera aim assist; partners have CCoop aim assist |
+| `src/peds/CivilianPed.cpp` | 2 | 0 | 0 | 0 | 21 | 2 | 0 | 0 | 25 | reviewed: threat reactions use IsPlayer; shared hooker state/wallet and synced max health work for any driver; cops shared |
+| `src/peds/CopPed.cpp` | 13 | 21 | 0 | 0 | 0 | 0 | 0 | 0 | 34 | by design: law echoes player 1 anchor; arrest helpers already fixed REVC-54 |
+| `src/peds/Ped.cpp` | 9 | 0 | 0 | 0 | 11 | 0 | 2 | 0 | 22 | FIXED: NPC boat reacts to any player on board; prior REVC-52/53 party fixes stand; rest is shared wanted/dead debug/mission |
+| `src/peds/PedAI.cpp` | 13 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 16 | reviewed: REVC-52/53 party fixes stand; remaining are law/wanted, mission-hostage/leader, NPC reactions |
+| `src/peds/PedFight.cpp` | 9 | 3 | 0 | 0 | 9 | 0 | 1 | 0 | 22 | reviewed: REVC-52/53 party fixes stand; remaining are player 1 camera/scope, NPC melee filtering, stats, shared law |
+| `src/peds/PlayerPed.cpp` | 1 | 0 | 0 | 0 | 1 | 0 | 1 | 0 | 3 | reviewed: own pad via GetPadFromPlayer; remaining are !PairActive click, shared sprint flag, fallback pad 0 |
+| `src/peds/PlayerPed.h` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | by design: pad helper declarations/comments |
+| `src/peds/Population.cpp` | 6 | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 10 | by design: population streaming anchor around player 1 |
+| `src/renderer/Credits.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | by design: menu/credits pad 0 |
+| `src/renderer/Fluff.cpp` | 3 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 4 | by design: visual anchor |
+| `src/renderer/Hud.cpp` | 5 | 0 | 0 | 0 | 14 | 1 | 1 | 0 | 21 | by design: HUD shows player 1; partner pips use slot 0 max health (now synced) |
+| `src/renderer/Particle.cpp` | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | by design: visual anchor |
+| `src/renderer/PlayerSkin.cpp` | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 1 | by design: player 1 skin texture |
+| `src/renderer/Renderer.cpp` | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 3 | by design: renderer anchor |
+| `src/renderer/Shadows.cpp` | 4 | 4 | 1 | 0 | 0 | 0 | 0 | 0 | 9 | by design: shadows/camera anchor |
+| `src/renderer/SpecialFX.cpp` | 3 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 7 | by design: bullet traces/streaks; streak already given to swinger |
+| `src/renderer/WaterCreatures.cpp` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | by design: visual anchor |
+| `src/renderer/WaterLevel.cpp` | 3 | 2 | 2 | 0 | 0 | 0 | 0 | 0 | 7 | by design: visual/water anchor |
+| `src/renderer/Weather.cpp` | 7 | 2 | 0 | 0 | 0 | 0 | 1 | 0 | 10 | by design: weather visuals; lightning shake pad 0 cosmetic |
+| `src/rw/TexRead.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | by design: debug/UI pad 0 |
+| `src/rw/VisibilityPlugins.cpp` | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 2 | by design: player 1 skin texture |
+| `src/save/GenericGameStorage.cpp` | 1 | 0 | 0 | 0 | 2 | 0 | 2 | 0 | 5 | by design: save is player 1's |
+| `src/save/MemoryCard.cpp` | 2 | 0 | 0 | 0 | 2 | 0 | 4 | 0 | 8 | by design: save is player 1's |
+| `src/skel/android/AndroidMain.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 2 | by design: platform skeleton |
+| `src/skel/events.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 2 | by design: platform skeleton |
+| `src/skel/glfw/glfw.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 13 | 0 | 13 | by design: platform skeleton |
+| `src/skel/sdl2/sdl2.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 12 | 0 | 12 | by design: platform skeleton |
+| `src/skel/win/win.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 14 | 0 | 14 | by design: platform skeleton |
+| `src/vehicles/Automobile.cpp` | 9 | 28 | 1 | 0 | 5 | 0 | 7 | 0 | 50 | FIXED: IsPartyVehicle helper, gear/bus-door gate, disabled-controls clear around driver; by design: remote mission-only, law, lights/camera/debug |
+| `src/vehicles/Bike.cpp` | 4 | 11 | 0 | 0 | 2 | 0 | 3 | 0 | 20 | FIXED: IsPartyVehicle helper, ram bonus for party attacker, crash sound for party bike; by design: lights/camera, mission objective |
+| `src/vehicles/Boat.cpp` | 4 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 9 | FIXED: shared IsPartyVehicle helper (boat hull damage was already party-aware); by design: Predator law, camera |
+| `src/vehicles/CarGen.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | by design: car generator anchor |
+| `src/vehicles/Cranes.cpp` | 0 | 0 | 1 | 0 | 1 | 0 | 0 | 0 | 2 | by design: crane camera/anchor; reward to shared wallet |
+| `src/vehicles/Heli.cpp` | 3 | 0 | 18 | 0 | 3 | 0 | 0 | 0 | 24 | by design: police heli/wanted/searchlight; cash reward to shared wallet |
+| `src/vehicles/Plane.cpp` | 4 | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 8 | by design: AI plane explosions, crime/wanted, camera |
+| `src/vehicles/Train.cpp` | 0 | 0 | 1 | 0 | 0 | 0 | 1 | 0 | 2 | by design: train anchor/camera shake |
+| `src/vehicles/Vehicle.cpp` | 6 | 3 | 0 | 0 | 3 | 0 | 0 | 0 | 12 | FIXED: ActivateBomb culprit/ref; by design: wanted, shared arsenal, taxi fare, IsAnyPlayerAttack |
+| `src/weapons/Explosion.cpp` | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 1 | reviewed: explosion shake already targets all joined pads; culprit is passed in |
+| `src/weapons/Weapon.cpp` | 19 | 1 | 0 | 0 | 2 | 0 | 2 | 0 | 24 | FIXED: Hunter/Sea Sparrow/Sparrow autoaim uses pilot; reviewed: other player checks use IsAnyPlayerPed, remaining are Wii speaker/scope/dead code/shared wanted |
+| `src/weapons/WeaponEffects.cpp` | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | by design: player 1 crosshair render |
+| `src/wii-port/WiiPad.cpp` | 4 | 0 | 0 | 0 | 2 | 0 | 2 | 0 | 8 | FIXED: debug hurt/cheat steps only; by design: player 1 pointer aim/camera, partner pointer via CCoop, autotest logs |
+| **Total** | 428 | 342 | 185 | 5 | 237 | 41 | 436 | 13 | 1687 | **104 files** |
+
+### The helper and host test
+
+**`src/core/PartySource.h`** holds the pure decisions, and **`tests/wii_party_source_test.cpp`**
+checks them on the host:
+
+| Pure decision | Line | What it decides |
+|---|---:|---|
+| `PartyCheatApplies` | 20 | a party-wide cheat reaches every present `CWorld::Players` slot 0..3, not only slot 0 |
+| `PartyProfile` / `PartyPartnerProfile` | 26-45 | a partner's profile values are player 1's; a non-player slot keeps its own |
+| `PartyVehicleIsParty` | 52 | player 1's vehicle, or a vehicle a partner is driving, is a party vehicle (same answer as stock `FindPlayerVehicle()` with one player) |
+| `PartyVehicleOperatorSlot` | 62 | the player operating a vehicle is its player driver if any, else the fallback (player 1) |
+| `PartyBombCulpritSlot` | 74 | car-bomb culprit is the driver, else the bomb rigger, else player 1 |
+| `PartyTearGasAffects` | 90 | a player is affected even when `CharCreatedBy == MISSION_CHAR`; other mission peds stay exempt |
+| `PartyScriptFireFlees` | 100 | a script fire attached to any player leaves them in control instead of giving the NPC fire state |
+| `PartyBeachballInReach` | 108 | the stock 0..1.5 m ahead / under 1 m horizontally kick test |
+| `PartyBeachballCanBounce` | 116 | the stock falling-ball 0.6..1.05 m below / under 0.9 m bounce test |
+| `PartyNearestOnFootPlayer` | 123 | the nearest present on-foot player (2D) is the one the beachball reads |
+| `PartyCollisionStateApplies` | 145 | stale `m_pCollidingEntity` is cleared for any player, not only player 1 |
+
+The test was written first against the pre-fix stub (only slot 0, own profile,
+`FindPlayerVehicle()` only, fallback player 1, skip all `MISSION_CHAR`,
+player-1-only beachball).  Against that stub it failed:
+
+```
+FAIL: cheat: partner 2 present applies
+FAIL: cheat: partner 3 present applies
+FAIL: cheat: partner 4 present applies
+FAIL: cheat: targets are exactly the players present
+FAIL: profile: player 1 keeps the lead's max health and armour
+FAIL: profile: partner 2 shares max health and armour
+FAIL: profile: partner 3 shares max health and armour
+FAIL: profile: partner 4 shares max health and armour
+FAIL: profile: partner 2 shares fireproof, fast reload, sprint and drive-by
+FAIL: vehicle: a partner's vehicle is the party's
+FAIL: operator: partner 2 driving is the operator
+FAIL: operator: partner 3 driving is the operator
+FAIL: operator: a valid driver wins over a bad fallback
+FAIL: bomb: the partner who armed it is the culprit
+FAIL: bomb: a remote bomb credits the partner rigger
+FAIL: script fire: any player stays in control
+FAIL: tear gas: a partner (player + mission char) is affected
+FAIL: beachball: a player within a metre ahead kicks it
+FAIL: beachball: a falling ball bounces off a player under it
+FAIL: beachball: the nearest on-foot player is chosen (partner 2)
+FAIL: collision: a partner's stale colliding entity is cleared
+party source tests: 21 failure(s)
+```
+
+With the final header it prints `party source tests: all passed` (exit 0).
+
+### Real defects found and fixed in REVC-56
+
+1. **Health, armour and body cheats only touched player 1.**
+   `HealthCheat` (`src/core/Pad.cpp`, old lines 395-407) did
+   `FindPlayerPed()->m_fHealth = CWorld::Players[0].m_nMaxHealth` and repaired
+   only `FindPlayerVehicle()`; `ArmourCheat` (old 560-564) did
+   `FindPlayerPed()->m_fArmour = CWorld::Players[0].m_nMaxArmour`;
+   `KangarooCheat` (old 755-773) changed only `FindPlayerPed()`.  Yet
+   `CPad::DoCheats()` (`Pad.cpp:2227-2239`) runs every pad's own cheat string
+   and the Wii cheat page (`MenuScreensCustom.cpp:533-576`) follows whichever
+   pad opened the menu.  So a partner entering Health or Armour healed/armoured
+   player 1 and left themselves untouched.  **Fixed:** `HealthCheat`
+   (`Pad.cpp:396-429`) and `ArmourCheat` (`Pad.cpp:582-603`) loop every present
+   slot through `PartyCheatApplies`; `HealthCheat` also repairs each present
+   player's vehicle; `KangarooCheat` (`Pad.cpp:755-780`) applies to every present
+   player.  Logs `WII coop: health cheat healed=0x%x health=%.0f,%.0f,%.0f,%.0f`
+   (`Pad.cpp:422`) and `WII coop: armour cheat armoured=0x%x armour=...`
+   (`Pad.cpp:596`).  `ChangePlayerCheat` still changes player 1's model because
+   partners have their own skin setting, and `VehicleCheat` spawns at the shared
+   world anchor.
+
+2. **Partner `CWorld::Players[]` profile values were never copied from player
+   1.**  Every slot is `Clear()`ed at load (`PlayerInfo.cpp:87-93` defaults:
+   max health/armour 100, fireproof/fast reload/infinite sprint false, drive-by
+   allowed true).  `CCoop::SpawnPartner` set only
+   `partner->m_fHealth = CWorld::Players[LEAD].m_nMaxHealth` (`Coop.cpp:1515`)
+   and never the `CPlayerInfo` fields.  The engine reads the collector's own
+   max health/armour in `CPickup::CanBePickedUp` (`Pickups.cpp:286-287`),
+   `CPickups::GivePlayerGoodiesWithPickUpMI` (`Pickups.cpp:832,839`) and
+   `CVehicle::SetDriver` (`Vehicle.cpp:1990,2009`), while the HUD reads slot
+   0's.  After the Paramedic/Vigilante max-health/armour upgrades a partner at
+   120 health could not even touch a health pickup, and pickups capped them at
+   100.  **Fixed:** `SharePlayerProfile` (`Coop.cpp:633-665`) copies
+   `m_nMaxHealth`, `m_nMaxArmour`, `m_bFireproof`, `m_bFastReload`,
+   `m_bInfiniteSprint` and `m_bDriveByAllowed` from player 1 into every present
+   partner slot through `PartyPartnerProfile`, called from `CCoop::Update`
+   (`Coop.cpp:2877`).  It logs
+   `WII coop: player %d profile maxhealth=%d maxarmour=%d fireproof=%d fastreload=%d infinitesprint=%d driveby=%d`
+   only when a value changes (`Coop.cpp:660`).
+
+3. **A partner-flown Hunter/Sea Sparrow/Sparrow auto-aimed with player 1 as
+   the operator.**  `CWeapon::FireInstantHit` (old `Weapon.cpp:1128`) called
+   `CWeapon::DoDriveByAutoAiming(FindPlayerPed(), (CVehicle*)shooter, ...)` for
+   any player-owned helicopter, so the victim filter excluded player 1 instead
+   of the actual pilot.  **Fixed:** `Weapon.cpp:1126-1154` resolves the player
+   driver with `CCoop::GetPlayerIndex` and `PartyVehicleOperatorSlot`, falls
+   back to player 1 only when there is no player driver, and logs
+   `WII coop: heli autoaim pilot=%d` (`Weapon.cpp:1148`).
+
+4. **A partner's vehicle got no ram bonus against bikes, and a partner's bike
+   lost the crash-sound rule.**  `CBike::VehicleDamage` used
+   `this != FindPlayerVehicle()` at old `Bike.cpp:2320` and
+   `m_pDamageEntity == FindPlayerVehicle()` at old `Bike.cpp:2329`, while
+   `Automobile.cpp:4649` already asked `IsPartyVehicle` about the other car.
+   So a partner ramming a bike did one quarter damage instead of the player ram
+   bonus (`damage/1.5f`), and a partner's bike did not get the crash reaction.
+   **Fixed:** the shared `PartyVehicleIsParty` rule is used by
+   `Automobile.cpp:299-307`, `Bike.cpp:2248-2256` and `Boat.cpp:56-64`;
+   `Bike.cpp:2326` tests `IsPartyVehicle(this)` and `Bike.cpp:2335-2349` tests
+   the attacker too (`WII coop: partner vehicle ram bonus`, `Bike.cpp:2344`).
+
+5. **A partner's timed car bomb was credited to player 1, and could leave a
+   dangling culprit pointer.**  `CVehicle::ActivateBomb` (old
+   `Vehicle.cpp:1504`) set `m_pBlowUpEntity = FindPlayerPed()` without
+   `RegisterReference`, ignoring both the player at the wheel (the bomb is
+   armed from that driver's pad in `Automobile.cpp:530` / `Bike.cpp:311`) and
+   `m_pBombRigger`, which the bomb shop sets to the driver of the car being
+   rigged (`Garages.cpp:717`).  With friendly fire off this also spared the
+   partner from their own blast while still hurting player 1.  **Fixed:**
+   `PartyBombCulpritSlot` picks driver -> rigger -> player 1;
+   `CVehicle::ActivateBomb` (`Vehicle.cpp:1501-1528`) registers the reference
+   and logs `WII coop: car bomb armed by player=%d` (`Vehicle.cpp:1525`).
+
+6. **A script fire took a partner's controls, and tear gas skipped partners.**
+   `CFireManager::StartScriptFire` (old `Fire.cpp:472`) wrote
+   `if (target != FindPlayerPed())`, so a partner attached to a script fire got
+   the NPC `SetFlee`/`PED_ON_FIRE` state instead of staying in control like
+   player 1.  `CWorld::SetPedsChoking` (old `World.cpp:1865`) skipped every
+   `MISSION_CHAR`, and partners are `MISSION_CHAR` (`Coop.cpp:1468`), so a
+   partner stood in tear gas unharmed.  **Fixed:** `PartyScriptFireFlees`
+   (`PartySource.h:100`) used at `Fire.cpp:475`; `PartyTearGasAffects`
+   (`PartySource.h:90`) used at `World.cpp:1871`.
+
+7. **The beachball only recognised player 1, and a partner touching it reset
+   the bounce score.**  `CObject::ProcessControl` (old `Object.cpp:154-204`)
+   read `FindPlayerVehicle()`/`FindPlayerCoors()`/`FindPlayerSpeed()`, and
+   `CPhysical::ApplyCollisionAlt` (old `Physical.cpp:952`) compared
+   `B != FindPlayerPed()`.  `CPhysical::ProcessCollisionSectorList` (old
+   `Physical.cpp:1715`) also cleared stale `m_pCollidingEntity` only for
+   player 1.  **Fixed:** `Object.cpp:163-224` uses `PartyNearestOnFootPlayer`,
+   `PartyBeachballInReach` and `PartyBeachballCanBounce`, and logs
+   `WII coop: beachball kicked by player=%d` (`Object.cpp:210`);
+   `Physical.cpp:968` uses `!IsAnyPlayerPed(B)`; `Physical.cpp:1729` uses
+   `PartyCollisionStateApplies`.
+
+8. **Remaining per-driver / per-victim player-1 checks.**
+   - `Automobile.cpp:921`: `this == FindPlayerVehicle()` became
+     `IsPartyVehicle(this)` for the hard-acceleration gear/bus-door/force block,
+     so a partner's car behaves like player 1's.
+   - `Automobile.cpp:3363-3365`: the controls-disabled `KeepAreaAroundPlayerClear()`
+     now uses the actual player driver, not `FindPlayerPed()`.
+   - `Ped.cpp:2917-2931`: an NPC driving a boat now sets
+     `OBJECTIVE_KILL_CHAR_ON_BOAT` on the first present player standing on it,
+     not only player 1.
+   - `Physical.cpp:546-558`: the wall-climb cheat applies to any player-driven
+     vehicle, not only player 1's.
+
+### Looked at and classified by design (not changed)
+
+- **Law, police, traffic, wanted, roadblocks and set pieces**:
+  `src/peds/CopPed.cpp`, `src/control/CarAI.cpp`, `src/control/CarCtrl.cpp`,
+  `src/control/RoadBlocks.cpp`, `src/control/SetPieces.cpp`,
+  `src/core/Wanted.cpp`, `src/vehicles/Heli.cpp`, `src/vehicles/Plane.cpp`
+  and the Predator code in `src/vehicles/Boat.cpp`.  This is the explicit
+  anchor rule in `COUCH-COOP-DESIGN.md`: the AI and the law read and target
+  player 1.  Partner crimes that reach `CEventList::RegisterEvent` are still
+  judged at the partner's position and raise the shared wanted level
+  (`EventList.cpp:255-270`), and a partner's vehicle counts in all party damage
+  checks fixed here or already in REVC-52/53.  Cop arrest/freeze for partners
+  was fixed in REVC-54.
+- **Missions, scripts, phones, replay, save, cutscenes**:
+  `src/control/Script*.cpp`, `src/control/Phones.cpp`,
+  `src/control/GameLogic.cpp`, `src/control/Replay.cpp`, `src/save/*`,
+  `src/animation/CutsceneMgr.cpp`.  Co-op is suspended during missions,
+  cutscenes and replays (`CCoop::SessionBlocker`, `Coop.cpp:1576-1610`); the
+  payphone is scripted campaign content and was made not to suspend the party
+  in `6df35296`.
+- **Camera, HUD, radar and frontend**: `src/core/Cam.cpp`,
+  `src/core/Camera.cpp`, `src/core/Radar.cpp`, `src/renderer/Hud.cpp`,
+  `src/core/Frontend*.cpp`, `src/core/ControllerConfig.cpp`,
+  `src/core/PlayerInfo.cpp` (`CPlayerInfo::Process` is called only for slot 0
+  at `World.cpp:2098`; partner enter/exit is `CCoop::UpdatePartnerVehicle`).
+  Camera and HUD are player 1's; partner reticles and pips are drawn by
+  `CCoop`/`CHud` separately.
+- **World anchor, streaming, population, zones, water, weather, renderer**:
+  `src/core/Streaming.cpp`, `src/peds/Population.cpp`, `src/core/Zones.cpp`,
+  `src/core/ZoneCull.cpp`, `src/renderer/*`, `src/rw/*`, `src/extras/*`.
+  The world is streamed around `FindPlayerCoords()` by design.
+- **Audio**: `src/audio/AudioLogic.cpp`, `MusicManager.cpp`, `PolRadio.cpp`.
+  Engine/radio/listener follow player 1; partner vehicles use the traffic audio
+  path.  No gameplay state is changed by these reads.
+- **Pickups**: `src/control/Pickups.cpp` was already made party-aware (REVC-52):
+  player 1 is offered first, then partners; weapons/money/packages/property go
+  to the shared slot 0, health/armour/adrenaline/bribe stay with the collector.
+  The asset-revenue distance and static-camera pickup stay on player 1, who owns
+  the wallet and the camera.
+- **Ped/combat audits**: `src/peds/Ped.cpp`, `PedAI.cpp`, `PedFight.cpp` keep
+  the REVC-52/53 fixes (own pads, own move speeds, any-player predicates,
+  party bus fare and bump timers, hooker/sunbather nearest player).  Remaining
+  reads are shared wanted/law, mission-only follower/gang7 checks, player-1
+  camera/scope state, and stat-only increments (`PedFight.cpp:3271` drowning
+  count); the NPC boat read in `Ped.cpp` was fixed above.
+- **Garages**: `src/control/Garages.cpp` Pay'n'Spray and bomb shop are party
+  aware from REVC-52; mission/collector/hideout garages and the garage camera /
+  rotated-door collision still follow player 1 (mission content).  The wallet
+  and wanted reads stay player 1's.
+- **Cheats not exposed to partners**:
+  `CPad::DoCheats()` reads every pad, but `PickUpChicksCheat`,
+  `FannyMagnetCheat` and `SuicideCheat` are PC-keyboard/debug only
+  (`MenuScreensCustom.cpp` has no row for them).  `ChangePlayerCheat` changes
+  player 1's model; partners keep their own skin setting.
+- **Remote-controlled car** (`src/control/Remote.cpp`,
+  `Automobile.cpp:430-443`, `PlayerInfo.cpp:901-907`): a scripted mission
+  feature (`GivePlayerRemoteControlledCar`), and co-op is off in missions; left
+  on player 1.  The smoke/fire/train/weather/explosion rumble reads are
+  cosmetic pad feedback already fixed for explosions in REVC-52.
+
+### Host tests at REVC-56
+
+Built with `g++ -std=c++17 -Wall -Wextra -I src/core` (and `-I src/wii-port`
+for the memguard test), all fourteen exit 0:
+
+```
+wii_rc_result_test : exit=0 :
+wii_pitch_spot_test : exit=0 :
+wii_memguard_test : exit=0 :
+wii_venue_search_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_pedtype_test : exit=0 : pedtype tests: all passed
+wii_party_source_test : exit=0 : party source tests: all passed
+```
+
+### Hidden Dolphin evidence (REVC-56)
+
+Debug-only input-script steps in `src/wii-port/WiiPad.cpp`: `hurt <start_ms>
+<player> <amount>` (enum line 2417, parser 2964, step setup 3073, dispatch
+3285) lowers one player's health (never below 1) and armour and logs the result;
+`cheat <start_ms> health|armour` (enum 2417, parser 2966, step setup 3077-3086,
+dispatch 3299) calls `HealthCheat` or `ArmourCheat` once.
+`input-script-coop-cheats.txt` (1,088 bytes, SHA256
+`c7373d77c7ae53b5f0a0a94323d1aa86838d3aa3b598dede3d6d5a89c084f5aa`)
+hurts players 1 and 2 by 40 at 12 s, then runs the health cheat at 14 s and the
+armour cheat at 18 s, with `autotest.txt` = `4 030`.
+
+Both runs used the hidden runner (`Start-Process -WindowStyle Hidden`), the
+private profile `dolphin-profile-revc27` with `[DSP] Backend = No Audio Output`,
+`Muted = True`, `Volume = 0` and `[Interface] ConfirmStop = False`, and SD image
+`F:/opencode_tmp/reVC-sd-39.img`:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc56-run.ps1 -Name before-cheats -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc56-work/reVC-before.elf
+name=before-cheats killed=False exitCode=0 elapsed=32.8s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-before-cheats.log bytes=862290
+
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc56-run.ps1 -Name after-cheats -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+name=after-cheats killed=False exitCode=0 elapsed=51s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc56-after-cheats.log bytes=859866
+```
+
+**Before** (`dolphin-revc56-before-cheats.log`, HEAD `1be2690f` plus only the
+hurt/cheat steps and the cheat logs with the pre-fix helper; banner
+`dol 1be2690f6fd5de6f0d8e8f954349e76e516df6d4-dirty   built Dec 24 2026 21:02:21 UTC`,
+raw ELF SHA256
+`251d7561fecfe987f8758eacb429dfca7bd91c8bcba4913ca14705146a1a8648`):
+
+```
+05:30:894 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 1) hurt 40 -> health=60 armour=0 at t=12010
+05:30:894 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) hurt 40 -> health=60 armour=0 at t=12010
+05:32:039 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: health cheat healed=0x1 health=100,60,100,100
+05:32:039 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 cheat health at t=14012
+05:33:948 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: armour cheat armoured=0x1 armour=100,0,0,0
+05:33:948 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 cheat armour at t=18016
+05:37:301 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+```
+
+**After** (`dolphin-revc56-after-cheats.log`, code commit `3b358f7a`; banner
+`dol 3b358f7ad86a814d489529af5339bf68cceee511   built Dec 24 2026 21:33:06 UTC`):
+
+```
+34:47:568 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 (player 1) hurt 40 -> health=60 armour=0 at t=12010
+34:47:568 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 1 (player 2) hurt 40 -> health=60 armour=0 at t=12010
+34:49:432 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: health cheat healed=0xf health=100,100,100,100
+34:49:432 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 2 cheat health at t=14012
+34:53:071 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: armour cheat armoured=0xf armour=100,100,100,100
+34:53:071 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 3 cheat armour at t=18016
+34:59:478 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+```
+
+Counts: both logs have `Invalid read` 0, `Invalid write` 0, `PANIC` 0,
+`CoreTiming.*assert` 0 and exit 0.  Before healed `0x1` (player 1 only) and
+left player 2 at 60 health / 0 armour; after healed `0xf` and gave every
+present player 100 health / 100 armour (players 3 and 4 were present too).
+Before log SHA256
+`021476567301b411eb92bb0b41651bc9518eb8606cce072440ccd5561e0b2c60`;
+after log SHA256
+`87499a9896af238311f3dcfaae1ebd7dac17332bd5f8ee8bb7cd5ee8c97c9737`.
+The SD card's `input-script.txt` and `autotest.txt` were restored afterwards and
+verified: 1,088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`
+and `4 400` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`.
+
+### Release identity at REVC-56
+
+Built from code commit `3b358f7ad86a814d489529af5339bf68cceee511` with
+`REVC_WII_MEMSET_GUARD:BOOL=OFF` (0 `__wrap_` symbols, no "WII memguard"
+string).  Gate output (`python revc44-release-gate.py build-wii-release/src/reVC.elf
+build-wii-release`):
+
+```
+file build-wii-release/src/reVC.elf bytes 37451488
+raw sha256 ebd7deed63c1974d35ba5cbb550ca230d040de5e382633f89711780d77165af3
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4679124 memsz=4679124 flags=5
+PT_LOAD[2] off=4695264 vaddr=0x8047a4e0 filesz=761872 memsz=761872 flags=6
+PT_LOAD[3] off=17648 vaddr=0x805344f0 filesz=0 memsz=3948480 flags=6
+loadable bytes 5440996
+raw loadable sha256 4c3f80c73f316f8cfdb247d2cc1abb1b6a3c419b2e6254582e2f7f4206691e56
+stamp 'Dec 24 2026 21:33:06 UTC' git sha '3b358f7ad86a814d489529af5339bf68cceee511'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 21:33:06 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '3b358f7ad86a814d489529af5339bf68cceee511' -> NUL bytes
+normalized loadable sha256 35028d0761a96af5b0e2abb5641435033285249cf09bf3963bc45ee8716a6604
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,441,296 bytes, MD5
+`7A75206F005B68B90B988FAC68AB4365`, SHA256
+`4006352FE785E4A0597886D7BF5F8AAE8565888EB25784A625F1A1FD6C6FFC73`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
 relationships for PLAYER2-4 in REVC-55 (table above: the shipped PED.DAT
 already names all four players).  The 159 `IsPlayer()` occurrences in `Ped.cpp`
 / `PedAI.cpp`, the garage checks and the car-entry callbacks/seat entry were
-audited in REVC-52 and REVC-53 (tables above).  Still not covered: replay
-playback of a recorded partner, and anything that needs hardware: Wii frame
-cost, the librw async-present and skin-ring changes, whether VRes survives a
-remote reconnecting.
+audited in REVC-52 and REVC-53 (tables above).  REVC-56 audited the remaining
+implicit player-1 reads (`FindPlayerPed`, `FindPlayerVehicle`, `FindPlayerCoors`,
+`FindPlayerHeading`, `Players[CWorld::PlayerInFocus]`, `Players[0]`, `GetPad(0)`,
+`Pads[0]`) across `src/` (104 files, 1,687 raw matches, full table above).  Still
+not covered: replay playback of a recorded partner, and anything that needs
+hardware: Wii frame cost, the librw async-present and skin-ring changes, whether
+VRes survives a remote reconnecting.
 
 ### The Dolphin route, and what it needs
 
