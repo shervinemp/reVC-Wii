@@ -2870,6 +2870,167 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,436,688 bytes, MD5
 `0B169966FCB6726D4984588D3DFDF3D7`, SHA256
 `CC9829F8E712B6229CB5B64114150F4BBFD1385BB85166D98CED0C247DCC9545`.
 
+### Ped type relationships and the everybody-attacks check (REVC-55)
+
+**The data.**  `DATA/PED.DAT` was extracted read-only from the SD image
+`F:/opencode_tmp/reVC-sd-39.img` (`/APPS/REVC/DATA/PED.DAT`, 2,066 bytes,
+cluster 291832) and is byte-identical to the host copy
+`C:/Users/sherv/Desktop/Projects/reVC-Wii/dist/apps/reVC/data/ped.dat` and to
+the published PC file: SHA256
+`b11b8fe3f062b6cf317b9e08fd8ff3978f08f45e92e7720e897dbeec34167f25`.  It
+contains all four player lines (`PLAYER1..PLAYER4`, flags `0x1`, `0x2`,
+`0x4`, `0x8`); CIVMALE and CIVFEMALE have `Threat GUN EXPLOSION DEADPEDS`
+and `Avoid PLAYER1 PLAYER2 PLAYER3 PLAYER4 CIVMALE CIVFEMALE COP GANG1..9
+CRIMINAL SPECIAL`; COP has `Threat GUN EXPLOSION DEADPEDS`, `Avoid CIVMALE
+CIVFEMALE COP`; GANG1..9 have `Threat GUN <other gangs> EXPLOSION`; no
+`Threat` line names a player.  The parser was compiled on the host against
+that file and the Dolphin run printed the same table.
+
+**The code path.**  `CPedType::Initialise` (`src/peds/PedType.cpp:25-74`)
+seeds 23 records with `m_flag = PED_FLAG_PLAYER1`, `m_threats = m_avoid = 0`
+and calls `CPedType::LoadPedData` (`PedType.cpp:118-198`), which parses
+`Threat`/`Avoid` lines into the last type line via `FindPedType`/`FindPedFlag`
+(`PedType.cpp:201-257`).  Consumers:
+
+- `CPed::CPed` caches `m_fearFlags = CPedType::GetThreats(m_nPedType)`
+  (`src/peds/Ped.cpp:371`); `CPed::ScanForThreats` (`Ped.cpp:892-1049`) tests
+  that against `CPedType::GetFlag` of the shooter/nearby ped/driver (lines 912,
+  917, 948, 1018, 1042); `CPed::Avoid` (`Ped.cpp:6317`, test 6332) tests
+  `GetAvoid(m_nPedType) & GetFlag(nearestPed->m_nPedType)`.
+- `CPed::RegisterThreatWithGangPeds` (`src/peds/PedAI.cpp:5465-5495`, line
+  5489) ORs `GetFlag(attackerPed->m_nPedType)` into nearby same-gang peds'
+  `m_fearFlags`; a partner is `PED_FLAG_PLAYER2..4`.
+- `CPed::IsPlayer()` (`Ped.cpp:7808-7818`) is true for `PEDTYPE_PLAYER1..4`.
+  `ReactToAttack`/`ReactToPointGun` (`PedAI.cpp:2267`/`2179`) use it; the 159
+  `IsPlayer()` sites were audited in REVC-52.
+- Cops still read `FindPlayerPed()`/`FindPlayerVehicle()`/player 1's
+  `m_pWanted` (`src/peds/CopPed.cpp:315`, `597`): the anchor rule in
+  `COUCH-COOP-DESIGN.md`, not a pedtype gap.
+- `CCoop::SpawnPartner` (`src/core/Coop.cpp:1265`, type at 1415) sets
+  `partner->m_nPedType = PEDTYPE_PLAYER2 + (player - 1)`; `CPlayerPed::CPlayerPed`
+  (`src/peds/PlayerPed.cpp:94`) had constructed the ped as `PEDTYPE_PLAYER1`.
+
+**Defects fixed.**  (1) `EverybodyAttacksPlayerCheat` (`src/core/Pad.cpp:514`)
+added only `PED_FLAG_PLAYER1`, so peds attacked player 1 and never the
+partners.  It now uses `PedTypeEverybodyAttacksMask()` (`src/core/PedTypeMask.h`,
+value `0x0000000f`); `MayhemCheat` uses `PedTypeAllPlayerFlags()`.  (2)
+`src/core/PedTypeMask.h` (`PedTypeMissingPlayerFlags`, `PedTypeWidenPlayerMask`)
+plus `CPedType::Initialise` (`PedType.cpp:47-71`) fills in any partner missing
+from PED.DAT (own flag, player 1's speed values, and PLAYER1-naming masks
+widened to the missing players).  On the shipped data `missing players=0x00000000`,
+so nothing is changed.  (3) `CCoop::SpawnPartner` refreshes
+`partner->m_fearFlags = CPedType::GetThreats(partner->m_nPedType)` at
+`Coop.cpp:1420` because the constructor had cached PLAYER1's mask.  (4)
+`CPedType::LogPlayerRelationships` (`PedType.cpp:77-105`) logs the live
+player/relationship table; the hidden-check step `attacks <ms>`
+(`src/wii-port/WiiPad.cpp`, enum 2412, parser 2913/2951/3050, dispatch 3244)
+calls the cheat once.
+
+**Host tests at REVC-55.**  `tests/wii_pedtype_test.cpp` was written first and
+failed against the pre-fix stub with `pedtype tests: 12 failure(s)` (exit 1);
+with the real header it prints `pedtype tests: all passed` (exit 0).  All 13
+host tests pass with `g++ -std=c++17 -Wall -Wextra` (`-I src/core`, plus
+`-I src/wii-port` for `wii_memguard_test`): `wii_rc_result_test`,
+`wii_pitch_spot_test`, `wii_memguard_test`, `wii_venue_search_test`,
+`wii_run_target_test`, `wii_shift_chase_test`, `wii_dance_prompt_test`,
+`wii_arena_clear_test`, `wii_garage_party_test`, `wii_party_pad_test`,
+`wii_death_arrest_test`, `wii_arm_gesture_test`, `wii_pedtype_test`.
+
+**Hidden muted Dolphin commands.**  Private profile `dolphin-profile-revc27`
+with `[DSP] Backend = No Audio Output`, `Muted = True`, `Volume = 0`,
+`[Interface] ConfirmStop = False`; SD image `F:/opencode_tmp/reVC-sd-39.img`;
+`Start-Process -WindowStyle Hidden`.  The SD `input-script.txt` was the
+1,088-byte script with `attacks 12000` (comments padded to the original size)
+and `autotest.txt` was `4 030`; both were restored and verified afterwards
+(`input-script.txt` SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`,
+`autotest.txt` SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`).
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc55-run.ps1 -Name before-attacks -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc55-work/reVC-before.elf
+name=before-attacks killed=False exitCode=0 elapsed=56s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc55-before-attacks.log bytes=848030
+
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc55-run.ps1 -Name after-attacks -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+name=after-attacks killed=False exitCode=0 elapsed=28.6s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc55-after-attacks.log bytes=830037
+```
+
+**Before** (`dolphin-revc55-before-attacks.log`, HEAD `30c1bdeb` with only the
+pedtype log and `attacks` step; banner `dol
+30c1bdebb75a5ad8aca7b734407d1e1e6c5317e0-dirty   built Dec 24 2026 19:44:36
+UTC`):
+
+```
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER1 flag=0x00000001 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER2 flag=0x00000002 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER3 flag=0x00000004 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER4 flag=0x00000008 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVMALE flag=0x00000010 threats=0x02900000 avoid=0x000cffff
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVFEMALE flag=0x00000020 threats=0x02900000 avoid=0x000cffff
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype COP flag=0x00000040 threats=0x02900000 avoid=0x00000070
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype GANG1 flag=0x00000080 threats=0x0090ff00 avoid=0x00000080
+48:53:011 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype missing players=0x00000000
+49:04:703 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype everybody attacks players=0x00000001 PLAYER2=0 PLAYER3=0 PLAYER4=0 CIVMALE threats=0x02900001
+49:04:703 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 attacks at t=12008
+```
+
+**After** (`dolphin-revc55-after-attacks.log`, code commit `26a535f3`; banner
+`dol 26a535f3024177e3da3026c607e29a35de07efb3   built Dec 24 2026 19:55:07
+UTC`):
+
+```
+56:17:181 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER1 flag=0x00000001 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER2 flag=0x00000002 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER3 flag=0x00000004 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER4 flag=0x00000008 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVMALE flag=0x00000010 threats=0x02900000 avoid=0x000cffff
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVFEMALE flag=0x00000020 threats=0x02900000 avoid=0x000cffff
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype COP flag=0x00000040 threats=0x02900000 avoid=0x00000070
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype GANG1 flag=0x00000080 threats=0x0090ff00 avoid=0x00000080
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype missing players=0x00000000
+56:18:385 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: partner 2 joined
+56:19:019 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: player 2 in
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVMALE flag=0x00000010 threats=0x0290000f avoid=0x000cffff
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVFEMALE flag=0x00000020 threats=0x0290000f avoid=0x000cffff
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype COP flag=0x00000040 threats=0x0290000f avoid=0x00000070
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype GANG1 flag=0x00000080 threats=0x0090ff0f avoid=0x00000080
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype everybody attacks players=0x0000000f PLAYER2=1 PLAYER3=1 PLAYER4=1 CIVMALE threats=0x0290000f
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 attacks at t=12008
+56:31:690 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+```
+
+Counts: both logs have `Invalid read` 0, `Invalid write` 0, `PANIC` 0,
+`CoreTiming.*assert` 0 and exit 0.  The data table is identical before and
+after (missing=0, PLAYER2..4 flags `0x2/0x4/0x8`, CIVMALE/CIVFEMALE Avoid
+`0x000cffff` naming all four players); the cheat now puts all four player bits
+into every ped type's Threat mask instead of only PLAYER1.  The full audit is
+in `COOP-REVIEW.md`, section "REVC-55: ped type relationships for PLAYER2-4".
+
+**Release identity at REVC-55.**  Built from code commit
+`26a535f3024177e3da3026c607e29a35de07efb3` with `REVC_WII_MEMSET_GUARD:BOOL=OFF`
+(0 `__wrap_` symbols, no "WII memguard" string):
+
+```
+file build-wii-release/src/reVC.elf bytes 37433452
+raw sha256 b6af0c7f6ef228e8370c2b6afcd3b96c5ab7bc093d634f660f7507054d3eccea
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4676596 memsz=4676596 flags=5
+PT_LOAD[2] off=4692736 vaddr=0x80479b00 filesz=761296 memsz=761296 flags=6
+PT_LOAD[3] off=14544 vaddr=0x805338d0 filesz=0 memsz=3948224 flags=6
+loadable bytes 5437892
+raw loadable sha256 9efc6620670ecc8201b0405589c0e8c0e702731c14f3fea4d20a077a0520da46
+stamp 'Dec 24 2026 19:55:07 UTC' git sha '26a535f3024177e3da3026c607e29a35de07efb3'
+normalized loadable sha256 ce9a272970681625b0f60725ee15cb2adcc8fec182ca903fbfc25d8ade97922e
+__wrap_ symbols: 0
+contains "WII memguard": False
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,438,160 bytes, MD5
+`4F4D396F0E2F81106C30EE037F754EC7`, SHA256
+`FF9F650C3EC1989BFD959036C019978D0A0D4E38F609D3BE7C1E7485DC05CF6A`.
+
 ## What remains
 
 - Minigames under Dolphin: the dance-off, cops & robbers and toy race ran end

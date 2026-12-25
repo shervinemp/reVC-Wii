@@ -528,6 +528,18 @@ nothing.
   first drives it: health and armour to them, the weapons and the money to
   the shared arsenal and wallet. The AI and the law still read player 1 alone,
   by design: they chase and target the anchor.
+- **Ped types and relationships.** The shipped `DATA/PED.DAT` already defines
+  all four player types (`PLAYER1..PLAYER4`, flags `1`, `2`, `4`, `8`), and
+  the CIVMALE and CIVFEMALE `Avoid` lines name all four, so pedestrians keep
+  out of every player's way the way they do for player 1, and a gang member or
+  pedestrian attacked by a partner records that partner's own flag bit. The
+  players have no static `Threat` entries, exactly like player 1: peds react to
+  a player's gunshots, pointed gun and attacks, not to the ped type standing
+  still. If a `PED.DAT` only names PLAYER1, the runtime fills in the missing
+  partner flags and widens any mask that names PLAYER1 to name them too
+  (`PedTypeMask.h`); the "everybody attacks player" cheat masks all four
+  players, not only player 1. The police still read player 1's wanted level and
+  target the anchor, by design.
 - **Notices.** The help box says when a partner joins, goes down or leaves — by
   name, one line per partner — when one is brought back to the group or has to
   wait for a seat or out a boat ride (at most once per player per 10 s), when

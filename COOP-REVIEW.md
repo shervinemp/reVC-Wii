@@ -1716,15 +1716,311 @@ Converted DOL `build-wii-release/src/reVC.dol`: 5,436,688 bytes, MD5
 The SD card's `input-script.txt` and `autotest.txt` were restored and verified
 to the originals (above).
 
+## REVC-55: ped type relationships for PLAYER2-4
+
+The last `pedtype.dat` "Not covered" item.  This audit extracted the
+`DATA/PED.DAT` the running Dolphin setup actually reads, checked what
+`CPedType::LoadPedData` makes of it, walked every consumer of `m_threats` /
+`m_avoid` / `m_flag`, and wrote the host test first.
+
+### The game data
+
+`DATA/PED.DAT` was extracted read-only from the SD image
+`F:/opencode_tmp/reVC-sd-39.img` (`/APPS/REVC/DATA/PED.DAT`, FAT32 cluster
+291832, 2,066 bytes; the image was not modified).  It is byte-identical to the
+host copy `C:/Users/sherv/Desktop/Projects/reVC-Wii/dist/apps/reVC/data/ped.dat`
+and to the published GTA Wiki / Grand Theft Wiki PC file for Vice City:
+
+- 2,066 bytes, 51 CRLF lines, space+tab between a type name and its numbers
+- SHA256 `b11b8fe3f062b6cf317b9e08fd8ff3978f08f45e92e7720e897dbeec34167f25`
+
+```
+PLAYER1 	2.0 6.0 6.0 0.0 15.0
+PLAYER2 	2.0 6.0 6.0 0.0 15.0
+PLAYER3 	2.0 6.0 6.0 0.0 15.0
+PLAYER4 	2.0 6.0 6.0 0.0 15.0
+SPECIAL 	2.0 6.0 6.0 17.0 7.5
+CIVMALE 	2.0 6.0 6.0 17.0 7.5
+    Threat GUN EXPLOSION DEADPEDS
+	Avoid PLAYER1 PLAYER2 PLAYER3 PLAYER4 CIVMALE CIVFEMALE COP GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9 CRIMINAL SPECIAL
+CIVFEMALE 	2.0 6.0 6.0 17.0 7.5
+    Threat GUN EXPLOSION DEADPEDS
+	Avoid PLAYER1 PLAYER2 PLAYER3 PLAYER4 CIVMALE CIVFEMALE COP GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9 CRIMINAL SPECIAL
+COP 		2.0 2.0 2.0 20.0 7.5
+    Threat GUN EXPLOSION DEADPEDS
+	Avoid CIVMALE CIVFEMALE COP
+GANG1 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9 EXPLOSION
+	Avoid GANG1
+GANG2 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9 EXPLOSION
+	Avoid GANG2
+GANG3 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9 EXPLOSION
+	Avoid GANG3
+GANG4 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG3 GANG5 GANG6 GANG7 GANG8 GANG9 EXPLOSION
+	Avoid GANG4
+GANG5 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG3 GANG4 GANG6 GANG7 GANG8 GANG9 EXPLOSION
+	Avoid GANG5
+GANG6 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG3 GANG4 GANG5 GANG7 GANG8 GANG9 EXPLOSION
+	Avoid GANG6
+GANG7 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG8 GANG9 EXPLOSION
+	Avoid GANG7
+GANG8 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG9 EXPLOSION
+	Avoid GANG8
+GANG9 		2.0 6.0 6.0 17.0 7.5
+    Threat GUN GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 EXPLOSION
+	Avoid GANG9
+EMERGENCY 	2.0 6.0 6.0 20.0 7.5
+    Threat EXPLOSION
+	Avoid CIVMALE CIVFEMALE COP
+CRIMINAL	2.0 6.0 6.0 17.0 7.5
+    Threat GUN COP COP_CAR EXPLOSION
+	Avoid COP GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9
+PROSTITUTE	2.0 6.0 6.0 17.0 7.5
+    Threat GUN EXPLOSION DEADPEDS
+	Avoid COP GANG1 GANG2 GANG3 GANG4 GANG5 GANG6 GANG7 GANG8 GANG9
+
+```
+
+The task's premise that PC `PED.DAT` "normally lists only PLAYER1" is **not
+true for Vice City**: the shipped file has all four `PLAYER1..PLAYER4` lines,
+the four `Avoid` lines for CIVMALE and CIVFEMALE name all four players, and no
+player is in any `Threat` line.  Players are not static threats; peds react to
+a player's gunshots, pointed gun and attacks through the engine code below.
+`SPECIAL` has no Threat/Avoid lines and `FIREMAN` has no line at all, exactly
+as in the PC data.
+
+### The code path and every consumer
+
+| Seam | What it does for PLAYER2..4 |
+|---|---|
+| `CPedType::Initialise` (`src/peds/PedType.cpp:25-74`) | Allocates 23 `CPedType` records, each with `m_flag = PED_FLAG_PLAYER1` and `m_threats = m_avoid = 0`, then calls `LoadPedData()`.  `LogPlayerRelationships()` (`PedType.cpp:77-105`) now logs the four player records and CIVMALE/CIVFEMALE/COP/GANG1. |
+| `CPedType::LoadPedData` (`src/peds/PedType.cpp:118-198`) | Reads `DATA/PED.DAT` (16 KB buffer), replaces `\r`, `,`, tab with spaces, parses `Threat` / `Avoid` lines against the last type line, and parses a type line with `FindPedType(word)` + `FindPedFlag(word)` into `m_flag`, `unknown1..5`.  The exact parser compiled on the host against the extracted file gives the table below; the Dolphin run printed the same values. |
+| `CPedType::FindPedType` / `FindPedFlag` (`PedType.cpp:201-257`) | Already know `PLAYER1..4` (types 0..3, flags `1 << 0 .. 1 << 3`). |
+| `CPlayerPed::CPlayerPed` (`src/peds/PlayerPed.cpp:94`) | Constructs every player ped as `PEDTYPE_PLAYER1`; `CPed::CPed` (`src/peds/Ped.cpp:371`) caches `m_fearFlags = CPedType::GetThreats(m_nPedType)`. |
+| `CCoop::SpawnPartner` (`src/core/Coop.cpp:1265`, type at 1415) | Sets `partner->m_nPedType = PEDTYPE_PLAYER2 + (player - 1)` before `CWorld::Add`.  **Fixed:** now refreshes `m_fearFlags = CPedType::GetThreats(m_nPedType)` at 1420 (the constructor had cached PLAYER1's mask). |
+| `CPed::ScanForThreats` (`src/peds/Ped.cpp:892-1049`) | Uses `GetFlag` of the shooter/nearby ped/driver against `m_fearFlags` (lines 912, 917, 948, 1018, 1042).  A partner's flag is `0x2/0x4/0x8`, so any fear mask that names that partner matches only that partner. |
+| `CPed::Avoid` (`src/peds/Ped.cpp:6317`, mask test 6332) | `GetAvoid(m_nPedType) & GetFlag(nearestPed->m_nPedType)`: CIVMALE/CIVFEMALE Avoid has `0x000cffff`, which includes PLAYER1..4, so civilians step aside for partners too. |
+| `CPed::RegisterThreatWithGangPeds` (`src/peds/PedAI.cpp:5465-5495`, `GetFlag` at 5489) | A player or gang-member attacker ORs `GetFlag(attackerPed->m_nPedType)` into nearby same-gang peds' `m_fearFlags`.  For a partner that is `PED_FLAG_PLAYER2..4`, so the gang then recognises that partner as the threat. |
+| `CPed::ReactToAttack` / `ReactToPointGun` (`PedAI.cpp:2267` / `2179`) | Ask `attacker->IsPlayer()` / `pedWithGun->IsPlayer()`, which `CPed::IsPlayer()` (`Ped.cpp:7809-7818`) answers true for PLAYER1..4.  A partner's attack sets KILL_CHAR_ON_FOOT on the partner; pointing a gun at a cop sets the armed player's own wanted level (`m_pWanted->SetWantedLevelNoDrop(2)` at 2218), which `CCoop::ShareWantedLevel` (`Coop.cpp:580`) mirrors to the party. |
+| `CPed::IsPlayer` (`src/peds/Ped.cpp:7808-7818`) | Returns true for `PEDTYPE_PLAYER1..4` (the `#if 0` original only checked PLAYER1).  The 159 `IsPlayer()` call sites in `Ped.cpp`/`PedAI.cpp` were audited in REVC-52. |
+| `CCopPed::CopAI` / `CCopPed::ProcessControl` (`src/peds/CopPed.cpp:315`, `597`) | The police read `FindPlayerPed()`/`FindPlayerVehicle()` (player 1) and player 1's `m_pWanted`; this is the documented anchor rule in `COUCH-COOP-DESIGN.md` ("the AI and the law still read player 1 alone, by design: they chase and target the anchor"), not a missing pedtype.  A cop attacked by a partner still fights back through `ReactToAttack` and the arrest path handles any player (`SetArrestPlayer` was fixed for partners). |
+| `MayhemCheat` (`src/core/Pad.cpp:497-508`) | Used `PED_FLAG_PLAYER1|PLAYER2|PLAYER3|PLAYER4` already; now calls `PedTypeAllPlayerFlags()` (same value `0x0000000f`). |
+| `EverybodyAttacksPlayerCheat` (`src/core/Pad.cpp:510-530`) | **Fixed:** it added only `PED_FLAG_PLAYER1`, so peds attacked player 1 and ignored the partners.  Now `CPedType::AddThreat(i, PedTypeEverybodyAttacksMask())` with mask `0x0000000f`, and logs the resulting CIVMALE mask. |
+| `PedTypeMask.h` (`src/core/PedTypeMask.h:20-81`) | New pure helpers: `PedTypePlayerFlag`, `PedTypeAllPlayerFlags`, `PedTypeMissingPlayerFlags`, `PedTypeWidenPlayerMask`, `PedTypeMaskNamesPlayer`, `PedTypeEverybodyAttacksMask`. |
+
+### What the shipped data gives the party (host parser and Dolphin log agree)
+
+| Ped type | `m_flag` | `m_threats` | `m_avoid` | Player bits |
+|---|---|---|---|---|
+| PLAYER1 (0) | `0x00000001` | `0x00000000` | `0x00000000` | own flag |
+| PLAYER2 (1) | `0x00000002` | `0x00000000` | `0x00000000` | own flag |
+| PLAYER3 (2) | `0x00000004` | `0x00000000` | `0x00000000` | own flag |
+| PLAYER4 (3) | `0x00000008` | `0x00000000` | `0x00000000` | own flag |
+| CIVMALE (4) | `0x00000010` | `0x02900000` (GUN EXPLOSION DEADPEDS) | `0x000cffff` | Avoid names PLAYER1..4 |
+| CIVFEMALE (5) | `0x00000020` | `0x02900000` | `0x000cffff` | Avoid names PLAYER1..4 |
+| COP (6) | `0x00000040` | `0x02900000` | `0x00000070` | none |
+| GANG1 (7) | `0x00000080` | `0x0090ff00` | `0x00000080` | none |
+| EMERGENCY (16) | `0x00010000` | `0x00800000` (EXPLOSION) | `0x00000070` | none |
+| CRIMINAL (18) | `0x00040000` | `0x00b00040` | `0x0000ffc0` | none |
+| PROSTITUTE (20) | `0x00020000` | `0x02900000` | `0x0000ffc0` | none |
+| SPECIAL (21) | `0x00080000` | `0x00000000` | `0x00000000` | none (no lines, stock) |
+| FIREMAN (17), UNUSED1 (19), UNUSED2 (22) | `0x00000001` (default) | `0x00000000` | `0x00000000` | no lines in PED.DAT (stock) |
+
+So in the shipped data the partner relationships are **already correct**: PLAYER2..4
+are loaded with their own flags, civilians and other living peds avoid all four,
+and a mask that names a player names that exact player.  Gangs/civilians attacked by
+a partner react to that partner through `m_fearFlags`/`GetFlag`, and cops target
+the anchor by design.  No missing-player relationship was found in the running data.
+
+### Real defects found and fixed in REVC-55
+
+1. **The "everybody attacks player" cheat ignored every partner.**
+   `EverybodyAttacksPlayerCheat` (`src/core/Pad.cpp:511` before) called
+   `CPedType::AddThreat(i, PED_FLAG_PLAYER1)`.  With the cheat active peds would
+   attack player 1 and never the partners, because no mask named PLAYER2..4.
+   Fixed with `PedTypeEverybodyAttacksMask()` (`PedTypeMask.h:78-82`, value
+   `0x0000000f`) at `Pad.cpp:514`; `MayhemCheat` now uses
+   `PedTypeAllPlayerFlags()` (`Pad.cpp:501`).  Hidden Dolphin evidence below:
+   CIVMALE Threat before `0x02900001` (`players=0x00000001 PLAYER2=0 PLAYER3=0
+   PLAYER4=0`), after `0x0290000f` (`players=0x0000000f PLAYER2=1 PLAYER3=1
+   PLAYER4=1`).
+2. **A PED.DAT without PLAYER2..4 would leave partners unflagged and unmatched.**
+   `CPedType::Initialise` seeds every record with `m_flag = PED_FLAG_PLAYER1`, so
+   a file that only defines PLAYER1 leaves PLAYER2..4 on PLAYER1's flag and on
+   player 1's mask bit.  Added `PedTypeMissingPlayerFlags` and
+   `PedTypeWidenPlayerMask` (`PedTypeMask.h:45-66`) and wired them in
+   `CPedType::Initialise` (`PedType.cpp:47-71`): missing partners get their own
+   flag (and player 1's unknown speed values) and every mask that names PLAYER1
+   is widened to name them; masks that do not name PLAYER1 (GANG1 Avoid
+   `0x00000080`, COP Avoid `0x00000070`) are untouched.  On the shipped data
+   `missing players=0x00000000`, so no stored mask changes.
+3. **A partner's `m_fearFlags` was cached as PLAYER1's.**
+   `CPlayerPed::CPlayerPed` always constructs `CPed(PEDTYPE_PLAYER1)`, which
+   reads `CPedType::GetThreats(PEDTYPE_PLAYER1)` at `Ped.cpp:371`; `SpawnPartner`
+   only changed `m_nPedType` afterwards (`Coop.cpp:1415`).  For the shipped data
+   both values are 0, but with data that gives PLAYER2..4 a Threat list the
+   partner would never have it.  Fixed by refreshing
+   `partner->m_fearFlags = CPedType::GetThreats(partner->m_nPedType)` at
+   `Coop.cpp:1420`.
+
+### Host tests at REVC-55
+
+`tests/wii_pedtype_test.cpp` was written first.  Against a stub with the
+pre-fix rules (`PedTypePlayerFlag` always PLAYER1, no missing-player fallback,
+everybody-attacks mask = PLAYER1) it compiled and failed:
+
+```
+FAIL: player flag: slot 1 is PLAYER2 (0x2)
+FAIL: player flag: slot 2 is PLAYER3 (0x4)
+FAIL: player flag: slot 3 is PLAYER4 (0x8)
+FAIL: all player flags: PLAYER1..PLAYER4
+FAIL: only PLAYER1: PLAYER2..4 are missing (0xE)
+FAIL: PLAYER2 only: PLAYER3 and PLAYER4 are missing (0xC)
+FAIL: PLAYER2 and PLAYER3: PLAYER4 is missing (0x8)
+FAIL: only PLAYER1: CIVMALE Avoid gains PLAYER2..4
+FAIL: only PLAYER1: a Threat naming PLAYER1 gains PLAYER2..4
+FAIL: PLAYER3 and PLAYER4 missing: mask gains only PLAYER3 and PLAYER4
+FAIL: everybody attacks: the mask is PLAYER1..PLAYER4
+FAIL: everybody attacks: CIVMALE Threat after the cheat is 0x0290000f
+pedtype tests: 12 failure(s)
+exit=1
+```
+
+With the real `PedTypeMask.h` it prints `pedtype tests: all passed` (exit 0).
+All 13 host tests, built with `g++ -std=c++17 -Wall -Wextra` (`-I src/core`,
+plus `-I src/wii-port` for the memguard test), pass:
+
+```
+wii_rc_result_test : exit=0 :
+wii_pitch_spot_test : exit=0 :
+wii_memguard_test : exit=0 :
+wii_venue_search_test : exit=0 :
+wii_run_target_test : exit=0 :
+wii_shift_chase_test : exit=0 : shift chase tests: all passed
+wii_dance_prompt_test : exit=0 : dance prompt tests: all passed
+wii_arena_clear_test : exit=0 : arena clear tests: all passed
+wii_garage_party_test : exit=0 : garage party tests: all passed
+wii_party_pad_test : exit=0 : party pad tests: all passed
+wii_death_arrest_test : exit=0 : death/arrest tests: all passed
+wii_arm_gesture_test : exit=0 : arm gesture tests: all passed
+wii_pedtype_test : exit=0 : pedtype tests: all passed
+```
+
+### Hidden Dolphin evidence (REVC-55)
+
+Debug-only input-script step `attacks <ms>` (`src/wii-port/WiiPad.cpp`, enum line
+2412, parser 2913/2951/3050, dispatch 3244) calls
+`EverybodyAttacksPlayerCheat()` once; the run used a 1,088-byte input script
+with `attacks 12000` (padded with comments) and `autotest.txt` `4 030`.
+Private profile `dolphin-profile-revc27` with `[DSP] Backend = No Audio
+Output`, `Muted = True`, `Volume = 0`, `[Interface] ConfirmStop = False`; SD
+image `F:/opencode_tmp/reVC-sd-39.img`; `Start-Process -WindowStyle Hidden`:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc55-run.ps1 -Name before-attacks -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/revc55-work/reVC-before.elf
+name=before-attacks killed=False exitCode=0 elapsed=56s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc55-before-attacks.log bytes=848030
+
+powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/sherv/AppData/Local/Temp/opencode/revc55-run.ps1 -Name after-attacks -MaxSeconds 150 -Elf C:/Users/sherv/AppData/Local/Temp/opencode/reVC-coop/build-wii-release/src/reVC.elf
+name=after-attacks killed=False exitCode=0 elapsed=28.6s
+log=C:/Users/sherv/AppData/Local/Temp/opencode/dolphin-profile-revc27/Logs/dolphin-revc55-after-attacks.log bytes=830037
+```
+
+**Before** (`dolphin-revc55-before-attacks.log`, HEAD `30c1bdeb` plus only the
+pedtype log and `attacks` step; banner `dol 30c1bdebb75a5ad8aca7b734407d1e1e6c5317e0-dirty
+built Dec 24 2026 19:44:36 UTC`):
+
+```
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER1 flag=0x00000001 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER2 flag=0x00000002 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER3 flag=0x00000004 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER4 flag=0x00000008 threats=0x00000000 avoid=0x00000000
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVMALE flag=0x00000010 threats=0x02900000 avoid=0x000cffff
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVFEMALE flag=0x00000020 threats=0x02900000 avoid=0x000cffff
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype COP flag=0x00000040 threats=0x02900000 avoid=0x00000070
+48:53:010 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype GANG1 flag=0x00000080 threats=0x0090ff00 avoid=0x00000080
+48:53:011 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype missing players=0x00000000
+49:04:703 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype everybody attacks players=0x00000001 PLAYER2=0 PLAYER3=0 PLAYER4=0 CIVMALE threats=0x02900001
+49:04:703 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 attacks at t=12008
+```
+
+**After** (`dolphin-revc55-after-attacks.log`, code commit `26a535f3`; banner
+`dol 26a535f3024177e3da3026c607e29a35de07efb3 built Dec 24 2026 19:55:07 UTC`):
+
+```
+56:17:181 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER1 flag=0x00000001 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER2 flag=0x00000002 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER3 flag=0x00000004 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype PLAYER4 flag=0x00000008 threats=0x00000000 avoid=0x00000000
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVMALE flag=0x00000010 threats=0x02900000 avoid=0x000cffff
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVFEMALE flag=0x00000020 threats=0x02900000 avoid=0x000cffff
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype COP flag=0x00000040 threats=0x02900000 avoid=0x00000070
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype GANG1 flag=0x00000080 threats=0x0090ff00 avoid=0x00000080
+56:17:182 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype missing players=0x00000000
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVMALE flag=0x00000010 threats=0x0290000f avoid=0x000cffff
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype CIVFEMALE flag=0x00000020 threats=0x0290000f avoid=0x000cffff
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype COP flag=0x00000040 threats=0x0290000f avoid=0x00000070
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype GANG1 flag=0x00000080 threats=0x0090ff0f avoid=0x00000080
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype missing players=0x00000000
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII coop: pedtype everybody attacks players=0x0000000f PLAYER2=1 PLAYER3=1 PLAYER4=1 CIVMALE threats=0x0290000f
+56:25:386 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII input: step 0 attacks at t=12008
+56:31:690 Core\HW\EXI\EXI_DeviceIPL.cpp:306 N[OSREPORT]: WII autotest: 30 s played, quitting
+```
+
+Counts: before-attacks and after-attacks each have `Invalid read` 0,
+`Invalid write` 0, `PANIC` 0, `CoreTiming.*assert` 0, exit 0.  The SD card's
+`input-script.txt` (1,088 bytes SHA256
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`) and
+`autotest.txt` (`4 400`, 5 bytes SHA256
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`) were
+restored and verified after the runs.
+
+### Release identity at REVC-55
+
+Built from code commit `26a535f3024177e3da3026c607e29a35de07efb3` with
+`REVC_WII_MEMSET_GUARD:BOOL=OFF` (0 `__wrap_` symbols, no "WII memguard"
+string), `cmake --build build-wii-release -j4`.  Gate output
+(`python revc44-release-gate.py build-wii-release/src/reVC.elf build-wii-release`):
+
+```
+file build-wii-release/src/reVC.elf bytes 37433452
+raw sha256 b6af0c7f6ef228e8370c2b6afcd3b96c5ab7bc093d634f660f7507054d3eccea
+PT_LOAD[0] off=180 vaddr=0x00000000 filesz=0 memsz=0 flags=5
+PT_LOAD[1] off=16128 vaddr=0x80003f00 filesz=4676596 memsz=4676596 flags=5
+PT_LOAD[2] off=4692736 vaddr=0x80479b00 filesz=761296 memsz=761296 flags=6
+PT_LOAD[3] off=14544 vaddr=0x805338d0 filesz=0 memsz=3948224 flags=6
+loadable bytes 5437892
+raw loadable sha256 9efc6620670ecc8201b0405589c0e8c0e702731c14f3fea4d20a077a0520da46
+stamp 'Dec 24 2026 19:55:07 UTC' git sha '26a535f3024177e3da3026c607e29a35de07efb3'
+normalizing stamp: 1 occurrence(s) of 'Dec 24 2026 19:55:07 UTC' -> NUL bytes
+normalizing git sha: 1 occurrence(s) of '26a535f3024177e3da3026c607e29a35de07efb3' -> NUL bytes
+normalized loadable sha256 ce9a272970681625b0f60725ee15cb2adcc8fec182ca903fbfc25d8ade97922e
+__wrap_ symbols: 0
+contains "WII memguard": False
+contains "WII memguard guard" etc: []
+```
+
+Converted DOL `build-wii-release/src/reVC.dol`: 5,438,160 bytes, MD5
+`4F4D396F0E2F81106C30EE037F754EC7`, SHA256
+`FF9F650C3EC1989BFD959036C019978D0A0D4E38F609D3BE7C1E7485DC05CF6A`.
+
 ## Not covered
 
-The death/arrest flow was audited in REVC-54 (table above).  The 159
-`IsPlayer()` occurrences in `Ped.cpp` / `PedAI.cpp`, the garage checks and the
-car-entry callbacks/seat entry were audited in REVC-52 and REVC-53 (tables
-above).  Still not covered: `pedtype.dat` relationships for PLAYER2-4 (the data
-isn't in the repo), replay playback of a recorded partner, and anything that
-needs hardware: Wii frame cost, the librw async-present and skin-ring changes,
-whether VRes survives a remote reconnecting.
+The death/arrest flow was audited in REVC-54 (table above), the ped type
+relationships for PLAYER2-4 in REVC-55 (table above: the shipped PED.DAT
+already names all four players).  The 159 `IsPlayer()` occurrences in `Ped.cpp`
+/ `PedAI.cpp`, the garage checks and the car-entry callbacks/seat entry were
+audited in REVC-52 and REVC-53 (tables above).  Still not covered: replay
+playback of a recorded partner, and anything that needs hardware: Wii frame
+cost, the librw async-present and skin-ring changes, whether VRes survives a
+remote reconnecting.
 
 ### The Dolphin route, and what it needs
 
