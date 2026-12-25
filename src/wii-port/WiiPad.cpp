@@ -2406,7 +2406,13 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 // HealthCheat or ArmourCheat, so the party-wide cheat targeting can be checked
 // without typing a PS2 button sequence:
 //   hurt <start_ms> <player> <amount>
-//   cheat <start_ms> health|armour
+//   cheat <start_ms> health|armour|weapons
+//
+// REVC-60 adds the speaker form, which calls the Wiimote speaker entry points
+// directly so an unattended run can exercise the speaker state machine in the
+// game (the same functions the weapon, music and phone code call):
+//   speaker <start_ms> shot|static|ring|wake
+//   speaker <start_ms> call <length_ms> <sample_rate>
 
 #define WII_SCRIPTED_INPUT 1
 
@@ -2414,7 +2420,7 @@ WiiPadPrimaryName(WiiConnectedPad pad)
 
 namespace {
 
-enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT };
+enum ScriptedKind { SCRIPT_INPUT, SCRIPT_CALIBRATE, SCRIPT_SEEK, SCRIPT_SEEKBALL, SCRIPT_SEEKRUN, SCRIPT_SEEKCASE, SCRIPT_TAPS, SCRIPT_DANCEHIT, SCRIPT_WARP, SCRIPT_MONEY, SCRIPT_DOWN, SCRIPT_ARREST, SCRIPT_ATTACKS, SCRIPT_HURT, SCRIPT_CHEAT, SCRIPT_SPEAKER };
 
 struct ScriptedStep
 {
@@ -2444,8 +2450,15 @@ struct ScriptedStep
 	// REVC-49: seekcase stops chasing once the shift's streak reaches this
 	// many caught cases (0: never stops early).
 	int catches;
-	// REVC-56: which cheat a SCRIPT_CHEAT step invokes (0 health, 1 armour).
+	// REVC-56: which cheat a SCRIPT_CHEAT step invokes (0 health, 1 armour,
+	// REVC-60: 2 weapons).
 	int cheatKind;
+	// REVC-60: which speaker entry point a SCRIPT_SPEAKER step calls
+	// (0 shot, 1 static, 2 ring, 3 wake, 4 call), and the call's line length
+	// and sample rate.
+	int speakerKind;
+	u32 callLengthMs;
+	u32 callRate;
 	// REVC-47: the seekrun step's last target, so a new crate or the drop
 	// ring re-arms the arrival latch instead of holding the old brake.
 	bool runHasTarget;
@@ -2922,6 +2935,9 @@ loadInputScript(void)
 		unsigned int hurtAmount = 0;
 		int cheatFields = 0;
 		char cheatName[32] = {0};
+		int speakerFields = 0;
+		char speakerName[32] = {0};
+		unsigned int callLengthMs = 0, callRate = 0;
 		if(calFields != 2){
 			seekFields = std::sscanf(line, "seek %u %d %f %f %f %u",
 			                         &start, &player, &targetX, &targetY,
@@ -2962,8 +2978,11 @@ loadInputScript(void)
 							attacksFields = std::sscanf(line, "attacks %u", &start);
 							if(attacksFields != 1){
 								hurtFields = std::sscanf(line, "hurt %u %d %u", &start, &player, &hurtAmount);
-								if(hurtFields < 3)
+								if(hurtFields < 3){
 									cheatFields = std::sscanf(line, "cheat %u %31s", &start, cheatName);
+									if(cheatFields != 2)
+										speakerFields = std::sscanf(line, "speaker %u %31s", &start, speakerName);
+								}
 							}
 						}
 					}
@@ -3079,9 +3098,34 @@ loadInputScript(void)
 				step.cheatKind = 0;
 			else if(std::strcmp(cheatName, "armour") == 0)
 				step.cheatKind = 1;
+			else if(std::strcmp(cheatName, "weapons") == 0)
+				step.cheatKind = 2;
 			else
 				continue;
 			step.kind = SCRIPT_CHEAT;
+			step.start = start;
+			step.player = 1;
+		}else if(speakerFields == 2){
+			if(std::strcmp(speakerName, "shot") == 0)
+				step.speakerKind = 0;
+			else if(std::strcmp(speakerName, "static") == 0)
+				step.speakerKind = 1;
+			else if(std::strcmp(speakerName, "ring") == 0)
+				step.speakerKind = 2;
+			else if(std::strcmp(speakerName, "wake") == 0)
+				step.speakerKind = 3;
+			else if(std::strcmp(speakerName, "call") == 0)
+				step.speakerKind = 4;
+			else
+				continue;
+			if(step.speakerKind == 4){
+				if(std::sscanf(line, "speaker %u %31s %u %u", &start, speakerName,
+				                &callLengthMs, &callRate) != 4)
+					continue;
+				step.callLengthMs = callLengthMs;
+				step.callRate = callRate;
+			}
+			step.kind = SCRIPT_SPEAKER;
 			step.start = start;
 			step.player = 1;
 		}else{
@@ -3301,10 +3345,42 @@ WiiPadScriptedInput(int padID, CControllerState &state)
 				step.applied = true;
 				if(step.cheatKind == 0)
 					HealthCheat();
-				else
+				else if(step.cheatKind == 1)
 					ArmourCheat();
+				else
+					WeaponCheat1();
 				SYS_Report("WII input: step %d cheat %s at t=%u\n",
-				           i, step.cheatKind == 0 ? "health" : "armour", t);
+				           i, step.cheatKind == 0 ? "health" :
+				               (step.cheatKind == 1 ? "armour" : "weapons"), t);
+			}
+			break;
+		case SCRIPT_SPEAKER:
+			if(!step.applied){
+				step.applied = true;
+				const char *name = "?";
+				u32 expansion = 0;
+				const s32 channel = WiiPadSpeakerChannel();
+				const s32 probe = channel >= 0 ? WPAD_Probe(channel, &expansion) : -999;
+				switch(step.speakerKind){
+				case 0: name = "shot"; WiiSpeakerPlayShot(); break;
+				case 1: name = "static"; WiiSpeakerPlayTuneStatic(); break;
+				case 2: name = "ring"; WiiSpeakerPlayRing(); break;
+				case 3: name = "wake"; WiiSpeakerWake(); break;
+				default:
+					name = "call";
+					if(WiiSpeakerBeginCall(step.callLengthMs, step.callRate)){
+						// A short burst of a quiet tone, so the call path
+						// encodes and starts its stream as a real line would.
+						s16 samples[1024];
+						for(int k = 0; k < 1024; k++)
+							samples[k] = (s16)(4000.0f*std::sin(6.2831853f*440.0f*(float)k/(float)step.callRate));
+						WiiSpeakerFeedCall(samples, 1024, 1);
+						WiiSpeakerEndCall();
+					}
+					break;
+				}
+				SYS_Report("WII input: step %d speaker %s at t=%u chan=%d probe=%d\n",
+				           i, name, t, (int)channel, (int)probe);
 			}
 			break;
 		}
