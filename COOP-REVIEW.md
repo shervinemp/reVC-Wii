@@ -5966,6 +5966,125 @@ file round-trip beyond bit-layout/unit tests; real-hardware transient
 teardown faults. Full details and hashes in
 `docs/REVC-79-STATE-FUSE-SWEEP.md`.
 
+## REVC-80: Wii audio-stack audit, stream loop/pause/routing fixes and release gates
+
+**Four real release-affecting defects found and fixed in `WiiAudioStream`;
+decoder/streaming/cache/SFX paths audited clean; release rebuilt and 13 gates
+passed.** (1) `SetLoop(true)` on a finished stream did not resume it
+(`restart` required `m_playing`, which `Service` clears at EOF), and on a live
+tail called `BeginVoice()` mid-tail; `SetLoop` now clears the EOF/finish flags
+and only resumes a finished, started stream with timer/start position reset,
+letting `Service`/`FillBuffer` seek and append behind a live tail. (2)
+`Pause(true)` before `StartPrepared` was dropped (early return on
+`!m_playing`), so the mission-audio path `PauseStream(TRUE, slot+1)` before
+`StartPreloadedStreamedFile(slot+1)` started speech audibly and armed the
+Wiimote speaker; `Pause` now records `m_paused` and `StartPrepared` starts the
+voice paused (`ASND_PauseVoice(...,1)`) without remote routing. (3) A failed
+`ASND_SetVoice` in `StartPrepared` left `m_routed` and the `WiiSpeaker` call
+active; it now calls `WiiSpeakerEndCall()` and clears `m_routed`. (4)
+`FillBuffer` trimmed a 1..3-byte tail to zero without a loop `Seek(0)` retry,
+so a looping stream stopped permanently; both decode passes now trim to whole
+frames before the zero/retry test. Fix commit
+`58416a58a635208a64702ccc72a303dfb2215b48` (parent
+`e990f8c16415c5dd3433de837fc71faaee4cd15f`, 7 files, +1,229/-20:
+`WiiAudioStream.cpp` +42/-20, `tests/wii_audio_test.cpp` +1,092, five
+`tests/audio_stub/` headers +95). Audited clean (table in docs): MPEG/WAV
+decoder (close ordering, header/rate/channel checks, RIFF/chunk/WAV block
+checks, IMA ADPCM step/sample clamps, whole-block rounding, truncated/
+zero-length rejection), stream ring buffers/underrun restart/position
+clamp/cleanup, `WiiAudioStreaming` length cache and volume/pan math,
+`WiiSfxCache` budget/LRU/pin/evict/shutdown, `sampman_wii` bank/ped/mission
+bounds, voice steal/free, loop callback, cache acquire/release ordering and
+`Terminate` order, and `AudioManager`/`MusicManager`/`AudioLogic` callers.
+Four low-risk observations (duplicate-`fmt ` ADPCM scratch leak on malformed
+WAV, cutscene preload inheriting a previous stream-0 loop flag, >32 KB IMA
+block returns 0, cache no checksum) are recorded without shipped-path fixes.
+
+**Host tests and mutation audit.** New `tests/wii_audio_test.cpp` includes
+`WiiAudioStream.cpp` with mocked ASND/decoder/speaker (`tests/audio_stub/`):
+**203 checks, 0 failures** on the fix (`revc80-tests-final.txt` 2,730 B SHA256
+`7becbbd4445595ff9bebc616b545971d4a63a6e58135ec9723db5f0d46cbb79e`; all 24
+test files exit 0, `count 24 failed 0`); the same test against pre-fix
+`WiiAudioStream.cpp` fails **31** checks (`revc80-tests-old-baseline.txt`
+2,198 B SHA256
+`35212f3412e9cb7c0dbcaf7d9f87e943131a3bcf359a7c9e94d7d459c3c6f58e`).
+Mutation audit `revc80-mutate.py`: **31 mutants - 31 killed, 0 survivors, 0
+equivalents** (9 `StartPrepared` pause/route, 4 `Pause`, 12 `SetLoop`, 6
+`FillBuffer`; results `revc80-mut-results.json` 17,938 B SHA256
+`b6bb92a7efdebc300f1289c097ac98f6537a9ce6360d79f97c819f55d28c9d47`, log
+`revc80-mut.log` 6,432 B SHA256
+`86ac52de310b70d4457e232016313585214fe17c4a3e674f9321ee292fb70636`).
+
+**Release rebuilt from `58416a58`.** ELF `build-wii-release/src/reVC.elf`:
+**37,522,132 B**, MD5 `637EE8C961D94C035E21FC7F66C61FAA`, SHA256
+`35c6e75b34dbb143c93b3381d44df69eeb54f02f8cc48edb277c421d22cec2bf`; DOL
+**5,453,648 B**, MD5 `187566E8BFDEF92DE405C06A43631DAC`, SHA256
+`9c99e2de1973f77b328f66ea9d316ebf7a724bfdb633a31c0341db5c583566bb` (ELF
++228 B, DOL +128 B, loadable 5,453,348 B +96 B vs REVC-79); release gate
+`revc80-release-gate.txt` 968 B SHA256
+`ae0d171a8fc10f155bb8a5306725726c96229a94677a6aa0d02a4fef134d1e12`, stamp
+`'Dec 25 2026 22:15:15 UTC'`, git SHA `58416a58a635208a64702ccc72a303dfb2215b48`,
+normalized loadable SHA256
+`f27920424ce96beef799e0d3d57e6a8a272fe32cfbf7d46036b3692f009d68bd`, `__wrap_
+symbols: 0`, no `WII memguard`; build log `revc80-build-release-final.log`
+1,209 B SHA256
+`5dacde41943e5e500381e800229c3be44d98c3aa8a4f748f0c3b93a35943b78a`.
+
+**Release gates, audio evidence, SD and cleanup.** All **13 gates passed** on
+the clean `58416a58` ELF (same 13 input pairs; 0 fault markers, `Shutdown
+complete` 1, expected autotest quit and gameplay outcomes): 11 passed on the
+first pass (`hd`, `garage`, `hideout4`, `idx0`, `idx3`, `idx6`, `koth`,
+`toyrace`, `toyrace-driven`, `danceoff`, `smuggling`; console
+`revc80-gates-console.log` 9,478 B SHA256
+`12da141df73a396a373cc539cee2ebd3041311caa8b7db4056720e623c69a884`). At
+22:53:23 an external cleanup reset profile `dolphin-profile-revc27`
+(Config/Wii and the ten earlier gate logs); cnr/copshift launches sat hidden
+with empty logs until the profile config was rebuilt (SD path
+`F:/opencode_tmp/reVC-sd-39.img`, logging, `SIDevice1..3=6`, Wiimote1
+Source=1/Extension=Nunchuk). `cnr` (137.7 s, 1,071,921 B SHA256
+`b0a931db97b56519c4653934d5660792972395c21d75d0ef7ca68e2eefbcafec`) and
+`copshift` (265.2 s, 2,301,276 B SHA256
+`bbcee8cb0afba15997fadfcd6be881a9cdfc7a3883bc7d93cce10787b0b7ad69`) then
+passed, and the ten lost-log gates were rerun on the same ELF (retained logs
+for all 13; one second-pass `idx6` attempt hung in Dolphin `Core::Stop` after
+a clean game exit/0 faults and was repeated cleanly at 100.6 s). Bounded
+release audio fixture `revc80-audio-fixture.txt` (1,088 B SHA256
+`b078c1a4084282e9be1225d467425ccb65b8bceaa121c2a5a068fdf8e9fad285`,
+`1 030` autotest SHA256
+`994b1655e9b3bf3384e05250276a0a967d8ed879cbee31db58da5995cb4b05b6`): exit
+0, 53.8 s, 1,004,575 B log SHA256
+`34ec42a950b5af86fb66641d77c2df31d16eb184a7a8ebb9288771cbce1d3435`, 0
+faults, clean shutdown; `chan=0 probe=0` speaker shot/static/ring/wake/call,
+`WII speaker: ready`, `first clip streaming bytes=300`, call begin 32000
+Hz/1500 ms/4900 B, `first call streaming`, 22050 Hz/900 ms/3100 B, `hcar
+model=145 seated=1 inVeh=1`, 59.9 fps (`revc80-audio-evidence.txt` 3,907 B
+SHA256 `e8677d80bb92b19a7c00858120268ec6334f03c34624c5210cbf8e852a646414`).
+The four fixed transitions are covered by the host test/mutation audit because
+release `CREATE_LOG=1` compiles out `WII_AUDIO_TRACE_LOG`. SD restored
+(`revc73-restore-sd.py`) and verified (`revc58-check-sd.py`):
+`input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`;
+`autotest.txt` 5 B
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`
+(`revc80-sd-verify.txt` 577 B SHA256
+`a3aaf1af84c5e1a3db25fd328f1e545d424438b8234384059b2791124be7d482`). No own
+Dolphin remained; 14 gate logs (21,238,300 B) plus `dolphin.log` (1,850,538
+B), `D:\PortalData\temp` revc80 scratch (108 files, 11,053,132 B) and temp
+`revc80-mut/`/`revc80-tests/` scratch were removed (`revc80-cleanup.txt`
+3,002 B SHA256
+`98eef76a1d2335d5f73fcc3b1cfce621496953604b079bb3304f4a3dd7936f7a`;
+`revc80-log-manifest.txt` 2,532 B SHA256
+`72d2eb022b0646ca0a21bef05a120b9a44b8255e918135842a68bb697336cc74`;
+`revc80-gates-evidence.txt` 18,083 B SHA256
+`301d81882d1f138e9ab3bfc404d88d882166e80a726dbb9cb1e3a25048246611`;
+evidence manifest `revc80-evidence-manifest.txt` 39 files, 3,798 B SHA256
+`adbf0215c5c35c077daabf7f0d431ee221d5f8e1f8a21ad81d07592f9b059c14`). Not
+covered: real Wii hardware/audible audio/real Wiimote speaker; malformed
+duplicate-`fmt ` WAV; IRQ timing vs `StopVoice`; property
+purchase/`CHANGE_GARAGE_TYPE`/`main.scm`; save/replay content validation
+beyond the gates; non-Wii audio backends. Full details and hashes in
+`docs/REVC-80-WII-AUDIO-STACK-AUDIT.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
