@@ -4,6 +4,27 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-89 - Wii save slot probe header validation
+
+- Fixed `C_PcSave::PopulateSlotInfo`: it ignored the `CFileMgr::Read` result
+  and `GetErrorReadWrite` and read into an uninitialized stack `header`, so a
+  truncated save, short read or read error could be marked `SLOT_OK` with
+  undefined name/date data.  It now zero-initializes the header, requires an
+  exact `sizeof(header)` read with a clean FileMgr error state, and marks
+  failed probes `SLOT_CORRUPTED`; valid saves and the explicit empty marker
+  keep their previous states.  Commit
+  `bfe807f4b3b4afcefc9c23a5899079ccc2385d2d`.
+- Extended `tests/wii_audio_streaming_test.cpp` with valid-header, truncated
+  header, injected-short-read, read-error and empty-marker probe checks (326
+  checks on the fix; 9 failures against the parent source); all 25 host tests
+  pass; 12/12 curated mutants killed.
+- Rebuilt release ELF/DOL from `bfe807f4` (ELF 37,530,676 B SHA256
+  `c25f198d.`; DOL 5,455,312 B SHA256 `a83817f4.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run on the ELF from the same
+  release build (2,187.6 s total, no retry); final SD baseline verified.
+- Details: `docs/REVC-89-WII-SAVE-SLOT-PROBE-VALIDATION.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-88 - Wii save short-write error reporting in FileMgr
 
 - Fixed `CFileMgr` short-write reporting for saves: binary `myfwrite` now
