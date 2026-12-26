@@ -1,8 +1,29 @@
 # Changelog
 
 `CHANGELOG.md` did not exist in this repository or its history before
-REVC-84; this file records REVC-84 and points to the full per-unit history
-in `COOP-REVIEW.md` and `docs/REVC-*.md`.
+REVC-84; this file records the latest unit and points to the full per-unit
+history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
+
+## REVC-85 - Wii user-track music boost volume
+
+- Fixed the Wii stream-volume parity gap: `WiiAudioStreaming::ApplyVolume`
+  now applies the in-game MP3 Boost setting (0..65) to non-effect music
+  streams via `WiiAudioMusicBoostVolume()` when
+  `MusicManager.GetRadioInCar() == USERTRACK` and there is no music
+  interruption, matching the OAL/Miles formula.  Effects streams keep their
+  unchanged formulas; the existing `MAX_VOLUME`/ASND ceiling is preserved.
+  Commit `004a57153564e76651eeba3d66440c79ae647c05`.
+- Extended `tests/wii_audio_streaming_test.cpp` with boost volume, pan,
+  effects-isolation and wiring checks (228 checks on the fix; 11 failures
+  against the pre-fix source); all 25 host tests pass; 18/18 curated mutants
+  killed.
+- Rebuilt release ELF/DOL from `004a5715` (ELF 37,529,212 B SHA256
+  `9ceb3217…`; DOL 5,454,800 B SHA256 `5c4acb3e…`); all 13 hidden, muted
+  Dolphin gates passed in 2,208.9 s total across an interrupted/resumed
+  batch (each gate's only clean run, no gate rerun); final SD baseline
+  verified.
+- Details: `docs/REVC-85-WII-MUSIC-BOOST-VOLUME.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
 
 ## REVC-84 - Wii audio length-cache atomic write
 
