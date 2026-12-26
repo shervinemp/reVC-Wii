@@ -145,8 +145,11 @@ C_PcSave::PopulateSlotInfo()
 		WiiTraceReport("[SAVEDEBUG] Probe slot=%d name=%s handle=%d errno=%d\n", i, savename, file, errno);
 #endif
 		if (file != 0) {
-			CFileMgr::Read(file, (char*)&header, sizeof(header));
-			if (strncmp((char*)&header, TopLineEmptyFile, sizeof(TopLineEmptyFile)-1) != 0) {
+			memset(&header, 0, sizeof(header));
+			size_t headerRead = CFileMgr::Read(file, (char*)&header, sizeof(header));
+			if (headerRead != sizeof(header) || CFileMgr::GetErrorReadWrite(file)) {
+				Slots[i] = SLOT_CORRUPTED;
+			} else if (strncmp((char*)&header, TopLineEmptyFile, sizeof(TopLineEmptyFile)-1) != 0) {
 				Slots[i] = SLOT_OK;
 				memcpy(SlotFileName[i], &header.FileName, sizeof(header.FileName));
 				

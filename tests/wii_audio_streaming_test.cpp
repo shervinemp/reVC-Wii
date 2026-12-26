@@ -1438,10 +1438,14 @@ static bool g_saveIoFailWriteSetsError;
 static bool g_saveIoFailWriteReturnsFull;
 static bool g_saveIoErrorFlag;
 static bool g_saveIoFailClose;
+static int g_saveIoReadCalls;
+static int g_saveIoFailReadShortOnCall;
 
 static FILE *testSaveIoFopen(const char *path, const char *mode);
 static size_t testSaveIoFwrite(const void *ptr, size_t size, size_t nmemb,
                                FILE *stream);
+static size_t testSaveIoFread(void *ptr, size_t size, size_t nmemb,
+                              FILE *stream);
 static int testSaveIoFclose(FILE *stream);
 static int testSaveIoFeof(FILE *stream);
 static int testSaveIoFerror(FILE *stream);
@@ -1465,6 +1469,7 @@ testFileMgrDebug(const char *, ...)
 #define debug testFileMgrDebug
 #define fopen testSaveIoFopen
 #define fwrite testSaveIoFwrite
+#define fread testSaveIoFread
 #define fclose testSaveIoFclose
 #define feof testSaveIoFeof
 #define ferror testSaveIoFerror
@@ -1476,6 +1481,7 @@ testFileMgrDebug(const char *, ...)
 
 #undef fopen
 #undef fwrite
+#undef fread
 #undef fclose
 #undef feof
 #undef ferror
@@ -1508,6 +1514,20 @@ testSaveIoFwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream)
 		return partial;
 	}
 	return fwrite(ptr, size, nmemb, stream);
+}
+
+static size_t
+testSaveIoFread(void *ptr, size_t size, size_t nmemb, FILE *stream)
+{
+	g_saveIoReadCalls++;
+	if(g_saveIoFailReadShortOnCall > 0 &&
+	   g_saveIoReadCalls == g_saveIoFailReadShortOnCall){
+		size_t partial = nmemb > 0 ? nmemb - 1 : 0;
+		if(partial > 0 && size > 0)
+			fread(ptr, size, partial, stream);
+		return partial;
+	}
+	return fread(ptr, size, nmemb, stream);
 }
 
 static int
@@ -1611,6 +1631,10 @@ char SaveFileNameJustSaved[260];
 static int g_saveGenericMode;
 static int g_saveGenericCalls;
 static int g_saveBeforeSaveCalls;
+static int g_saveCheckCorruptCalls;
+static unsigned g_saveCheckCorruptMask;
+static int g_saveCheckCorruptSlot;
+static char g_saveCheckCorruptPath[260];
 
 CText TheText;
 
@@ -1686,8 +1710,16 @@ MakeValidSaveName(int32 slot)
 bool
 CheckDataNotCorrupt(int32 slot, char *name)
 {
-	(void)slot;
-	(void)name;
+	g_saveCheckCorruptCalls++;
+	g_saveCheckCorruptSlot = slot;
+	if(name != 0)
+		snprintf(g_saveCheckCorruptPath, sizeof(g_saveCheckCorruptPath), "%s",
+		         name);
+	else
+		g_saveCheckCorruptPath[0] = '\0';
+	if(slot >= 0 && slot < 32 &&
+	   (g_saveCheckCorruptMask & (1u << slot)) != 0)
+		return true;
 	return false;
 }
 
@@ -1709,6 +1741,8 @@ resetSaveIo(void)
 {
 	g_saveIoFopenCalls = 0;
 	g_saveIoWriteCalls = 0;
+	g_saveIoReadCalls = 0;
+	g_saveIoFailReadShortOnCall = 0;
 	g_saveIoCloseCalls = 0;
 	g_saveIoFailWriteOnCall = 0;
 	g_saveIoFailWriteSetsError = false;
@@ -1718,6 +1752,10 @@ resetSaveIo(void)
 	g_saveDeleteCalls = 0;
 	g_saveDeleteFail = false;
 	g_saveDeleteLastPath[0] = '\0';
+	g_saveCheckCorruptCalls = 0;
+	g_saveCheckCorruptMask = 0;
+	g_saveCheckCorruptSlot = -1;
+	g_saveCheckCorruptPath[0] = '\0';
 }
 
 static bool
@@ -2069,6 +2107,172 @@ scenario_save_slot_deletion_reporting(void)
 	remove(path);
 }
 
+struct SaveSlotHeaderFixture
+{
+	int size;
+	wchar FileName[24];
+	SYSTEMTIME SaveDateTime;
+};
+
+static void
+initSaveSlotHeader(SaveSlotHeaderFixture &header, const wchar *name)
+{
+	memset(&header, 0, sizeof(header));
+	header.size = 0x12345678;
+	for(int i = 0; name[i] != 0 && i < 23; i++)
+		header.FileName[i] = name[i];
+	header.FileName[23] = 0;
+	header.SaveDateTime.wYear = 2026;
+	header.SaveDateTime.wMonth = 12;
+	header.SaveDateTime.wDayOfWeek = 6;
+	header.SaveDateTime.wDay = 26;
+	header.SaveDateTime.wHour = 16;
+	header.SaveDateTime.wMinute = 54;
+	header.SaveDateTime.wSecond = 2;
+	header.SaveDateTime.wMilliseconds = 0;
+}
+
+static bool
+writeSaveSlotFixture(const char *path, const void *bytes, size_t length,
+                     bool withTail)
+{
+	FILE *file = fopen(path, "wb");
+	if(file == 0)
+		return false;
+	bool ok = fwrite(bytes, 1, length, file) == length;
+	if(ok && withTail){
+		const char tail[4] = { 'T', 'A', 'I', 'L' };
+		ok = fwrite(tail, 1, sizeof(tail), file) == sizeof(tail);
+	}
+	if(fclose(file) != 0)
+		ok = false;
+	return ok;
+}
+
+static bool
+wideEquals(const wchar *a, const wchar *b)
+{
+	while(*a != 0 && *a == *b){
+		a++;
+		b++;
+	}
+	return *a == *b;
+}
+
+static void
+scenario_save_slot_probe_header_validation(void)
+{
+	static const wchar validName[] = {
+		'R', 'E', 'V', 'C', '8', '9', ' ', 'S', 'A', 'V', 'E', 0
+	};
+	const char *prefix = "revc89-save-slot-GTAVCsf";
+	char paths[SAVE_SLOT_COUNT][260];
+	SaveSlotHeaderFixture header;
+
+	snprintf(DefaultPCSaveFileName, sizeof(DefaultPCSaveFileName), "%s",
+	         prefix);
+	for(int i = 0; i < SAVE_SLOT_COUNT; i++){
+		snprintf(paths[i], sizeof(paths[i]), "%s%d.b", prefix, i + 1);
+		remove(paths[i]);
+	}
+
+	/* A complete header with a valid top line is still accepted. */
+	initSaveSlotHeader(header, validName);
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 7;
+	CHECK(writeSaveSlotFixture(paths[7], &header, sizeof(header), true),
+	      "slot probe: could not create valid-header fixture");
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[7] == SLOT_OK,
+	      "slot probe: valid header was not accepted (slot=%d)", Slots[7]);
+	CHECK(wideEquals(SlotFileName[7], validName),
+	      "slot probe: valid header name was not copied");
+	CHECK(g_saveCheckCorruptCalls == 1,
+	      "slot probe: valid header CheckDataNotCorrupt calls=%d want 1",
+	      g_saveCheckCorruptCalls);
+	CHECK(g_saveCheckCorruptSlot == 7,
+	      "slot probe: valid header CheckDataNotCorrupt slot=%d want 7",
+	      g_saveCheckCorruptSlot);
+	CHECK(strcmp(g_saveCheckCorruptPath, paths[7]) == 0,
+	      "slot probe: valid header CheckDataNotCorrupt path=%s want %s",
+	      g_saveCheckCorruptPath, paths[7]);
+	remove(paths[7]);
+
+	/* A truncated header must not be accepted from uninitialised stack. */
+	initSaveSlotHeader(header, validName);
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 0;
+	CHECK(writeSaveSlotFixture(paths[0], &header, sizeof(header) - 1, false),
+	      "slot probe: could not create short-header fixture");
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[0] == SLOT_CORRUPTED,
+	      "slot probe: short header slot=%d want corrupted", Slots[0]);
+	CHECK(SlotFileName[0][0] == 0,
+	      "slot probe: short header populated a slot name");
+	CHECK(g_saveCheckCorruptCalls == 0,
+	      "slot probe: short header CheckDataNotCorrupt calls=%d want 0",
+	      g_saveCheckCorruptCalls);
+	remove(paths[0]);
+
+	/* A short read whose EOF/error indicators stay clear is also rejected. */
+	initSaveSlotHeader(header, validName);
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 3;
+	CHECK(writeSaveSlotFixture(paths[3], &header, sizeof(header), true),
+	      "slot probe: could not create injected-short-read fixture");
+	g_saveIoFailReadShortOnCall = 1;
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[3] == SLOT_CORRUPTED,
+	      "slot probe: injected short read slot=%d want corrupted", Slots[3]);
+	CHECK(SlotFileName[3][0] == 0,
+	      "slot probe: injected short read populated a slot name");
+	CHECK(g_saveCheckCorruptCalls == 0,
+	      "slot probe: injected short read CheckDataNotCorrupt calls=%d want 0",
+	      g_saveCheckCorruptCalls);
+	resetSaveIo();
+	remove(paths[3]);
+
+	/* A full header read with the FileMgr error flag set is rejected. */
+	initSaveSlotHeader(header, validName);
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 1;
+	CHECK(writeSaveSlotFixture(paths[1], &header, sizeof(header), true),
+	      "slot probe: could not create read-error fixture");
+	g_saveIoErrorFlag = true;
+	PcSaveHelper.PopulateSlotInfo();
+	g_saveIoErrorFlag = false;
+	CHECK(Slots[1] == SLOT_CORRUPTED,
+	      "slot probe: read-error header slot=%d want corrupted", Slots[1]);
+	CHECK(SlotFileName[1][0] == 0,
+	      "slot probe: read-error header populated a slot name");
+	CHECK(g_saveCheckCorruptCalls == 0,
+	      "slot probe: read-error header CheckDataNotCorrupt calls=%d want 0",
+	      g_saveCheckCorruptCalls);
+	resetSaveIo();
+	remove(paths[1]);
+
+	/* The explicit empty-file marker is still left empty. */
+	memset(&header, 0, sizeof(header));
+	memcpy(&header, TopLineEmptyFile, sizeof(TopLineEmptyFile) - 1);
+	resetSaveIo();
+	CHECK(writeSaveSlotFixture(paths[2], &header, sizeof(header), true),
+	      "slot probe: could not create empty-marker fixture");
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[2] == SLOT_EMPTY,
+	      "slot probe: empty marker slot=%d want empty", Slots[2]);
+	CHECK(SlotFileName[2][0] == 0,
+	      "slot probe: empty marker populated a slot name");
+	CHECK(g_saveCheckCorruptCalls == 0,
+	      "slot probe: empty marker CheckDataNotCorrupt calls=%d want 0",
+	      g_saveCheckCorruptCalls);
+	resetSaveIo();
+	remove(paths[2]);
+
+	for(int i = 0; i < SAVE_SLOT_COUNT; i++)
+		remove(paths[i]);
+	DefaultPCSaveFileName[0] = '\0';
+}
+
 int
 main(void)
 {
@@ -2088,6 +2292,7 @@ main(void)
 	scenario_pcclass_save_routine_write_checks();
 	scenario_save_slot_failure_reporting();
 	scenario_save_slot_deletion_reporting();
+	scenario_save_slot_probe_header_validation();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");
 	return g_fails == 0 ? 0 : 1;
