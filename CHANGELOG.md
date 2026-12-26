@@ -4,6 +4,30 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-86 - Wii save failure reporting and FileMgr write errors
+
+- Fixed `CFileMgr::GetErrorReadWrite`: it now returns `myfeof(fd) ||
+  myferror(fd)` instead of only `feof`, so write errors (including save block
+  and checksum writes) are detected while truncated reads still report EOF.
+  Commit `9bf9f9c6f2299836b560c424ad8a555b7e1c6efa`.
+- Fixed `C_PcSave::SaveSlot`: create failure, `GenericSave` failure and close
+  failure now return `2` (non-zero) to the Frontend, the save handle is always
+  closed, `GenericSave`'s error code is preserved and a close failure sets
+  `SAVESTATUS_ERR_SAVE_CLOSE`.
+- Fixed `C_PcSave::PcClassSaveRoutine`: exact header/data `CFileMgr::Write`
+  return counts are checked in addition to `GetErrorReadWrite`; a failure sets
+  `SAVESTATUS_ERR_SAVE_WRITE` and records the save name.
+- Extended `tests/wii_audio_streaming_test.cpp` and its minimal PCSave stub
+  headers (`tests/audio_stub/Font.h`, `Messages.h`, `Text.h`) with FileMgr and
+  save-slot fault-injection checks (282 checks on the fix; 14 failures against
+  the parent source); all 25 host tests pass; 21/21 curated mutants killed.
+- Rebuilt release ELF/DOL from `9bf9f9c6` (ELF 37,530,052 B SHA256
+  `ad6ed776.`; DOL 5,455,184 B SHA256 `cc937aa4.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run (2,130.5 s total, no retry);
+  final SD baseline verified.
+- Details: `docs/REVC-86-WII-SAVE-FAILURE-REPORTING.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-85 - Wii user-track music boost volume
 
 - Fixed the Wii stream-volume parity gap: `WiiAudioStreaming::ApplyVolume`
