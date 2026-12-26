@@ -28,6 +28,9 @@
  *      caches, corrupted length bytes, corrupted trailing bytes and truncated
  *      caches are rejected, and a rejected load never leaves partially loaded
  *      lengths active (GetLength rescans through the decoder instead).
+ *   7. A cache write publishes a completed temporary file atomically: a
+ *      write/flush/fsync/close/rename failure leaves an existing cache file
+ *      byte-for-byte untouched, removes the temporary file and reports failure.
  */
 #define AUDIO_WII
 #define WII_AUDIO_DEBUG
@@ -36,6 +39,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <map>
 #include <string>
@@ -83,7 +87,142 @@ typedef uint32_t bool32;
 #define WII_AUDIO_STREAMING_SOURCE "../src/audio/WiiAudioStreaming.cpp"
 #endif
 
+/* Cache-writer fault injection: the production source is included with its
+ * stdio file operations mapped to local wrappers so the tests can simulate an
+ * SD write/flush/sync/close/rename failure and observe whether a completed
+ * temporary file is atomically published to the final cache path.  The macros
+ * are removed immediately after the include; all test helpers below use the
+ * real stdio functions. */
+static int g_cacheIoWriteCalls;
+static int g_cacheIoFlushCalls;
+static int g_cacheIoFsyncCalls;
+static int g_cacheIoCloseCalls;
+static int g_cacheIoRenameCalls;
+static int g_cacheIoRemoveCalls;
+static int g_cacheIoFailWriteOnCall;
+static bool g_cacheIoFailFlush;
+static bool g_cacheIoFailFsync;
+static bool g_cacheIoFailClose;
+static bool g_cacheIoFailRename;
+static bool g_cacheIoFailRemove;
+static std::vector<std::string> g_cacheIoWritePaths;
+static std::vector<std::string> g_cacheIoRenameFrom;
+static std::vector<std::string> g_cacheIoRenameTo;
+
+static FILE *testCacheIoFopen(const char *path, const char *mode);
+static size_t testCacheIoFwrite(const void *ptr, size_t size, size_t nmemb,
+                                FILE *stream);
+static int testCacheIoFflush(FILE *stream);
+static int testCacheIoFsync(int fd);
+static int testCacheIoFclose(FILE *stream);
+static int testCacheIoRename(const char *from, const char *to);
+static int testCacheIoRemove(const char *path);
+
+#define fopen testCacheIoFopen
+#define fwrite testCacheIoFwrite
+#define fflush testCacheIoFflush
+#define fsync testCacheIoFsync
+#define fclose testCacheIoFclose
+#define rename testCacheIoRename
+#define remove testCacheIoRemove
+
 #include WII_AUDIO_STREAMING_SOURCE
+
+#undef fopen
+#undef fwrite
+#undef fflush
+#undef fsync
+#undef fclose
+#undef rename
+#undef remove
+
+static FILE *
+testCacheIoFopen(const char *path, const char *mode)
+{
+	if(mode != 0 && (strchr(mode, 'w') != 0 || strchr(mode, 'a') != 0 ||
+	                 strchr(mode, '+') != 0))
+		g_cacheIoWritePaths.push_back(path != 0 ? path : "");
+	return fopen(path, mode);
+}
+
+static size_t
+testCacheIoFwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream)
+{
+	g_cacheIoWriteCalls++;
+	if(g_cacheIoFailWriteOnCall > 0 &&
+	   g_cacheIoWriteCalls == g_cacheIoFailWriteOnCall){
+		/* Model a short write (disk full/error): write all but one element. */
+		size_t partial = nmemb > 0 ? nmemb - 1 : 0;
+		if(partial > 0 && size > 0)
+			fwrite(ptr, size, partial, stream);
+		return partial;
+	}
+	return fwrite(ptr, size, nmemb, stream);
+}
+
+static int
+testCacheIoFflush(FILE *stream)
+{
+	g_cacheIoFlushCalls++;
+	int result = fflush(stream);
+	return g_cacheIoFailFlush ? EOF : result;
+}
+
+static int
+testCacheIoFsync(int fd)
+{
+	g_cacheIoFsyncCalls++;
+	int result = fsync(fd);
+	return g_cacheIoFailFsync ? -1 : result;
+}
+
+static int
+testCacheIoFclose(FILE *stream)
+{
+	g_cacheIoCloseCalls++;
+	int result = fclose(stream);
+	return g_cacheIoFailClose ? EOF : result;
+}
+
+static int
+testCacheIoRename(const char *from, const char *to)
+{
+	g_cacheIoRenameCalls++;
+	g_cacheIoRenameFrom.push_back(from != 0 ? from : "");
+	g_cacheIoRenameTo.push_back(to != 0 ? to : "");
+	if(g_cacheIoFailRename)
+		return -1;
+	return rename(from, to);
+}
+
+static int
+testCacheIoRemove(const char *path)
+{
+	g_cacheIoRemoveCalls++;
+	if(g_cacheIoFailRemove)
+		return -1;
+	return remove(path);
+}
+
+static void
+resetCacheIo(void)
+{
+	g_cacheIoWriteCalls = 0;
+	g_cacheIoFlushCalls = 0;
+	g_cacheIoFsyncCalls = 0;
+	g_cacheIoCloseCalls = 0;
+	g_cacheIoRenameCalls = 0;
+	g_cacheIoRemoveCalls = 0;
+	g_cacheIoFailWriteOnCall = 0;
+	g_cacheIoFailFlush = false;
+	g_cacheIoFailFsync = false;
+	g_cacheIoFailClose = false;
+	g_cacheIoFailRename = false;
+	g_cacheIoFailRemove = false;
+	g_cacheIoWritePaths.clear();
+	g_cacheIoRenameFrom.clear();
+	g_cacheIoRenameTo.clear();
+}
 
 /* ------------------------------------------------------------- test state --- */
 
@@ -123,7 +262,7 @@ static int g_decoderCreateCalls = 0;
 static int g_liveDecoders = 0;
 static bool g_failDecoderInit = false;
 static uint32 g_fakeLengths[TOTAL_STREAMED_SOUNDS];
-static const char *g_cachePath = "revc82-test-no-cache/wii_sound.cache";
+static const char *g_cachePath = "revc84-test-no-cache/wii_sound.cache";
 
 bool InitialiseWiiAudioDecoders()
 {
@@ -250,7 +389,8 @@ resetGlobals(void)
 	g_decoderCreateCalls = 0;
 	g_liveDecoders = 0;
 	g_failDecoderInit = false;
-	g_cachePath = "revc82-test-no-cache/wii_sound.cache";
+	g_cachePath = "revc84-test-no-cache/wii_sound.cache";
+	resetCacheIo();
 	for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++)
 		g_fakeLengths[i] = 0;
 	g_states.clear();
@@ -702,7 +842,23 @@ scenario_initialise_failure_and_shutdown(void)
 	      "shutdown terminate calls=%d", g_decoderTerminateCalls);
 }
 
-static const char *TestCachePath = "revc82-test.wii_sound.cache";
+static const char *TestCachePath = "revc84-test.wii_sound.cache";
+
+static std::string
+cacheTempPath(void)
+{
+	return std::string(TestCachePath) + ".tmp";
+}
+
+static bool
+fileExists(const char *path)
+{
+	FILE *file = fopen(path, "rb");
+	if(file == 0)
+		return false;
+	fclose(file);
+	return true;
+}
 
 static void
 appendU32(std::vector<uint8_t> &data, uint32 value)
@@ -746,11 +902,19 @@ fillFakeLengths(uint32 base)
 }
 
 static void
+removeCacheFiles(void)
+{
+	remove(TestCachePath);
+	std::string temp = cacheTempPath();
+	remove(temp.c_str());
+}
+
+static void
 setupCacheWriter(uint32 base)
 {
 	resetGlobals();
 	g_cachePath = TestCachePath;
-	remove(TestCachePath);
+	removeCacheFiles();
 	fillFakeLengths(base);
 }
 
@@ -931,6 +1095,183 @@ scenario_cache_trailing_byte_and_truncation(void)
 	remove(TestCachePath);
 }
 
+static std::vector<uint8_t>
+sentinelCacheBytes(void)
+{
+	const char text[] = "previous-cache-must-survive";
+	std::vector<uint8_t> data;
+	for(size_t i = 0; i < sizeof(text) - 1; i++)
+		data.push_back((uint8_t)text[i]);
+	return data;
+}
+
+static bool
+writePathsMention(const char *path)
+{
+	for(size_t i = 0; i < g_cacheIoWritePaths.size(); i++)
+		if(g_cacheIoWritePaths[i] == path)
+			return true;
+	return false;
+}
+
+static void
+checkFailedCacheWrite(const char *kind, uint32 base,
+                      int failWriteOnCall, bool failFlush, bool failFsync,
+                      bool failClose, bool failRename)
+{
+	std::vector<uint8_t> sentinel = sentinelCacheBytes();
+	std::string temp = cacheTempPath();
+
+	resetGlobals();
+	g_cachePath = TestCachePath;
+	removeCacheFiles();
+	CHECK(writeCacheFile(sentinel),
+	      "%s: could not write sentinel cache", kind);
+	fillFakeLengths(base);
+
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "%s: Initialise failed", kind);
+		CHECK(g_cacheIoRenameCalls == 0,
+		      "%s: load-only Initialise renamed a file", kind);
+
+		g_cacheIoFailWriteOnCall = failWriteOnCall;
+		g_cacheIoFailFlush = failFlush;
+		g_cacheIoFailFsync = failFsync;
+		g_cacheIoFailClose = failClose;
+		g_cacheIoFailRename = failRename;
+
+		bool lengthsOk = true;
+		for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++){
+			if(streaming.GetLength((tTrack)i) != fakeLengthForTrack(i)){
+				lengthsOk = false;
+				break;
+			}
+		}
+		CHECK(lengthsOk, "%s: resolved lengths not returned after failed write",
+		      kind);
+	}
+
+	std::vector<uint8_t> after;
+	bool readBack = readCacheFile(after);
+	CHECK(readBack, "%s: existing cache file disappeared", kind);
+	CHECK(after == sentinel,
+	      "%s: failed write changed existing cache bytes (got %u, want %u)",
+	      kind, (unsigned)after.size(), (unsigned)sentinel.size());
+	CHECK(!fileExists(temp.c_str()),
+	      "%s: temporary cache file was left behind", kind);
+	CHECK(writePathsMention(temp.c_str()),
+	      "%s: cache write did not target temporary path %s", kind,
+	      temp.c_str());
+	CHECK(!writePathsMention(TestCachePath),
+	      "%s: cache write targeted final path directly", kind);
+	if(failRename)
+		CHECK(g_cacheIoRenameCalls == 1,
+		      "%s: rename calls=%d want 1", kind, g_cacheIoRenameCalls);
+	else
+		CHECK(g_cacheIoRenameCalls == 0,
+		      "%s: rename calls=%d want 0", kind, g_cacheIoRenameCalls);
+	CHECK(g_liveDecoders == 0, "%s: live decoders=%d", kind, g_liveDecoders);
+	removeCacheFiles();
+}
+
+static void
+scenario_cache_atomic_publish(void)
+{
+	std::vector<uint8_t> sentinel = sentinelCacheBytes();
+	std::string temp = cacheTempPath();
+
+	/* A successful write goes to the temporary path and is renamed to the
+	 * final cache only after flush/fsync/close succeed. */
+	resetGlobals();
+	g_cachePath = TestCachePath;
+	removeCacheFiles();
+	CHECK(writeCacheFile(sentinel),
+	      "atomic publish: could not write sentinel cache");
+	/* A stale temp file from an interrupted earlier write must be replaced,
+	 * not appended to when the next cache is published. */
+	{
+		FILE *stale = fopen(temp.c_str(), "wb");
+		CHECK(stale != 0, "atomic publish: could not create stale temp");
+		if(stale != 0){
+			fwrite("stale-temp", 1, 10, stale);
+			fclose(stale);
+		}
+	}
+	fillFakeLengths(2000);
+
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "atomic publish: Initialise failed");
+		bool lengthsOk = true;
+		for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++){
+			if(streaming.GetLength((tTrack)i) != fakeLengthForTrack(i)){
+				lengthsOk = false;
+				break;
+			}
+		}
+		CHECK(lengthsOk, "atomic publish: GetLength mismatch");
+	}
+	CHECK(g_cacheIoWriteCalls == 5,
+	      "atomic publish: fwrite calls=%d want 5", g_cacheIoWriteCalls);
+	CHECK(g_cacheIoFlushCalls == 1,
+	      "atomic publish: fflush calls=%d want 1", g_cacheIoFlushCalls);
+	CHECK(g_cacheIoFsyncCalls == 1,
+	      "atomic publish: fsync calls=%d want 1", g_cacheIoFsyncCalls);
+	CHECK(g_cacheIoCloseCalls == 2,
+	      "atomic publish: fclose calls=%d want 2", g_cacheIoCloseCalls);
+	CHECK(g_cacheIoRenameCalls == 1,
+	      "atomic publish: rename calls=%d want 1", g_cacheIoRenameCalls);
+	if(g_cacheIoRenameCalls == 1){
+		CHECK(g_cacheIoRenameFrom[0] == temp,
+		      "atomic publish: rename from '%s' want '%s'",
+		      g_cacheIoRenameFrom[0].c_str(), temp.c_str());
+		CHECK(g_cacheIoRenameTo[0] == TestCachePath,
+		      "atomic publish: rename to '%s' want '%s'",
+		      g_cacheIoRenameTo[0].c_str(), TestCachePath);
+	}
+	CHECK(writePathsMention(temp.c_str()),
+	      "atomic publish: write did not target temporary path %s",
+	      temp.c_str());
+	CHECK(!writePathsMention(TestCachePath),
+	      "atomic publish: write targeted final path directly");
+	CHECK(!fileExists(temp.c_str()),
+	      "atomic publish: temporary cache remained after rename");
+
+	/* The published final file is a complete valid checksummed cache. */
+	prepareCacheReader(7000);
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "atomic publish: reload of published cache failed");
+		CHECK(g_decoderCreateCalls == 0,
+		      "atomic publish: published cache opened %d decoders",
+		      g_decoderCreateCalls);
+		CHECK(streaming.GetLength(STREAMED_SOUND_RADIO_WILD) == 2000,
+		      "atomic publish: first length=%u",
+		      streaming.GetLength(STREAMED_SOUND_RADIO_WILD));
+		CHECK(streaming.GetLength((tTrack)(TOTAL_STREAMED_SOUNDS - 1)) ==
+		      2000u + (uint32)(TOTAL_STREAMED_SOUNDS - 1),
+		      "atomic publish: last length=%u",
+		      streaming.GetLength((tTrack)(TOTAL_STREAMED_SOUNDS - 1)));
+	}
+	CHECK(g_liveDecoders == 0, "atomic publish: live decoders=%d",
+	      g_liveDecoders);
+	removeCacheFiles();
+}
+
+static void
+scenario_cache_write_failures_are_atomic(void)
+{
+	checkFailedCacheWrite("fwrite-fail", 2100, 5, false, false, false, false);
+	checkFailedCacheWrite("fflush-fail", 2200, 0, true, false, false, false);
+	checkFailedCacheWrite("fsync-fail", 2300, 0, false, true, false, false);
+	checkFailedCacheWrite("fclose-fail", 2400, 0, false, false, true, false);
+	checkFailedCacheWrite("rename-fail", 2500, 0, false, false, false, true);
+}
+
 static void
 scenario_cache_legacy_version_rejected(void)
 {
@@ -971,6 +1312,8 @@ main(void)
 	scenario_initialise_failure_and_shutdown();
 	scenario_cache_roundtrip_and_length_corruption();
 	scenario_cache_trailing_byte_and_truncation();
+	scenario_cache_atomic_publish();
+	scenario_cache_write_failures_are_atomic();
 	scenario_cache_legacy_version_rejected();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");

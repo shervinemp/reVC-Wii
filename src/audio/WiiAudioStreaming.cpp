@@ -2,6 +2,11 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+
+#if defined(__STRICT_ANSI__)
+extern "C" int fileno(FILE *);
+#endif
 
 #include "common.h"
 #include "crossplatform.h"
@@ -22,6 +27,7 @@ extern const char *WiiUserCachePath(const char *relative);
 namespace {
 
 const char *LengthCacheFilename = "audio/wii_sound.cache";
+const char *LengthCacheTempSuffix = ".tmp";
 const char LengthCacheMagic[8] = { 'R', 'V', 'W', 'I', 'I', 'A', 'U', 'D' };
 const uint32 LengthCacheVersion = 2;
 const uint32 InvalidLength = (uint32)-1;
@@ -365,7 +371,15 @@ WiiAudioStreaming::WriteLengthCache()
 {
 	if(m_lengthCacheWritten || m_resolvedLengths != TOTAL_STREAMED_SOUNDS)
 		return;
-	FILE *file = fcaseopen(WiiUserCachePath(LengthCacheFilename), "wb");
+	const char *finalPath = WiiUserCachePath(LengthCacheFilename);
+	char tempPath[256];
+	int tempLength = snprintf(tempPath, sizeof(tempPath), "%s%s", finalPath,
+	                          LengthCacheTempSuffix);
+	if(tempLength < 0 || (size_t)tempLength >= sizeof(tempPath)){
+		wiiLog("[WII][AUDIO][STREAMING] length cache path too long\n");
+		return;
+	}
+	FILE *file = fcaseopen(tempPath, "wb");
 	if(file == nil){
 		wiiLog("[WII][AUDIO][STREAMING] cannot create length cache path=%s\n",
 		       LengthCacheFilename);
@@ -380,13 +394,20 @@ WiiAudioStreaming::WriteLengthCache()
 		fwrite(&count, sizeof(count), 1, file) == 1 &&
 		fwrite(m_lengths, sizeof(m_lengths[0]), count, file) == count &&
 		fwrite(&checksum, sizeof(checksum), 1, file) == 1;
-	fclose(file);
+	if(written)
+		written = fflush(file) == 0 && fsync(fileno(file)) == 0;
+	if(fclose(file) != 0)
+		written = false;
+	if(written && rename(tempPath, finalPath) != 0)
+		written = false;
 	if(written){
 		m_lengthCacheWritten = true;
 		WII_AUDIO_TRACE_LOG("[WII][AUDIO][STREAMING] wrote length cache tracks=%u\n",
 		       count);
-	}else
+	}else{
+		remove(tempPath);
 		wiiLog("[WII][AUDIO][STREAMING] length cache write failed\n");
+	}
 }
 
 #endif
