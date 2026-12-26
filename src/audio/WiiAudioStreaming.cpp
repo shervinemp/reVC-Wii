@@ -112,6 +112,12 @@ WiiAudioStreaming::Preload(tTrack track, uint32 stream)
 {
 	if(stream >= MAX_STREAMS)
 		return;
+	/* Preloaded tracks are one-shot: do not inherit the loop flag left by the
+	 * previous track on this stream (radio loops on stream 0, so a cutscene
+	 * preload would otherwise loop forever).  This matches the OAL/Miles
+	 * PreloadStreamedFile backends.  An explicit SetLoop after Preload still
+	 * makes the preloaded track loop. */
+	m_loops[stream] = false;
 	WII_AUDIO_TRACE_LOG("[WII][AUDIO][STREAMING] preload stream=%u track=%u\n",
 	       stream, (uint32)track);
 	if(!Open(stream, track) || !m_streams[stream].Prepare(0)){
