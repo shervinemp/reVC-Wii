@@ -36,6 +36,16 @@ C_PcSave::SetSaveDirectory(const char *path)
 #endif
 }
 
+static bool
+DeleteSaveFile(const char *name)
+{
+#ifdef _WIN32
+	return DeleteFile(name) != 0;
+#else
+	return DeleteFile(name) == 0;
+#endif
+}
+
 bool
 C_PcSave::DeleteSlot(int32 slot)
 {
@@ -47,7 +57,10 @@ C_PcSave::DeleteSlot(int32 slot)
 
 	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
 	sprintf(FileName, "%s%i.b", DefaultPCSaveFileName, slot + 1);
-	DeleteFile(FileName);
+	if (!DeleteSaveFile(FileName)) {
+		PcSaveHelper.nErrorCode = SAVESTATUS_DELETEFAILED8;
+		return false;
+	}
 	SlotSaveDate[slot][0] = '\0';
 	return true;
 }

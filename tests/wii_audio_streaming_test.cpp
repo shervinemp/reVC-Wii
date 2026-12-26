@@ -1551,11 +1551,22 @@ struct SYSTEMTIME
 #define MAX_PATH 260
 #endif
 
-static void
+static int g_saveDeleteCalls;
+static bool g_saveDeleteFail;
+static char g_saveDeleteLastPath[260];
+
+static int
 DeleteFile(const char *path)
 {
-	if(path != 0)
-		remove(path);
+	g_saveDeleteCalls++;
+	if(path == 0){
+		g_saveDeleteLastPath[0] = '\0';
+		return -1;
+	}
+	snprintf(g_saveDeleteLastPath, sizeof(g_saveDeleteLastPath), "%s", path);
+	if(g_saveDeleteFail)
+		return -1;
+	return remove(path);
 }
 
 #define __GTA_GAME_H__
@@ -1704,6 +1715,9 @@ resetSaveIo(void)
 	g_saveIoFailWriteReturnsFull = false;
 	g_saveIoErrorFlag = false;
 	g_saveIoFailClose = false;
+	g_saveDeleteCalls = 0;
+	g_saveDeleteFail = false;
+	g_saveDeleteLastPath[0] = '\0';
 }
 
 static bool
@@ -1956,6 +1970,69 @@ scenario_save_slot_failure_reporting(void)
 	remove(written);
 }
 
+static void
+scenario_save_slot_deletion_reporting(void)
+{
+	const char *base = "revc87-save-delete-GTAVCsf";
+	const char *path = "revc87-save-delete-GTAVCsf1.b";
+	remove(path);
+	strcpy(DefaultPCSaveFileName, base);
+
+	FILE *fixture = fopen(path, "wb");
+	CHECK(fixture != 0, "delete slot: could not create success fixture");
+	if(fixture != 0){
+		fwrite("KEEP", 1, 4, fixture);
+		fclose(fixture);
+	}
+	resetSaveIo();
+	SlotSaveDate[0][0] = L'X';
+	SlotSaveDate[0][1] = L'\0';
+	PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
+	bool deleted = PcSaveHelper.DeleteSlot(0);
+	CHECK(deleted, "delete slot: successful delete returned false");
+	CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_SUCCESSFUL,
+	      "delete slot: success code=%d want success",
+	      (int)PcSaveHelper.nErrorCode);
+	CHECK(g_saveDeleteCalls == 1,
+	      "delete slot: success DeleteFile calls=%d want 1",
+	      g_saveDeleteCalls);
+	CHECK(strcmp(g_saveDeleteLastPath, path) == 0,
+	      "delete slot: success DeleteFile path=%s want %s",
+	      g_saveDeleteLastPath, path);
+	CHECK(SlotSaveDate[0][0] == 0,
+	      "delete slot: success did not clear slot date");
+	CHECK(!fileExists(path), "delete slot: success left file behind");
+	remove(path);
+
+	fixture = fopen(path, "wb");
+	CHECK(fixture != 0, "delete slot: could not create failure fixture");
+	if(fixture != 0){
+		fwrite("KEEP", 1, 4, fixture);
+		fclose(fixture);
+	}
+	resetSaveIo();
+	g_saveDeleteFail = true;
+	SlotSaveDate[0][0] = L'Y';
+	SlotSaveDate[0][1] = L'\0';
+	PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+	deleted = PcSaveHelper.DeleteSlot(0);
+	CHECK(!deleted, "delete slot: failed delete returned success");
+	CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_DELETEFAILED8,
+	      "delete slot: failure code=%d want delete-failed",
+	      (int)PcSaveHelper.nErrorCode);
+	CHECK(g_saveDeleteCalls == 1,
+	      "delete slot: failure DeleteFile calls=%d want 1",
+	      g_saveDeleteCalls);
+	CHECK(strcmp(g_saveDeleteLastPath, path) == 0,
+	      "delete slot: failure DeleteFile path=%s want %s",
+	      g_saveDeleteLastPath, path);
+	CHECK(SlotSaveDate[0][0] == L'Y',
+	      "delete slot: failed delete cleared slot date");
+	CHECK(fileExists(path), "delete slot: failed delete removed fixture");
+	resetSaveIo();
+	remove(path);
+}
+
 int
 main(void)
 {
@@ -1974,6 +2051,7 @@ main(void)
 	scenario_filemgr_read_write_error_detection();
 	scenario_pcclass_save_routine_write_checks();
 	scenario_save_slot_failure_reporting();
+	scenario_save_slot_deletion_reporting();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");
 	return g_fails == 0 ? 0 : 1;
