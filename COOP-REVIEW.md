@@ -5846,6 +5846,126 @@ teardown faults on first-pass garage/toyrace (clean on immediate same-ELF
 rerun, no source change). Full details and hashes in
 `docs/REVC-78-RC-BOAT-BIKE-STATE-SWEEP.md`.
 
+## REVC-79: timed-active bomb fuse preservation, remaining RC/heli/3-4P/crane sweep and transient teardown characterization
+
+**One real release-affecting defect found and fixed; remaining sweep
+runtime-verified; no speculative change for transient shutdown faults.**
+(1) `CStoredCar::StoreCar`/`RestoreCar` saved bomb type and rigger slot but
+not `m_nBombTimer`, so an armed `CARBOMB_TIMEDACTIVE` vehicle stored in a
+hideout came back with `timer=0`, and `CVehicle::ProcessDelayedExplosion`
+returned immediately forever: a permanent dud. Fix commit
+`f5440b4e257b0cf2e78ebef6aca5cd43c164de57` (parent
+`79d3d242ed07dbe64c7d7c3cce67603ba2825bdb`, 4 files, +173: `Garages.cpp` +21,
+`GarageParty.h` +33, `wii_garage_metric_test.cpp` +42,
+`wii_garage_party_test.cpp` +77) adds pure helpers
+`GarageStoredCarBombTimerCode` / `GarageStoredCarBombTimer` using free
+`CStoredCar::m_nFlags` bits 11..23 (13-bit ms countdown, max `0x1FFF`, 0 =
+none/not timed-active; old saves decode 0; `VALIDATE_SIZE(CStoredCar, 0x28)`
+and save size 7876 unchanged). `StoreCar` ORs the code beside the REVC-78
+rigger bits; `RestoreCar` writes `m_nBombTimer`, and for a positive timer
+sets/registers `m_pBlowUpEntity` from the restored rigger (fallback
+`FindPlayerPed()`).
+
+**Runtime routes.** `revc79-hideout-timed-bike.txt` (1,088 B SHA256
+`f6672ab5...a77c711e498`) with `revc78-autotest2p60.txt`: natural hideout
+close stored one armed PCJ600 191 (`bomb=4`, rigger player 2, `timer=6000`).
+Pre-fix `revc79-diag-hideout-timed-pre` restored it at t=24505 as
+`status=4 hp=1000 bomb=4 rigger=1 riggerp=2 timer=0` and it stayed alive
+through t=42006 (dud); post-fix `revc79-diag-hideout-timed-post` restored
+`timer=3961`, counted `2731 -> 1499 -> 268` and by t=31012 was
+`status=5 hp=0 bomb=0 rigger=0 timer=0`, staying wrecked through t=42006.
+Remaining RC models `revc79-rc-models.txt` (`rcgive`/`rcdmg 5000` for
+RCBARON 194, RCRAIDER 195, RCGOBLIN 231) all reached `status=5 hp=0`,
+`remote=1 mode=1 timeLost` set, then `alive=0` removal; together with RC
+Bandit 171 in REVC-78 all four RC vehicles are covered. 3-player
+(`revc79-autotest3p60.txt`) and 4-player (`revc75-autotest4p60.txt`)
+`revc78-bike-death-2p.txt` runs showed session on/partners joined, player 2
+riding along, session off/partners out on `down 11000`, burning/wrecked bike
+and session on/partners rejoined after respawn. `revc79-heli-blow.txt`
+spawned/damaged Sparrow 199, Hunter 155 (`bomb=4 timer=6000`) and Sea Sparrow
+177 (`app=3`): each cleared to `status=5 hp=0 bomb=0 riggerp=0 timer=0`;
+`revc79-heli-drive.txt` seated player 1 in Sparrow 199 (`status=0 seated=1`)
+for 30 s. `revc79-crane.txt` (`cranetest 5000 145`, crane idx 0 model 674)
+ran state `0 -> 1 -> 3 -> 2 -> 4 -> 5 -> 0`, `picked=1` then
+`picked=0 collected=1`, with the Cheetah following the hook
+(`car_pos=...-0.606`) and alive `hp=1000`; garage `GARAGE_CRUSHER` is an
+empty `break;` and `CrushedCarId` is never assigned (audited only). Plane
+attempts are not coverage: Skimmer 190 is a boat model and forcing it as
+`CAutomobile` caused `Invalid read 0x48 PC=0x801a7cc0`; DeadDodo 181 reports
+`plane=1` but forced `CAutomobile` hit `Invalid read 0x48 PC=0x801a7d30` on
+its first update, both in `CVehicleModelInfo::GetWheelPosn`
+(`VehicleModelInfo.cpp:745`) due to missing wheel nodes; `MI_DODO=-2` is the
+legacy sentinel; no source change. Remaining stored bomb/timer states
+(`CARBOMB_TIMED`, `ONIGNITION*`, detonated remote `CARBOMB_NONE` 500 ms) and
+`BlowUpCarsCheat`/`StopCarFromBlowingUp`/`BlowUpRCBuggy` were source-audited;
+`ExtinguishCarFire` was reached in the 3P/4P bike route (`fire=1 hp=200` ->
+`status=4 hp=300 fire=0`).
+
+**Release rebuilt from `f5440b4e`.** ELF
+`build-wii-release/src/reVC.elf`: **37,521,904 B**, MD5
+`1EF3171A5DE530B72CF94DFE68B8821E`, SHA256
+`881fc4be395f8b3428a390e63b5b1f566a1c7e9b291a770b3a10a067300eea54`; DOL
+**5,453,520 B**, MD5 `3D4B6847BC9CD536FF340A726768BC9C`, SHA256
+`b2fff354b7944edd776969237fb20adca151c1e69daaa55aed205894abba32c1`
+(ELF +1,436 B, DOL +192 B vs REVC-78; loadable 5,453,252 B +208 B); release
+gate `revc79-release-gate.txt` 1,021 B SHA256
+`33ca7d1358b0ab7a05fae1e12e34d7f8591dd237f75b4401bbc1c19eddc84595`, stamp
+`'Dec 25 2026 20:16:16 UTC'`, git SHA `f5440b4e...`, normalized loadable
+SHA256 `048ec5eb5e931f8d67c52a0a9d5cd5907fb4df9ff4393c4eba00d335eb4c01c6`.
+All **13 first-pass gates passed cleanly** on this ELF and **6 extra
+garage/toyrace repeats (3 each) were also clean** (`exitCode=0`, 0 fault
+markers, `Shutdown complete` 1, expected autotest quit/gameplay outcome):
+HD replay frames=477/4 player_peds/3 partner_peds/GenericSave OK/quicksave;
+garage respray on player 2/released; hideout 16/17/18/25 open/full; KOTH
+player 1 +$1000; toyrace baseline and driven player 3 +$1000; dance-off 65
+hits/+$1130; smuggling delivered 4+4+4 crates/wall back; cops & robbers
+delivered; Cop Shift clean spawn `base=0.870 z=14.642 t=176762`/case
+open/lost leash/siren off/wall back. The REVC-78 transient shutdown-only
+teardown faults (`memset+0xbc PC 0x8045ee74` garage, `KThrQueueBlock
+thread.c:250 PC 0x803ba8f8` toyrace) did not recur on N79; historical
+other-lane logs had no matching PC patterns, so no source change was made.
+`revc79-log-manifest.txt` 5,469 B SHA256
+`af35bae514ecc5cab8fe9a1ef09ca349b3529fb88f4dcbb355edcd6373944d90` (30 logs,
+43,868,162 B); `revc79-evidence.txt` 19,195 B SHA256
+`1dbd890312d985202044735a51c178f04fd6f880ef54c67f92b3fd0944eae34a`;
+`revc79-gates-evidence.txt` 9,361 B SHA256
+`3981b5ea2a4e1e03b07a085d9c44bc73aa4c1470af725c5060f94caffeaf6c5f`.
+
+**Host tests, mutation audit, SD and cleanup.** All 23 host tests exit 0,
+`count 23 failed 0` (`revc79-tests-fix3.txt` 2,650 B SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f`).
+Mutation audit `revc79-mutate.py`: **34 mutants - 33 killed, 1
+proven-equivalent survivor, 0 unproven** (`N13_decode_signed_shift`: signed
+right shift only sign-extends bits discarded by the `0x1FFF` mask; every
+32-bit input decodes identically). Three weak source pins found on the first
+audit run (dropped `|=`, culprit initializer, missing player fallback) were
+strengthened, after which all 19 `Garages.cpp` mutants are killed; results
+`revc79-mut-results.json` 12,385 B SHA256
+`c74e7c3d385cba1ca8fa0a3691bd969fd30df853214e10690438f9d45ca4532e`, log
+`revc79-mut.log` 6,440 B SHA256
+`1c12647b35840012f09398b0822e41d9d9030be86b895d873e0d9e752b3952df`. SD
+restored through `revc73-restore-sd.py` and verified with
+`revc58-check-sd.py`: `/APPS/REVC/input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`;
+`/APPS/REVC/autotest.txt` 5 B
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`. No
+Dolphin process used this profile (only other lanes' Ballanced/Tekken
+`tkdr-check-a.dol` and `n871_dolphin`/`tstacer` processes were present); all
+30 `dolphin-revc56-revc79-*.log` files, four `revc79-diag-*.elf` copies
+(150,419,272 B) and `revc79-mut/` were removed after manifest/evidence
+extraction (`revc79-cleanup.txt` 805 B SHA256
+`7d9031ce4481c029d06b030719344d01475dbd5a8108629404e2afca4717d3ae`). Not
+covered: real Wii hardware/audio; property purchase/`CHANGE_GARAGE_TYPE`/
+`main.scm`; script/cheat and `MakePlayerSafe(true)` callers; valid runtime
+plane models (none reachable: Skimmer 190 is boat, DeadDodo 181 fails in
+`GetWheelPosn`, `MI_DODO=-2` sentinel; RC Baron 194 covered); garage
+`GARAGE_CRUSHER` (dead branch, crane collection run directly); stored timers
+for `CARBOMB_TIMED`/`CARBOMB_ONIGNITION*`/detonated remote
+`CARBOMB_NONE`; non-player rigger identity (player slots 0..3 only); old-save
+file round-trip beyond bit-layout/unit tests; real-hardware transient
+teardown faults. Full details and hashes in
+`docs/REVC-79-STATE-FUSE-SWEEP.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
