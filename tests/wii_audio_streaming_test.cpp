@@ -1440,12 +1440,16 @@ static bool g_saveIoErrorFlag;
 static bool g_saveIoFailClose;
 static int g_saveIoReadCalls;
 static int g_saveIoFailReadShortOnCall;
+static int g_saveIoFputcCalls;
+static int g_saveIoFailFputcOnCall;
+static bool g_saveIoFailFputcSetsError;
 
 static FILE *testSaveIoFopen(const char *path, const char *mode);
 static size_t testSaveIoFwrite(const void *ptr, size_t size, size_t nmemb,
                                FILE *stream);
 static size_t testSaveIoFread(void *ptr, size_t size, size_t nmemb,
                               FILE *stream);
+static int testSaveIoFputc(int c, FILE *stream);
 static int testSaveIoFclose(FILE *stream);
 static int testSaveIoFeof(FILE *stream);
 static int testSaveIoFerror(FILE *stream);
@@ -1470,6 +1474,7 @@ testFileMgrDebug(const char *, ...)
 #define fopen testSaveIoFopen
 #define fwrite testSaveIoFwrite
 #define fread testSaveIoFread
+#define fputc testSaveIoFputc
 #define fclose testSaveIoFclose
 #define feof testSaveIoFeof
 #define ferror testSaveIoFerror
@@ -1482,6 +1487,7 @@ testFileMgrDebug(const char *, ...)
 #undef fopen
 #undef fwrite
 #undef fread
+#undef fputc
 #undef fclose
 #undef feof
 #undef ferror
@@ -1528,6 +1534,19 @@ testSaveIoFread(void *ptr, size_t size, size_t nmemb, FILE *stream)
 		return partial;
 	}
 	return fread(ptr, size, nmemb, stream);
+}
+
+static int
+testSaveIoFputc(int c, FILE *stream)
+{
+	g_saveIoFputcCalls++;
+	if(g_saveIoFailFputcOnCall > 0 &&
+	   g_saveIoFputcCalls == g_saveIoFailFputcOnCall){
+		if(g_saveIoFailFputcSetsError)
+			g_saveIoErrorFlag = true;
+		return EOF;
+	}
+	return fputc(c, stream);
 }
 
 static int
@@ -1743,6 +1762,9 @@ resetSaveIo(void)
 	g_saveIoWriteCalls = 0;
 	g_saveIoReadCalls = 0;
 	g_saveIoFailReadShortOnCall = 0;
+	g_saveIoFputcCalls = 0;
+	g_saveIoFailFputcOnCall = 0;
+	g_saveIoFailFputcSetsError = false;
 	g_saveIoCloseCalls = 0;
 	g_saveIoFailWriteOnCall = 0;
 	g_saveIoFailWriteSetsError = false;
@@ -1864,6 +1886,96 @@ scenario_filemgr_read_write_error_detection(void)
 		      "filemgr: close reopen write failed");
 	}
 	remove(shortWritePath);
+}
+
+static void
+scenario_filemgr_text_write_error_detection(void)
+{
+	const char *path = "revc90-filemgr-text-write.txt";
+	remove(path);
+
+	/* Clean text-mode writes still translate LF to CRLF. */
+	resetSaveIo();
+	int fd = CFileMgr::OpenFile(path, "w");
+	CHECK(fd > 0, "filemgr text: open clean write failed fd=%d", fd);
+	if(fd > 0){
+		size_t wrote = CFileMgr::Write(fd, "A\nB", 3);
+		CHECK(wrote == 3,
+		      "filemgr text: clean write wrote=%u want 3",
+		      (unsigned)wrote);
+		CHECK(CFileMgr::GetErrorReadWrite(fd) == 0,
+		      "filemgr text: clean write reported an error");
+		CHECK(g_saveIoFputcCalls == 4,
+		      "filemgr text: clean write fputc calls=%d want 4",
+		      g_saveIoFputcCalls);
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr text: close clean write failed");
+	}
+	CHECK(fileHasBytes(path, 4),
+	      "filemgr text: clean write did not expand LF to CRLF");
+	remove(path);
+
+	/* A failed CR write in the LF expansion is reported, not ignored. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(path, "w");
+	CHECK(fd > 0, "filemgr text: open CR-failure write failed fd=%d", fd);
+	if(fd > 0){
+		g_saveIoFailFputcOnCall = 2;
+		g_saveIoFailFputcSetsError = false;
+		size_t wrote = CFileMgr::Write(fd, "A\nB", 3);
+		CHECK(wrote == 1,
+		      "filemgr text: CR-failure write wrote=%u want 1",
+		      (unsigned)wrote);
+		CHECK(CFileMgr::GetErrorReadWrite(fd) != 0,
+		      "filemgr text: CR failure without ferror was not remembered");
+		CHECK(g_saveIoFputcCalls == 2,
+		      "filemgr text: CR-failure fputc calls=%d want 2",
+		      g_saveIoFputcCalls);
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr text: close CR-failure write failed");
+	}
+	CHECK(fileHasBytes(path, 1),
+	      "filemgr text: CR failure wrote extra bytes after failure");
+	remove(path);
+
+	/* A failed LF write after a successful CR also reports short/failed. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(path, "w");
+	CHECK(fd > 0, "filemgr text: open LF-failure write failed fd=%d", fd);
+	if(fd > 0){
+		g_saveIoFailFputcOnCall = 3;
+		g_saveIoFailFputcSetsError = false;
+		size_t wrote = CFileMgr::Write(fd, "A\nB", 3);
+		CHECK(wrote == 1,
+		      "filemgr text: LF-failure write wrote=%u want 1",
+		      (unsigned)wrote);
+		CHECK(CFileMgr::GetErrorReadWrite(fd) != 0,
+		      "filemgr text: LF failure without ferror was not remembered");
+		CHECK(g_saveIoFputcCalls == 3,
+		      "filemgr text: LF-failure fputc calls=%d want 3",
+		      g_saveIoFputcCalls);
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr text: close LF-failure write failed");
+	}
+	CHECK(fileHasBytes(path, 2),
+	      "filemgr text: LF failure wrote extra bytes after failure");
+	remove(path);
+
+	/* Reopening the slot clears the remembered text write error. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(path, "w");
+	CHECK(fd > 0, "filemgr text: reopen after failure failed fd=%d", fd);
+	if(fd > 0){
+		CHECK(CFileMgr::Write(fd, "C", 1) == 1,
+		      "filemgr text: clean write after reopen was short");
+		CHECK(CFileMgr::GetErrorReadWrite(fd) == 0,
+		      "filemgr text: write error survived reopen");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr text: close reopen write failed");
+	}
+	CHECK(fileHasBytes(path, 1),
+	      "filemgr text: reopen clean write bytes mismatch");
+	remove(path);
 }
 
 static void
@@ -2289,6 +2401,7 @@ main(void)
 	scenario_cache_write_failures_are_atomic();
 	scenario_cache_legacy_version_rejected();
 	scenario_filemgr_read_write_error_detection();
+	scenario_filemgr_text_write_error_detection();
 	scenario_pcclass_save_routine_write_checks();
 	scenario_save_slot_failure_reporting();
 	scenario_save_slot_deletion_reporting();

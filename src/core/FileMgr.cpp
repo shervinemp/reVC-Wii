@@ -133,8 +133,10 @@ static int
 myfputc(int c, int fd)
 {
 	/* translate LF to CRLF */
-	if(myfiles[fd].isText && c == 012)
-		fputc(015, myfiles[fd].file);
+	if(myfiles[fd].isText && c == 012){
+		if(fputc(015, myfiles[fd].file) == EOF)
+			return EOF;
+	}
 	return fputc(c, myfiles[fd].file);
 }
 
@@ -201,10 +203,11 @@ myfwrite(void *buf, size_t elt, size_t n, int fd)
 		p = (unsigned char*)buf;
 		for(i = 0; i < n; i++){
 			c = *p++;
-			myfputc(c, fd);
-			if(feof(myfiles[fd].file))	// is this right?
+			if(myfputc(c, fd) == EOF)
 				break;
 		}
+		if(i != n)
+			myfiles[fd].writeError = true;
 		return i / elt;
 	}
 	size_t written = fwrite(buf, elt, n, myfiles[fd].file);
