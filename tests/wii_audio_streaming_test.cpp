@@ -1738,9 +1738,11 @@ scenario_filemgr_read_write_error_detection(void)
 	const char *readPath = "revc86-save-test-read.b";
 	const char *normalPath = "revc86-save-test-normal.b";
 	const char *errorPath = "revc86-save-test-error.b";
+	const char *shortWritePath = "revc87-save-test-short.b";
 	remove(readPath);
 	remove(normalPath);
 	remove(errorPath);
+	remove(shortWritePath);
 
 	FILE *fixture = fopen(readPath, "wb");
 	CHECK(fixture != 0, "filemgr: could not create read fixture");
@@ -1790,6 +1792,40 @@ scenario_filemgr_read_write_error_detection(void)
 		      "filemgr: close error write failed");
 	}
 	remove(errorPath);
+
+	/* A short write whose stdio ferror indicator stays clear must still be
+	 * remembered as a write error, because GenericSave checks only
+	 * GetErrorReadWrite after its checksum write. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(shortWritePath, "wb");
+	CHECK(fd > 0, "filemgr: open short write failed fd=%d", fd);
+	if(fd > 0){
+		g_saveIoFailWriteOnCall = 1;
+		g_saveIoFailWriteSetsError = false;
+		g_saveIoFailWriteReturnsFull = false;
+		size_t wrote = CFileMgr::Write(fd, "DATA", 4);
+		CHECK(wrote == 3, "filemgr: short write wrote=%u want 3",
+		      (unsigned)wrote);
+		CHECK(CFileMgr::GetErrorReadWrite(fd) != 0,
+		      "filemgr: short write without ferror was not remembered");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr: close short write failed");
+	}
+	remove(shortWritePath);
+
+	/* Reopening the slot clears the remembered write error. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(shortWritePath, "wb");
+	CHECK(fd > 0, "filemgr: reopen after short write failed fd=%d", fd);
+	if(fd > 0){
+		CHECK(CFileMgr::Write(fd, "DATA", 4) == 4,
+		      "filemgr: clean write after reopen was short");
+		CHECK(CFileMgr::GetErrorReadWrite(fd) == 0,
+		      "filemgr: write error survived reopen");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr: close reopen write failed");
+	}
+	remove(shortWritePath);
 }
 
 static void

@@ -21,6 +21,7 @@ const char *_psGetUserFilesFolder();
 struct myFILE
 {
 	bool isText;
+	bool writeError;
 	FILE *file;
 };
 
@@ -75,6 +76,7 @@ myfopen(const char *filename, const char *mode)
 	return 0;	// no free fd
 found:
 	myfiles[fd].isText = strchr(mode, 'b') == nil;
+	myfiles[fd].writeError = false;
 	p = realmode;
 	while(*mode)
 		if(*mode != 't' && *mode != 'b')
@@ -205,7 +207,10 @@ myfwrite(void *buf, size_t elt, size_t n, int fd)
 		}
 		return i / elt;
 	}
-	return fwrite(buf, elt, n, myfiles[fd].file);
+	size_t written = fwrite(buf, elt, n, myfiles[fd].file);
+	if(written != n)
+		myfiles[fd].writeError = true;
+	return written;
 }
 
 static int
@@ -231,7 +236,7 @@ myferror(int fd)
 {
 	if(fd <= 0 || fd >= NUMFILES || myfiles[fd].file == nil)
 		return -1;
-	return ferror(myfiles[fd].file);
+	return ferror(myfiles[fd].file) || myfiles[fd].writeError;
 }
 
 
