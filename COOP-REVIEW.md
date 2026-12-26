@@ -5717,6 +5717,135 @@ crusher, impound and chop-shop transitions; Skimmer and boats other than
 163/182/183/184; 2-4 player natural death/respawn runs. Full details and all
 hashes in `docs/REVC-77-STATE-TRANSITION-SWEEP.md`.
 
+## REVC-78: RC, boat, heli/plane and hideout state-transition sweep, rigged-wreck/rigger-store/RC-remote fixes, natural hideout and 2-player death routes
+
+**Three real release-affecting defects found and fixed; natural hideout
+door store/restore, 2-player death/respawn and Skimmer/Dinghy natural death
+routes runtime-verified; release rebuilt.** (1) `CAutomobile::BlowUpCar`
+cleared `m_bombType` but not `m_pBombRigger`; `CBike::BlowUpCar` and
+`CBoat::BlowUpCar` cleared neither, so a wrecked rigged PCJ600 stored in a
+hideout came back as a live rigged bomb. (2) `CStoredCar::StoreCar` /
+`RestoreCar` did not preserve the bomb rigger's player slot, so a partner's
+bomb reverted to player 1 on restore. (3) Generic damage to a
+remote-controlled RC Bandit (`CVehicle::InflictDamage` -> `BlowUpCar`) never
+called `CRemote::TakeRemoteControlledCarFromPlayer()`, so `m_pRemoteVehicle`
+stayed on the wreck and `CPlayerInfo`'s remote-loss fade/removal/camera
+restore never started. Fix commit
+`1d4722ede063cb5e822641c6eb596b28d73bf6af` (parent
+`9b1f79455f8663bc826cf50b7531f4c928ed52e1`, 9 files, +198/-5: Garages +21/-3,
+GarageParty.h +29, PartySource.h +11, Automobile +12, Bike +4, Boat +4, tests
++64/-2/+43/+10) adds pure helpers `GarageStoredCarRiggerCode` /
+`GarageStoredCarRiggerSlot` (slot+1 in free bits 8..10 of existing 32-bit
+`CStoredCar::m_nFlags`; layout 0x28 B and save size unchanged; 0/invalid
+falls back to `FindPlayerPed()`), clears `m_bombType`/`m_pBombRigger` in all
+three `BlowUpCar`s, and releases the focused remote vehicle at the top of
+`CAutomobile::BlowUpCar` when
+`PartyRemoteVehicleDropsOnBlowUp(m_pRemoteVehicle == this, GetStatus() == STATUS_WRECKED)`
+is true.
+
+**Runtime routes.** Natural hideout route `revc78-hideout-rigged-bike.txt`
+(1,088 B SHA256 `492f6937...59416`) open/stored-2/restored two PCJ600s via
+player warps at the hideout door (not direct store/restore ops): pre-fix
+`revc78-diag-hideout-pre` restored the timed bike as `bomb=2 riggerp=1` and
+the blown bike as `bomb=4 riggerp=1` (`chosen=1 bomb=4`); post-fix
+`revc78-diag-hideout-post` restored `bomb=2 riggerp=2` and `bomb=0
+riggerp=0`. RC route `revc78-rc-destroy.txt` (1,088 B SHA256
+`f1707a3f...17d4c73`) gives MI_RCBANDIT 171 then `InflictDamage(..., 5000)`:
+pre-fix `revc78-diag-rc-pre` logged `status=5 remote=1 mode=0 timeLost=0`
+through its last probe t=43058 and exited -1 with no shutdown (log 1,062,730
+B SHA256 `2932b3cb...4c2bdecb4`); post-fix `revc78-diag-rc-post` logged
+`rcdmg ... remote=1 mode=1 timeLost=16037` at t=16013, `remote=0 mode=0` at
+t=18032, `alive=0` at t=18532, clean exit (1,200,994 B SHA256
+`6d57e2ec...5c1a8fe9c2`, 0 faults, shutdown 1). 2-player route
+`revc78-bike-death-2p.txt` (1,088 B SHA256 `ccb34267...c24a2a68`) +
+`revc78-autotest2p60.txt` (5 B SHA256 `b1fcd069...bb0bad599`): partner 2
+rode pillion (`WII coop: player 2 in (riding along)`, `pax=1`, p2 seat=2),
+session off at `down 11000`; burning PCJ600 `status=0 hp=200 fire=1
+ftimer=2569` at t=17081 became `status=4 hp=300 fire=0 ftimer=0` at t=17788,
+session on/player 2 back at the hospital, clean exit (log 1,624,137 B SHA256
+`1e594de5...ae8bc17`). `revc78-boat-death-skimmer.txt` (190) and
+`revc78-boat-death-dinghy.txt` (203) both reached natural
+`ExtinguishCarFire`: burning probes `hp=200 ftimer=2569` at t=17081/17082
+became `hp=300 ftimer=0` (Skimmer pre t=17780, post t=17788; Dinghy t=17799)
+and stayed alive to t=54501/54503; all clean exit 0, 0 faults, shutdown 1
+(1,638,138 B SHA256 `d1875624...c56a3014`, 1,598,740 B SHA256 `e400d5b8...bd160d20`,
+1,587,977 B SHA256 `fd9fcad9...b7396f7b67`). Model IDs corrected from
+`ModelIndices.h`: Predator is `MI_PREDATOR=160` (REVC-77's "163" label was
+not a boat); Skimmer=190, Dinghy=203, PCJ600=191, RCBandit=171.
+
+**Sweep.** Audited `CHeli`/`CPlane` scripted mission classes (own status /
+frame-explosion timers, no bomb/`BlowUpCar` fields), drivable
+heli/plane models (CAutomobile appearance paths), `CRemote`/`PlayerInfo`,
+respray/bomb-shop/collect-car/tidy/crane/crusher paths and the absence of a
+separate impound/chop-shop garage type in this tree; no further release
+defects. Retained stock divergence: `StoreCar`/`RestoreCar` saves bomb type
+and rigger slot but not `m_nBombTimer`, so a timed-active bomb restores with
+timer 0. Details in `docs/REVC-78-RC-BOAT-BIKE-STATE-SWEEP.md`.
+
+**Release rebuilt from `1d4722ed`.** Build log `revc78-build-final.log`
+1,134 B SHA256 `0b5a4e1e...8df3ee7169`; new ELF
+`build-wii-release/src/reVC.elf`: **37,520,468 B**, MD5
+`241E7A849EF8DA561460782EBCF7FBF1`, SHA256
+`b4292475b0a840bc48495bf2bd0d3915f1787346dd2f8a8b9f36d34e2c2c431e`; DOL
+**5,453,328 B**, MD5 `DDED5458C7F6E6C000F005D3B739CFA1`, SHA256
+`862402c380fd260a814d946c786dee56466c7cc8974dfafb13ef1e8ad6feb995`;
+gate `revc78-release-gate.txt` 1,021 B SHA256
+`20652366f7725a02548ede3ab885ba5acb87950e0db2870660e9e417486ce383`,
+stamp `'Dec 25 2026 18:48:23 UTC'`, git SHA
+`1d4722ede063cb5e822641c6eb596b28d73bf6af`, normalized loadable SHA256
+`7c7310dd...b203f57fdb`, loadable 5,453,044 B (+312 B; ELF +2,696 B, DOL +320
+B). All 13 gates reached expected autotest quit and gameplay outcomes on the
+new ELF. 11 shut down cleanly first pass; first-pass garage (120 s) hit
+`Invalid write 0x10 PC=0x8045ee74` (`memset+0xbc`) and toyrace (200 s) hit
+`Invalid read 0x2e0 PC=0x803ba8f8` (`KThrQueueBlock`) in teardown after the
+autotest had finished (attempt-1 logs kept in manifest: garage 1,375,475 B
+SHA256 `3f800b0f...7caf85a302`, toyrace 1,948,138 B SHA256
+`b855d72a...f7c84ec154`, each faults 1/shutdown 0). Immediate reruns on the
+same ELF both passed cleanly (`killed=False exitCode=0`, 0 faults, shutdown
+1): garage 1,375,693 B 14,745 lines SHA256 `205ce926...3b07db14`; toyrace
+1,944,725 B 21,029 lines SHA256 `5c7a6969...9c7ca931a`. Clean gate outcomes:
+HD replay save/load ok (800,008 B, 8 slots, 474 frames) + GenericSave OK +
+quicksave; garage respray on player 2/released; hideout 16/17/18/25
+open/full; KOTH player 1 +$1000; toyrace baseline and driven player 3
++$1000; dance-off 66 hits/+$1132; smuggling delivered after 4+4+4 crates and
+wall back; cops & robbers delivered; Cop Shift on/clean spawn
+(`base=0.870 z=14.642 t=176763`)/case open/lost leash/siren off/wall back.
+All gate inputs, elapsed times, log hashes and evidence are in
+`revc78-log-manifest.txt` (3,381 B SHA256
+`2c8a96c8...f774b9b4c91`) and `revc78-evidence.txt` (33,474 B SHA256
+`cd9a65b7...ba72f80c9`); retry consoles `revc78-gates-retry-console.log`
+and `revc78-gates-retry2-console.log`.
+
+**Host tests, mutation audit, SD and cleanup.** All 23 host tests exit 0,
+`count 23 failed 0` (`revc78-tests-fix.txt` 2,650 B SHA256
+`2350c44d1e2c96bb8aacfd23f2fcaaf18933cf96c56bb18a331f17efdd120b0f`;
+byte-identical to REVC-77 output; no 24th file). Mutation audit
+`revc78-mutate.py`: **43 mutants, 42 killed, 1 proven-equivalent survivor**
+(`H08_slot_drop_lower`: `code` from 3-bit mask is 0..7; code 0 returns -1
+both before and after the guard, so no reachable input differs);
+`revc78-mut-results.json` 13,651 B SHA256
+`e348b668fbe79e72bca829023c0dc9191e28f82e735347adf6975001b4f5d6ef`,
+`revc78-mut.log` 7,102 B SHA256
+`08fa2b9aa23c02f1b0d2ada4c6b34e3343b20a3228e9ebbaff676878f9fd56b2`. SD
+restored through `revc73-restore-sd.py` and verified with
+`revc58-check-sd.py`: `/APPS/REVC/input-script.txt` 1,088 B
+`37f041c29074efd60587b289a39157720307101d1909a59156598f86a8864f49`;
+`/APPS/REVC/autotest.txt` 5 B
+`ba4d818237eceee8cbd43d241f7a97617e1c142961627296c42816885aee2ce1`. No
+Dolphin process remained for this unit on `dolphin-profile-revc27` (the
+other lane's `sorr_n362` emulator left untouched); all 23
+`dolphin-revc56-revc78-*.log` files (35,242,073 B) were removed after
+extracting manifest/evidence. Not covered: real Wii hardware/audio;
+property purchase / `CHANGE_GARAGE_TYPE` / `main.scm`; script/cheat and
+`MakePlayerSafe(true)` callers; runtime heli/plane, crane, crusher, impound
+and chop-shop (no separate impound/chop-shop garage type in tree); RC models
+other than Bandit 171; boats other than Skimmer 190/Dinghy 203 (REVC-77
+covered 160/182/183/184); 3-4 player natural death/respawn; timed-active
+bomb fuse preservation (stock divergence); the two transient shutdown-only
+teardown faults on first-pass garage/toyrace (clean on immediate same-ELF
+rerun, no source change). Full details and hashes in
+`docs/REVC-78-RC-BOAT-BIKE-STATE-SWEEP.md`.
+
 ## Not covered
 
 The death/arrest flow was audited in REVC-54 (table above), the ped type
