@@ -11,6 +11,7 @@
 #include "crossplatform.h"
 #include "sampman.h"
 #include "AudioManager.h"
+#include "MusicManager.h"
 #include "wii-port/WiiLog.h"
 #include "wii-port/WiiSpeaker.h"
 #include "wii-port/WiiTrace.h"
@@ -24,6 +25,7 @@
 #endif
 
 cSampleManager SampleManager;
+static uint8 wiiAudioMP3BoostVolume = 0;
 bool8 _bSampmanInitialised = FALSE;
 uint32 BankStartOffset[MAX_SFX_BANKS];
 uint32 nNumMP3s;
@@ -367,6 +369,7 @@ cSampleManager::cSampleManager(void)
 	m_nEffectsVolume = MAX_VOLUME;
 	m_nMusicVolume = MAX_VOLUME;
 	m_nMP3BoostVolume = 0;
+	wiiAudioMP3BoostVolume = 0;
 	m_nEffectsFadeVolume = MAX_VOLUME;
 	m_nMusicFadeVolume = MAX_VOLUME;
 	m_nMonoMode = FALSE;
@@ -552,7 +555,21 @@ cSampleManager::SetMusicMasterVolume(uint8 volume)
 	                                m_nMusicVolume,
 	                                m_nMusicFadeVolume);
 }
-void cSampleManager::SetMP3BoostVolume(uint8 volume) { m_nMP3BoostVolume = volume; }
+void
+cSampleManager::SetMP3BoostVolume(uint8 volume)
+{
+	m_nMP3BoostVolume = volume;
+	wiiAudioMP3BoostVolume = volume;
+}
+
+uint32_t
+WiiAudioMusicBoostVolume(void)
+{
+	if(MusicManager.GetRadioInCar() == USERTRACK &&
+	   !MusicManager.CheckForMusicInterruptions())
+		return wiiAudioMP3BoostVolume;
+	return 0;
+}
 void cSampleManager::SetEffectsFadeVolume(uint8 volume) { m_nEffectsFadeVolume = volume; UpdateEffectsVolume(); }
 void
 cSampleManager::SetMusicFadeVolume(uint8 volume)

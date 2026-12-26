@@ -31,6 +31,9 @@
  *   7. A cache write publishes a completed temporary file atomically: a
  *      write/flush/fsync/close/rename failure leaves an existing cache file
  *      byte-for-byte untouched, removes the temporary file and reports failure.
+ *   8. Music stream volume applies the user-track boost setting (64 = 2x,
+ *      32 = 1.5x) to non-effect streams and pan splitting, while effects
+ *      streams keep the unchanged effects/128 formulas.
  */
 #define AUDIO_WII
 #define WII_AUDIO_DEBUG
@@ -263,6 +266,13 @@ static int g_liveDecoders = 0;
 static bool g_failDecoderInit = false;
 static uint32 g_fakeLengths[TOTAL_STREAMED_SOUNDS];
 static const char *g_cachePath = "revc84-test-no-cache/wii_sound.cache";
+static uint32_t g_musicBoostVolume = 0;
+
+uint32_t
+WiiAudioMusicBoostVolume(void)
+{
+	return g_musicBoostVolume;
+}
 
 bool InitialiseWiiAudioDecoders()
 {
@@ -390,6 +400,7 @@ resetGlobals(void)
 	g_liveDecoders = 0;
 	g_failDecoderInit = false;
 	g_cachePath = "revc84-test-no-cache/wii_sound.cache";
+	g_musicBoostVolume = 0;
 	resetCacheIo();
 	for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++)
 		g_fakeLengths[i] = 0;
@@ -840,6 +851,114 @@ scenario_initialise_failure_and_shutdown(void)
 	}
 	CHECK(g_decoderTerminateCalls == 1,
 	      "shutdown terminate calls=%d", g_decoderTerminateCalls);
+}
+
+static std::string
+readTextFile(const char *path)
+{
+	std::string text;
+	FILE *file = fopen(path, "rb");
+	if(file == 0)
+		return text;
+	char block[256];
+	size_t n;
+	while((n = fread(block, 1, sizeof(block), file)) > 0)
+		text.append(block, n);
+	fclose(file);
+	return text;
+}
+
+static void
+scenario_music_boost_wiring(void)
+{
+	/* The production hook is defined in sampman_wii.cpp from the stored
+	 * SampleManager setting and the MusicManager user-track/interruption
+	 * condition; the streaming host test supplies its own stub above. */
+	std::string source = readTextFile("src/audio/sampman_wii.cpp");
+	CHECK(!source.empty(), "boost wiring: could not read sampman_wii.cpp");
+	CHECK(source.find("#include \"MusicManager.h\"") != std::string::npos,
+	      "boost wiring: MusicManager.h not included");
+	CHECK(source.find("wiiAudioMP3BoostVolume = volume;") !=
+	      std::string::npos,
+	      "boost wiring: SetMP3BoostVolume does not update the hook state");
+	CHECK(source.find("MusicManager.GetRadioInCar() == USERTRACK") !=
+	      std::string::npos,
+	      "boost wiring: user-track radio condition missing");
+	CHECK(source.find("!MusicManager.CheckForMusicInterruptions()") !=
+	      std::string::npos,
+	      "boost wiring: music interruption guard missing");
+	CHECK(source.find("return wiiAudioMP3BoostVolume;") !=
+	      std::string::npos,
+	      "boost wiring: active boost volume not returned");
+}
+
+static void
+checkStreamVolume(const char *label, int index, uint32_t left, uint32_t right)
+{
+	FakeStreamState *state = fakeState(index);
+	CHECK(state != 0, "%s: stream %d missing", label, index);
+	CHECK(state != 0 && state->leftVolume == left &&
+	      state->rightVolume == right,
+	      "%s: stream %d volume=%u/%u want %u/%u", label, index,
+	      state ? state->leftVolume : 0, state ? state->rightVolume : 0,
+	      left, right);
+}
+
+static void
+scenario_music_boost_volume(void)
+{
+	resetGlobals();
+	g_musicBoostVolume = 64;
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(127, 127, 64, 127),
+		      "boost: Initialise failed");
+
+		/* Active boost 64 (1.0) doubles musicVolume 64 -> 128:
+		 * 127*100*128>>14 = 99, then left/right * 2 = 198. */
+		for(int i = 0; i < MAX_STREAMS; i++)
+			checkStreamVolume("boost-active", i, 198, 198);
+
+		/* Inactive boost returns the unchanged 127*100*64>>14 = 49
+		 * volume, mapped to 98/98. */
+		g_musicBoostVolume = 0;
+		streaming.UpdateMusicVolume(127, 127, 64, 127);
+		for(int i = 0; i < MAX_STREAMS; i++)
+			checkStreamVolume("boost-inactive", i, 98, 98);
+
+		/* Partial boost 32 (0.5): effective music 96,
+		 * 127*100*96>>14 = 74, mapped to 148/148. */
+		g_musicBoostVolume = 32;
+		streaming.UpdateMusicVolume(127, 127, 64, 127);
+		for(int i = 0; i < MAX_STREAMS; i++)
+			checkStreamVolume("boost-half", i, 148, 148);
+
+		/* A different musicVolume confirms the boost scales musicVolume:
+		 * 32 + (32*32/64) = 48; 127*100*48>>14 = 37, mapped to 74/74. */
+		streaming.UpdateMusicVolume(127, 127, 32, 127);
+		for(int i = 0; i < MAX_STREAMS; i++)
+			checkStreamVolume("boost-scaled", i, 74, 74);
+
+		/* Effects streams keep their own formulas regardless of boost:
+		 * stream 1/2 use 128*volume*effectsVolume (98 -> 198), other
+		 * effects streams use effectsFade*volume*effectsVolume
+		 * (98 -> 196). */
+		g_musicBoostVolume = 64;
+		streaming.SetVolumeAndPan(100, 63, true, 1, 127, 127, 64, 127);
+		checkStreamVolume("effect-stream-1", 1, 198, 198);
+		streaming.SetVolumeAndPan(100, 63, true, 0, 127, 127, 64, 127);
+		checkStreamVolume("effect-stream-0", 0, 196, 196);
+
+		/* Pan splitting happens after the boosted volume:
+		 * pan=0 -> left 198/right 0, pan=127 -> left 0/right 198. */
+		streaming.SetVolumeAndPan(100, 0, false, 2, 127, 127, 64, 127);
+		checkStreamVolume("boost-pan-left", 2, 198, 0);
+		streaming.SetVolumeAndPan(100, 127, false, 2, 127, 127, 64, 127);
+		checkStreamVolume("boost-pan-right", 2, 0, 198);
+	}
+	CHECK(g_decoderTerminateCalls == 1,
+	      "boost: terminate calls=%d", g_decoderTerminateCalls);
+	resetGlobals();
 }
 
 static const char *TestCachePath = "revc84-test.wii_sound.cache";
@@ -1309,6 +1428,8 @@ main(void)
 	scenario_preload_retry_and_explicit_loop();
 	scenario_stream_isolation_and_bounds();
 	scenario_start_honours_loop_and_position();
+	scenario_music_boost_wiring();
+	scenario_music_boost_volume();
 	scenario_initialise_failure_and_shutdown();
 	scenario_cache_roundtrip_and_length_corruption();
 	scenario_cache_trailing_byte_and_truncation();

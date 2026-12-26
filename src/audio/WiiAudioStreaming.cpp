@@ -323,8 +323,15 @@ WiiAudioStreaming::ApplyVolume(uint32 stream, uint32 effectsVolume,
 			volume = 128 * volume * effectsVolume >> 14;
 		else
 			volume = effectsFadeVolume * volume * effectsVolume >> 14;
-	}else
-		volume = musicFadeVolume * volume * musicVolume >> 14;
+	}else{
+		uint32 music = musicVolume;
+		uint32 boost = WiiAudioMusicBoostVolume();
+		if(boost != 0){
+			float boostMult = boost / 64.f;
+			music = (uint32)(music * boostMult + music);
+		}
+		volume = musicFadeVolume * volume * music >> 14;
+	}
 	if(volume > MAX_VOLUME)
 		volume = MAX_VOLUME;
 

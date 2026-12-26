@@ -8,6 +8,11 @@
 #include "sampman.h"
 #include "WiiAudioStream.h"
 
+// Returns the active user-track MP3 boost setting (0..65) while a user-track
+// radio is playing in a vehicle without a music interruption, otherwise 0.
+// Implemented by sampman_wii.cpp from SampleManager's setting and MusicManager.
+uint32_t WiiAudioMusicBoostVolume();
+
 class WiiAudioStreaming
 {
 public:
