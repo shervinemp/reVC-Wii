@@ -24,6 +24,10 @@
  *      a failed Start/Preload closes the stream.
  *   5. Decoder initialisation failure and shutdown/uninitialise ordering are
  *      reported cleanly.
+ *   6. A valid length cache round-trips without opening decoders; legacy v1
+ *      caches, corrupted length bytes, corrupted trailing bytes and truncated
+ *      caches are rejected, and a rejected load never leaves partially loaded
+ *      lengths active (GetLength rescans through the decoder instead).
  */
 #define AUDIO_WII
 #define WII_AUDIO_DEBUG
@@ -116,7 +120,10 @@ void WiiTraceReport(const char *format, ...)
 static int g_decoderInitCalls = 0;
 static int g_decoderTerminateCalls = 0;
 static int g_decoderCreateCalls = 0;
+static int g_liveDecoders = 0;
 static bool g_failDecoderInit = false;
+static uint32 g_fakeLengths[TOTAL_STREAMED_SOUNDS];
+static const char *g_cachePath = "revc82-test-no-cache/wii_sound.cache";
 
 bool InitialiseWiiAudioDecoders()
 {
@@ -129,18 +136,63 @@ void TerminateWiiAudioDecoders()
 	g_decoderTerminateCalls++;
 }
 
+class FakeLengthDecoder : public WiiAudioDecoder
+{
+public:
+	explicit FakeLengthDecoder(uint32_t length) : m_length(length)
+	{
+		g_liveDecoders++;
+	}
+	~FakeLengthDecoder() { g_liveDecoders--; }
+	bool Open(const char *path) { (void)path; return true; }
+	void Close() {}
+	uint32_t Decode(void *buffer, uint32_t capacity)
+	{
+		(void)buffer;
+		(void)capacity;
+		return 0;
+	}
+	bool Seek(uint32_t milliseconds) { (void)milliseconds; return true; }
+	uint32_t Tell() const { return 0; }
+	uint32_t GetLength() const { return m_length; }
+	uint32_t GetSampleRate() const { return 32000; }
+	uint32_t GetChannels() const { return 2; }
+	WiiPcmByteOrder GetByteOrder() const { return WII_PCM_LITTLE_ENDIAN; }
+
+private:
+	uint32_t m_length;
+};
+
+static int
+firstTrackForPath(const char *path)
+{
+	if(path == 0)
+		return -1;
+	for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++)
+		if(strcmp(path, StreamedNameTable[i]) == 0)
+			return i;
+	return -1;
+}
+
+static uint32
+fakeLengthForTrack(int track)
+{
+	int index = firstTrackForPath(StreamedNameTable[track]);
+	return index >= 0 ? g_fakeLengths[index] : 0;
+}
+
 WiiAudioDecoder *CreateWiiAudioDecoder(const char *path, bool trace)
 {
-	(void)path;
 	(void)trace;
 	g_decoderCreateCalls++;
-	return 0;
+	int index = firstTrackForPath(path);
+	return new FakeLengthDecoder(index >= 0 ? g_fakeLengths[index] : 0);
 }
 
 const char *WiiUserCachePath(const char *relative)
 {
 	(void)relative;
-	return "revc81-test-no-cache/wii_sound.cache";
+	return g_cachePath;
 }
 
 /* ------------------------------------------------------ fake stream state --- */
@@ -196,7 +248,11 @@ resetGlobals(void)
 	g_decoderInitCalls = 0;
 	g_decoderTerminateCalls = 0;
 	g_decoderCreateCalls = 0;
+	g_liveDecoders = 0;
 	g_failDecoderInit = false;
+	g_cachePath = "revc82-test-no-cache/wii_sound.cache";
+	for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++)
+		g_fakeLengths[i] = 0;
 	g_states.clear();
 	for(int i = 0; i < MAX_STREAMS; i++) {
 		g_streams[i] = 0;
@@ -646,6 +702,265 @@ scenario_initialise_failure_and_shutdown(void)
 	      "shutdown terminate calls=%d", g_decoderTerminateCalls);
 }
 
+static const char *TestCachePath = "revc82-test.wii_sound.cache";
+
+static void
+appendU32(std::vector<uint8_t> &data, uint32 value)
+{
+	uint8_t bytes[sizeof(uint32)];
+	memcpy(bytes, &value, sizeof(value));
+	data.insert(data.end(), bytes, bytes + sizeof(bytes));
+}
+
+static bool
+writeCacheFile(const std::vector<uint8_t> &data)
+{
+	FILE *file = fopen(TestCachePath, "wb");
+	if(file == 0)
+		return false;
+	bool ok = data.empty() ||
+	          fwrite(data.data(), 1, data.size(), file) == data.size();
+	fclose(file);
+	return ok;
+}
+
+static bool
+readCacheFile(std::vector<uint8_t> &data)
+{
+	FILE *file = fopen(TestCachePath, "rb");
+	if(file == 0)
+		return false;
+	uint8_t block[256];
+	size_t n;
+	while((n = fread(block, 1, sizeof(block), file)) > 0)
+		data.insert(data.end(), block, block + n);
+	fclose(file);
+	return true;
+}
+
+static void
+fillFakeLengths(uint32 base)
+{
+	for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++)
+		g_fakeLengths[i] = base + (uint32)i;
+}
+
+static void
+setupCacheWriter(uint32 base)
+{
+	resetGlobals();
+	g_cachePath = TestCachePath;
+	remove(TestCachePath);
+	fillFakeLengths(base);
+}
+
+static void
+prepareCacheReader(uint32 base)
+{
+	resetGlobals();
+	g_cachePath = TestCachePath;
+	fillFakeLengths(base);
+}
+
+static bool
+generateValidCache(uint32 base)
+{
+	setupCacheWriter(base);
+	bool ok = false;
+	{
+		WiiAudioStreaming streaming;
+		ok = streaming.Initialise(100, 100, 100, 100);
+		for(int i = 0; ok && i < TOTAL_STREAMED_SOUNDS; i++) {
+			if(streaming.GetLength((tTrack)i) != fakeLengthForTrack(i))
+				ok = false;
+		}
+	}
+	FILE *file = fopen(TestCachePath, "rb");
+	if(file == 0)
+		ok = false;
+	else
+		fclose(file);
+	return ok && g_liveDecoders == 0;
+}
+
+static void
+scenario_cache_roundtrip_and_length_corruption(void)
+{
+	CHECK(generateValidCache(2000),
+	      "failed to generate a valid length cache");
+	CHECK(g_decoderCreateCalls == TOTAL_STREAMED_SOUNDS,
+	      "cache generation decoder calls=%d", g_decoderCreateCalls);
+
+	/* A valid cache is loaded without opening any decoder. */
+	prepareCacheReader(7000);
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "Initialise with valid cache failed");
+		CHECK(g_decoderCreateCalls == 0,
+		      "valid cache opened %d decoders", g_decoderCreateCalls);
+		CHECK(streaming.GetLength(STREAMED_SOUND_RADIO_WILD) == 2000,
+		      "valid cache first length=%u",
+		      streaming.GetLength(STREAMED_SOUND_RADIO_WILD));
+		CHECK(streaming.GetLength((tTrack)(TOTAL_STREAMED_SOUNDS - 1)) ==
+		      2000u + (uint32)(TOTAL_STREAMED_SOUNDS - 1),
+		      "valid cache last length=%u",
+		      streaming.GetLength((tTrack)(TOTAL_STREAMED_SOUNDS - 1)));
+		CHECK(g_decoderCreateCalls == 0,
+		      "valid cache decoded lengths=%d", g_decoderCreateCalls);
+	}
+
+	/* Flipping one byte of the first cached length must reject the cache
+	 * and make GetLength decode/rescan instead of returning garbage. */
+	CHECK(generateValidCache(2000),
+	      "failed to regenerate valid cache for corruption test");
+	{
+		std::vector<uint8_t> data;
+		CHECK(readCacheFile(data), "could not read generated cache");
+		const size_t firstLength = sizeof(LengthCacheMagic) + 2 * sizeof(uint32);
+		CHECK(data.size() > firstLength + sizeof(uint32),
+		      "generated cache too small=%u", (unsigned)data.size());
+		if(data.size() > firstLength)
+			data[firstLength] ^= 0x01;
+		CHECK(writeCacheFile(data), "could not write corrupted cache");
+	}
+	prepareCacheReader(9000);
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "Initialise with corrupt length cache failed");
+		CHECK(streaming.GetLength(STREAMED_SOUND_RADIO_WILD) == 9000,
+		      "corrupt length cache returned cached length=%u",
+		      streaming.GetLength(STREAMED_SOUND_RADIO_WILD));
+		CHECK(g_decoderCreateCalls == 1,
+		      "corrupt length cache did not rescan (decoders=%d)",
+		      g_decoderCreateCalls);
+	}
+	CHECK(g_liveDecoders == 0, "live decoders after corrupt cache=%d",
+	      g_liveDecoders);
+	remove(TestCachePath);
+}
+
+static void
+scenario_cache_trailing_byte_and_truncation(void)
+{
+	/* A corrupt trailing byte (checksum in the checked format; last length
+	 * byte in an unchecked cache) must also reject the entire cache. */
+	CHECK(generateValidCache(3000),
+	      "failed to generate cache for trailing-byte test");
+	{
+		std::vector<uint8_t> data;
+		CHECK(readCacheFile(data), "could not read generated cache");
+		CHECK(!data.empty(), "generated cache empty");
+		if(!data.empty())
+			data[data.size() - 1] ^= 0x01;
+		CHECK(writeCacheFile(data), "could not write trailing-byte cache");
+	}
+	prepareCacheReader(10000);
+	{
+		const tTrack last = (tTrack)(TOTAL_STREAMED_SOUNDS - 1);
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "Initialise with trailing-byte cache failed");
+		CHECK(streaming.GetLength(last) ==
+		      10000u + (uint32)(TOTAL_STREAMED_SOUNDS - 1),
+		      "trailing-byte cache returned cached length=%u",
+		      streaming.GetLength(last));
+		CHECK(g_decoderCreateCalls == 1,
+		      "trailing-byte cache did not rescan (decoders=%d)",
+		      g_decoderCreateCalls);
+	}
+
+	/* A byte in the last cached length must also be covered by validation
+	 * (the checksum must cover every length, not just a prefix). */
+	CHECK(generateValidCache(3500),
+	      "failed to generate cache for last-length corruption test");
+	{
+		std::vector<uint8_t> data;
+		CHECK(readCacheFile(data), "could not read generated cache");
+		const size_t lastLength = sizeof(LengthCacheMagic) + 2 * sizeof(uint32) +
+		                          (TOTAL_STREAMED_SOUNDS - 1) * sizeof(uint32);
+		CHECK(data.size() > lastLength, "generated cache too small for last length");
+		if(data.size() > lastLength)
+			data[lastLength] ^= 0x01;
+		CHECK(writeCacheFile(data), "could not write last-length cache");
+	}
+	prepareCacheReader(10500);
+	{
+		const tTrack last = (tTrack)(TOTAL_STREAMED_SOUNDS - 1);
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "Initialise with last-length cache failed");
+		CHECK(streaming.GetLength(last) ==
+		      10500u + (uint32)(TOTAL_STREAMED_SOUNDS - 1),
+		      "last-length cache returned cached length=%u",
+		      streaming.GetLength(last));
+		CHECK(g_decoderCreateCalls == 1,
+		      "last-length cache did not rescan (decoders=%d)",
+		      g_decoderCreateCalls);
+	}
+
+	/* A truncated cache must not leave its already-read prefix in
+	 * m_lengths when LoadLengthCache rejects it. */
+	CHECK(generateValidCache(4000),
+	      "failed to generate cache for truncation test");
+	{
+		std::vector<uint8_t> data;
+		CHECK(readCacheFile(data), "could not read generated cache");
+		const size_t partial = sizeof(LengthCacheMagic) + 2 * sizeof(uint32) +
+		                       2 * sizeof(uint32);
+		CHECK(data.size() > partial, "generated cache too small to truncate");
+		if(data.size() > partial)
+			data.resize(partial);
+		CHECK(writeCacheFile(data), "could not write truncated cache");
+	}
+	prepareCacheReader(11000);
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "Initialise with truncated cache failed");
+		CHECK(streaming.GetLength(STREAMED_SOUND_RADIO_WILD) == 11000,
+		      "truncated cache returned partial length=%u",
+		      streaming.GetLength(STREAMED_SOUND_RADIO_WILD));
+		CHECK(g_decoderCreateCalls == 1,
+		      "truncated cache did not rescan (decoders=%d)",
+		      g_decoderCreateCalls);
+	}
+	CHECK(g_liveDecoders == 0, "live decoders after cache tests=%d",
+	      g_liveDecoders);
+	remove(TestCachePath);
+}
+
+static void
+scenario_cache_legacy_version_rejected(void)
+{
+	resetGlobals();
+	g_cachePath = TestCachePath;
+	remove(TestCachePath);
+	std::vector<uint8_t> data;
+	for(size_t i = 0; i < sizeof(LengthCacheMagic); i++)
+		data.push_back((uint8_t)LengthCacheMagic[i]);
+	appendU32(data, 1); /* old unchecked cache format */
+	appendU32(data, TOTAL_STREAMED_SOUNDS);
+	for(int i = 0; i < TOTAL_STREAMED_SOUNDS; i++)
+		appendU32(data, 5000u + (uint32)i);
+	CHECK(writeCacheFile(data), "could not write legacy cache");
+
+	prepareCacheReader(12000);
+	{
+		WiiAudioStreaming streaming;
+		CHECK(streaming.Initialise(100, 100, 100, 100),
+		      "Initialise with legacy cache failed");
+		CHECK(streaming.GetLength(STREAMED_SOUND_RADIO_WILD) == 12000,
+		      "legacy unchecked cache returned cached length=%u",
+		      streaming.GetLength(STREAMED_SOUND_RADIO_WILD));
+		CHECK(g_decoderCreateCalls == 1,
+		      "legacy cache did not rescan (decoders=%d)",
+		      g_decoderCreateCalls);
+	}
+	remove(TestCachePath);
+}
+
 int
 main(void)
 {
@@ -654,6 +969,9 @@ main(void)
 	scenario_stream_isolation_and_bounds();
 	scenario_start_honours_loop_and_position();
 	scenario_initialise_failure_and_shutdown();
+	scenario_cache_roundtrip_and_length_corruption();
+	scenario_cache_trailing_byte_and_truncation();
+	scenario_cache_legacy_version_rejected();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");
 	return g_fails == 0 ? 0 : 1;

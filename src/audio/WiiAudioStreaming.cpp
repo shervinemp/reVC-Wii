@@ -23,8 +23,21 @@ namespace {
 
 const char *LengthCacheFilename = "audio/wii_sound.cache";
 const char LengthCacheMagic[8] = { 'R', 'V', 'W', 'I', 'I', 'A', 'U', 'D' };
-const uint32 LengthCacheVersion = 1;
+const uint32 LengthCacheVersion = 2;
 const uint32 InvalidLength = (uint32)-1;
+
+static uint32
+LengthCacheChecksum(const uint32 *lengths, uint32 count)
+{
+	uint32 hash = 2166136261u;
+	const uint8_t *bytes = (const uint8_t*)lengths;
+	uint32 size = count * sizeof(lengths[0]);
+	for(uint32 i = 0; i < size; i++){
+		hash ^= bytes[i];
+		hash *= 16777619u;
+	}
+	return hash;
+}
 
 }
 
@@ -327,16 +340,21 @@ WiiAudioStreaming::LoadLengthCache()
 	char magic[sizeof(LengthCacheMagic)];
 	uint32 version = 0;
 	uint32 count = 0;
+	uint32 lengths[TOTAL_STREAMED_SOUNDS];
+	uint32 checksum = 0;
 	bool loaded =
 		fread(magic, 1, sizeof(magic), file) == sizeof(magic) &&
 		fread(&version, sizeof(version), 1, file) == 1 &&
 		fread(&count, sizeof(count), 1, file) == 1 &&
 		memcmp(magic, LengthCacheMagic, sizeof(magic)) == 0 &&
 		version == LengthCacheVersion && count == TOTAL_STREAMED_SOUNDS &&
-		fread(m_lengths, sizeof(m_lengths[0]), count, file) == count;
+		fread(lengths, sizeof(lengths[0]), count, file) == count &&
+		fread(&checksum, sizeof(checksum), 1, file) == 1 &&
+		checksum == LengthCacheChecksum(lengths, count);
 	fclose(file);
 	if(!loaded)
 		return false;
+	memcpy(m_lengths, lengths, sizeof(m_lengths));
 	m_resolvedLengths = TOTAL_STREAMED_SOUNDS;
 	m_lengthCacheWritten = true;
 	return true;
@@ -354,12 +372,14 @@ WiiAudioStreaming::WriteLengthCache()
 		return;
 	}
 	uint32 count = TOTAL_STREAMED_SOUNDS;
+	uint32 checksum = LengthCacheChecksum(m_lengths, count);
 	bool written =
 		fwrite(LengthCacheMagic, 1, sizeof(LengthCacheMagic), file) ==
 			sizeof(LengthCacheMagic) &&
 		fwrite(&LengthCacheVersion, sizeof(LengthCacheVersion), 1, file) == 1 &&
 		fwrite(&count, sizeof(count), 1, file) == 1 &&
-		fwrite(m_lengths, sizeof(m_lengths[0]), count, file) == count;
+		fwrite(m_lengths, sizeof(m_lengths[0]), count, file) == count &&
+		fwrite(&checksum, sizeof(checksum), 1, file) == 1;
 	fclose(file);
 	if(written){
 		m_lengthCacheWritten = true;
