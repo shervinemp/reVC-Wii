@@ -4,6 +4,27 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-88 - Wii save short-write error reporting in FileMgr
+
+- Fixed `CFileMgr` short-write reporting for saves: binary `myfwrite` now
+  records a per-slot `writeError` flag when `fwrite` returns fewer than `n`
+  items, `myferror` includes that flag, and `myfopen` clears it when a slot
+  is opened.  Previously a short binary write whose stdio `ferror` stayed
+  clear was invisible to `GetErrorReadWrite`, and `GenericSave` (which checks
+  only `GetErrorReadWrite` after its checksum `Write`) could report success
+  with a partial checksum.  Commit
+  `37c17acdfbbaa6b349178d6dd060baadd2006935`.
+- Extended `tests/wii_audio_streaming_test.cpp` with a short-write-without-
+  ferror check and a reopen reset check (304 checks on the fix; 1 failure
+  against the parent source); all 25 host tests pass; 10/10 curated mutants
+  killed.
+- Rebuilt release ELF/DOL from `37c17acd` (ELF 37,530,396 B SHA256
+  `58b109e3.`; DOL 5,455,312 B SHA256 `b0023655.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run on the ELF from the same
+  release build (2,142.3 s total, no retry); final SD baseline verified.
+- Details: `docs/REVC-88-WII-SAVE-SHORT-WRITE-REPORTING.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-87 - Wii save deletion failure reporting
 
 - Fixed `C_PcSave::DeleteSlot`: it ignored the `DeleteFile` result, cleared
