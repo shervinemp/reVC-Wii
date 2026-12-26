@@ -313,4 +313,37 @@ GarageStoredCarRiggerSlot(int flags)
 	return code - 1;
 }
 
+// Remaining fuse of a stored CARBOMB_TIMEDACTIVE vehicle (REVC-79).
+// StoreCar/RestoreCar keep the bomb type and rigger, but the vehicle's
+// m_nBombTimer had no save field, so a restored armed bomb came back with
+// timer 0 and ProcessDelayedExplosion returned immediately forever: a dud.
+// m_nFlags is a 32-bit save field; bits 0..4 are the proof flags, 8..10 the
+// rigger slot.  Bits 11..23 hold the millisecond countdown (0 = none or not a
+// timed-active bomb; armed timers are 7000 ms and fit in 13 bits).  Old saves
+// decode 0, which keeps the previous behaviour, and the layout and save size
+// do not change.
+enum {
+	GARAGE_STORED_CAR_BOMB_TIMER_SHIFT = 11,
+	GARAGE_STORED_CAR_BOMB_TIMER_MASK = 0x1FFF,
+	GARAGE_STORED_CAR_BOMB_TIMER_MAX = 0x1FFF
+};
+
+inline int
+GarageStoredCarBombTimerCode(bool isTimedActiveBomb, int timerMs)
+{
+	if(!isTimedActiveBomb || timerMs <= 0)
+		return 0;
+	if(timerMs > GARAGE_STORED_CAR_BOMB_TIMER_MAX)
+		return GARAGE_STORED_CAR_BOMB_TIMER_MAX;
+	return timerMs;
+}
+
+inline int
+GarageStoredCarBombTimer(int flags)
+{
+	const unsigned int uflags = (unsigned int)flags;
+	return (int)((uflags >> GARAGE_STORED_CAR_BOMB_TIMER_SHIFT) &
+	             GARAGE_STORED_CAR_BOMB_TIMER_MASK);
+}
+
 #endif

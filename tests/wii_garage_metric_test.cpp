@@ -243,6 +243,48 @@ main()
 	      "CStoredCar::StoreCar records the player rigger slot in m_nFlags");
 	Check(src.find("#include \"Coop.h\"") != std::string::npos,
 	      "Garages.cpp includes Coop.h for the rigger lookup");
+	// REVC-79: the store/restore path also preserves an armed timed fuse's
+	// remaining countdown in the free m_nFlags bits, and rebuilds the blast's
+	// culprit reference on restore.
+	Check(store.find("GarageStoredCarBombTimerCode(m_nCarBombType == CARBOMB_TIMEDACTIVE,") !=
+	      std::string::npos &&
+	      store.find("((CAutomobile*)pVehicle)->m_nBombTimer) <<") != std::string::npos &&
+	      store.find("GARAGE_STORED_CAR_BOMB_TIMER_SHIFT;") != std::string::npos,
+	      "CStoredCar::StoreCar records an armed timed fuse's countdown in m_nFlags");
+	Check(store.find("m_nCarBombType != CARBOMB_NONE") != std::string::npos &&
+	      store.find("GarageStoredCarBombTimerCode(") != std::string::npos &&
+	      store.find("m_nCarBombType != CARBOMB_NONE") <
+	      store.find("GarageStoredCarBombTimerCode("),
+	      "CStoredCar::StoreCar stores the countdown inside the bomb branch");
+	Check(store.find("m_nCarBombType == CARBOMB_TIMEDACTIVE,") != std::string::npos,
+	      "CStoredCar::StoreCar stores the countdown only for a timed-active bomb");
+	Check(store.find("m_nFlags |= GarageStoredCarRiggerCode(") != std::string::npos &&
+	      store.find("m_nFlags |= GarageStoredCarBombTimerCode(") != std::string::npos &&
+	      store.find("m_nFlags |= GarageStoredCarRiggerCode(") <
+	      store.find("m_nFlags |= GarageStoredCarBombTimerCode("),
+	      "CStoredCar::StoreCar ORs the countdown into m_nFlags after the rigger flags");
+	Check(restore.find("if (m_nCarBombType == CARBOMB_TIMEDACTIVE) {") != std::string::npos &&
+	      restore.find("const int16 bombTimer = (int16)GarageStoredCarBombTimer(m_nFlags);") !=
+	      std::string::npos &&
+	      restore.find("((CAutomobile*)pVehicle)->m_nBombTimer = bombTimer;") != std::string::npos,
+	      "CStoredCar::RestoreCar restores the stored timed fuse countdown");
+	Check(restore.find("if (bombTimer > 0) {") != std::string::npos &&
+	      restore.find("((CAutomobile*)pVehicle)->m_pBlowUpEntity = culprit;") != std::string::npos &&
+	      restore.find("culprit->RegisterReference((CEntity**)&((CAutomobile*)pVehicle)->m_pBlowUpEntity);") !=
+	      std::string::npos,
+	      "CStoredCar::RestoreCar rebuilds and registers the blast culprit for a restored fused bomb");
+	Check(restore.find("CEntity *culprit = ((CAutomobile*)pVehicle)->m_pBombRigger;") !=
+	      std::string::npos &&
+	      restore.find("if (culprit == nil)") != std::string::npos &&
+	      restore.find("if (culprit == nil)") < restore.find("culprit = FindPlayerPed();") &&
+	      restore.find("culprit = FindPlayerPed();") <
+	      restore.find("((CAutomobile*)pVehicle)->m_pBlowUpEntity = culprit;"),
+	      "CStoredCar::RestoreCar uses the restored rigger as blast culprit and falls back to player 1");
+	Check(restore.find("((CAutomobile*)pVehicle)->m_pBombRigger = rigger != nil ? rigger : FindPlayerPed();") <
+	      restore.find("if (m_nCarBombType == CARBOMB_TIMEDACTIVE) {") &&
+	      restore.find("if (m_nCarBombType == CARBOMB_TIMEDACTIVE) {") <
+	      restore.find("pVehicle->bHasBeenOwnedByPlayer = true;"),
+	      "CStoredCar::RestoreCar restores the timer after the rigger and before the car is returned");
 
 	// REVC-78: destroying a vehicle drops its bomb type and rigger, so a wreck
 	// stored in a hideout cannot be restored as a fresh rigged vehicle.

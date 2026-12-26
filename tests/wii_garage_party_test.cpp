@@ -297,6 +297,83 @@ main()
 		Check(roundTripOk, "rigger slot: every player slot round-trips through the code");
 	}
 
+	// --- a stored timed-active bomb keeps its fuse countdown (REVC-79)
+	{
+		Check(GarageStoredCarBombTimerCode(false, 7000) == 0,
+		      "bomb timer code: non timed-active bomb stores no countdown");
+		Check(GarageStoredCarBombTimerCode(false, 1) == 0,
+		      "bomb timer code: non timed-active bomb with positive timer stores nothing");
+		Check(GarageStoredCarBombTimerCode(true, 0) == 0,
+		      "bomb timer code: a zero timer stores no countdown");
+		Check(GarageStoredCarBombTimerCode(true, -1) == 0,
+		      "bomb timer code: a negative timer stores no countdown");
+		Check(GarageStoredCarBombTimerCode(true, INT_MIN) == 0,
+		      "bomb timer code: INT_MIN stores no countdown");
+		Check(GarageStoredCarBombTimerCode(true, 1) == 1,
+		      "bomb timer code: 1 ms is preserved");
+		Check(GarageStoredCarBombTimerCode(true, 3047) == 3047,
+		      "bomb timer code: an explosion fuse of 3047 ms is preserved");
+		Check(GarageStoredCarBombTimerCode(true, 7000) == 7000,
+		      "bomb timer code: the armed 7000 ms timer is preserved");
+		Check(GarageStoredCarBombTimerCode(true, GARAGE_STORED_CAR_BOMB_TIMER_MAX) ==
+		      GARAGE_STORED_CAR_BOMB_TIMER_MAX,
+		      "bomb timer code: the largest field value is preserved");
+		Check(GarageStoredCarBombTimerCode(true, GARAGE_STORED_CAR_BOMB_TIMER_MAX + 1) ==
+		      GARAGE_STORED_CAR_BOMB_TIMER_MAX,
+		      "bomb timer code: a timer above the field clamps to the maximum");
+		Check(GarageStoredCarBombTimerCode(true, INT_MAX) == GARAGE_STORED_CAR_BOMB_TIMER_MAX,
+		      "bomb timer code: INT_MAX clamps to the maximum");
+
+		Check(GarageStoredCarBombTimer(0) == 0,
+		      "bomb timer: no flags decode as no countdown");
+		Check(GarageStoredCarBombTimer(1 << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT) == 1,
+		      "bomb timer: the low bit decodes as 1 ms");
+		Check(GarageStoredCarBombTimer(7000 << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT) == 7000,
+		      "bomb timer: 7000 ms round-trips");
+		Check(GarageStoredCarBombTimer(GARAGE_STORED_CAR_BOMB_TIMER_MAX <<
+		                               GARAGE_STORED_CAR_BOMB_TIMER_SHIFT) ==
+		      GARAGE_STORED_CAR_BOMB_TIMER_MAX,
+		      "bomb timer: every field bit decodes");
+		Check(GarageStoredCarBombTimer((5 << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT)) == 5,
+		      "bomb timer: an arbitrary value decodes");
+		Check(GarageStoredCarBombTimer(0x1F) == 0,
+		      "bomb timer: proof flags alone decode as no countdown");
+		Check(GarageStoredCarBombTimer((4 << GARAGE_STORED_CAR_RIGGER_SHIFT) | 0x1F) == 0,
+		      "bomb timer: the rigger code alone decodes as no countdown");
+		Check(GarageStoredCarBombTimer((3 << GARAGE_STORED_CAR_RIGGER_SHIFT) | 0x1F |
+		                               (7000 << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT)) == 7000,
+		      "bomb timer: proof and rigger bits do not disturb the countdown");
+		Check(GarageStoredCarBombTimer((int)(0x80000000u |
+		                                     (1234u << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT))) == 1234,
+		      "bomb timer: the sign bit does not affect decoding");
+		Check(GarageStoredCarBombTimer(1 << (GARAGE_STORED_CAR_BOMB_TIMER_SHIFT + 13)) == 0,
+		      "bomb timer: bits above the timer field are ignored");
+		Check(((GARAGE_STORED_CAR_RIGGER_MASK << GARAGE_STORED_CAR_RIGGER_SHIFT) &
+		       (GARAGE_STORED_CAR_BOMB_TIMER_MASK << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT)) == 0,
+		      "bomb timer: the timer field does not overlap the rigger slot");
+		Check((0x1F & (GARAGE_STORED_CAR_BOMB_TIMER_MASK << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT)) == 0,
+		      "bomb timer: the timer field does not overlap the proof flags");
+		Check(GarageStoredCarRiggerSlot(7000 << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT) == -1,
+		      "bomb timer: timer bits alone decode as no rigger");
+
+		// Combined flags: proof flags, rigger slot and timer all at once.
+		static const int timers[] = { 1, 500, 3047, 7000, GARAGE_STORED_CAR_BOMB_TIMER_MAX };
+		bool comboOk = true;
+		for(int slot = 0; slot < 4; slot++){
+			for(int t = 0; t < 5; t++){
+				const int code = GarageStoredCarRiggerCode(true, slot);
+				const int tcode = GarageStoredCarBombTimerCode(true, timers[t]);
+				const int flags = 0x1F | (code << GARAGE_STORED_CAR_RIGGER_SHIFT) |
+				                  (tcode << GARAGE_STORED_CAR_BOMB_TIMER_SHIFT);
+				if(GarageStoredCarRiggerSlot(flags) != slot ||
+				   GarageStoredCarBombTimer(flags) != timers[t] ||
+				   (flags & 0x1F) != 0x1F)
+					comboOk = false;
+			}
+		}
+		Check(comboOk, "bomb timer: proof flags, rigger slot and countdown all round-trip together");
+	}
+
 	if(failures != 0){
 		std::printf("garage party tests: %d failure(s)\n", failures);
 		return 1;

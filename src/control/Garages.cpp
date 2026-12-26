@@ -2264,6 +2264,12 @@ void CStoredCar::StoreCar(CVehicle* pVehicle)
 			const int riggerSlot = riggerIsPlayer ? CCoop::GetPlayerIndex(pVehicle->m_pBombRigger) : -1;
 			m_nFlags |= GarageStoredCarRiggerCode(riggerIsPlayer, riggerSlot) <<
 				GARAGE_STORED_CAR_RIGGER_SHIFT;
+			// REVC-79: an armed timed fuse keeps its remaining countdown in
+			// the free bits above the rigger slot, so the CStoredCar layout
+			// and save size stay the same and old saves decode as timer 0.
+			m_nFlags |= GarageStoredCarBombTimerCode(m_nCarBombType == CARBOMB_TIMEDACTIVE,
+			                                         ((CAutomobile*)pVehicle)->m_nBombTimer) <<
+				GARAGE_STORED_CAR_BOMB_TIMER_SHIFT;
 		}
 #endif
 	}
@@ -2314,6 +2320,21 @@ CVehicle* CStoredCar::RestoreCar()
 			const int riggerSlot = GarageStoredCarRiggerSlot(m_nFlags);
 			CPlayerPed *rigger = riggerSlot >= 0 ? CCoop::GetPlayerPed(riggerSlot) : nil;
 			((CAutomobile*)pVehicle)->m_pBombRigger = rigger != nil ? rigger : FindPlayerPed();
+			// REVC-79: resume an armed timed fuse from its stored countdown
+			// instead of restoring a dud; the blast keeps the restored rigger
+			// as its culprit and registers the reference like ActivateBomb.
+			if (m_nCarBombType == CARBOMB_TIMEDACTIVE) {
+				const int16 bombTimer = (int16)GarageStoredCarBombTimer(m_nFlags);
+				((CAutomobile*)pVehicle)->m_nBombTimer = bombTimer;
+				if (bombTimer > 0) {
+					CEntity *culprit = ((CAutomobile*)pVehicle)->m_pBombRigger;
+					if (culprit == nil)
+						culprit = FindPlayerPed();
+					((CAutomobile*)pVehicle)->m_pBlowUpEntity = culprit;
+					if (culprit != nil)
+						culprit->RegisterReference((CEntity**)&((CAutomobile*)pVehicle)->m_pBlowUpEntity);
+				}
+			}
 		}
 #endif
 	}
