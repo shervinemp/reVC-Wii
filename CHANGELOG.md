@@ -4,6 +4,29 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-87 - Wii save deletion failure reporting
+
+- Fixed `C_PcSave::DeleteSlot`: it ignored the `DeleteFile` result, cleared
+  `SlotSaveDate` and returned true even when deletion failed, so the
+  Frontend showed `MENUPAGE_DELETE_SUCCESSFUL` while the save file remained
+  on the SD card.  Commit `501aee19acfdbe49fd39b040b49cc6bbb31bffdf`.
+- Added a portable `DeleteSaveFile` helper (Windows `DeleteFile` returns
+  non-zero on success; Wii/POSIX `unlink` returns 0 on success); on failure
+  `DeleteSlot` sets `SAVESTATUS_DELETEFAILED8` and returns false without
+  clearing the slot date; success clears the date and returns true.
+  Frontend already maps false to the delete-failed warning screen.
+- Extended `tests/wii_audio_streaming_test.cpp` with deletion success and
+  failure-injection checks (296 checks on the fix; 3 failures against the
+  parent source); all 25 host tests pass; 12/12 curated mutants killed.
+- Rebuilt release ELF/DOL from `501aee19` (ELF 37,530,348 B SHA256
+  `724afdc3.`; DOL 5,455,248 B SHA256 `eb923749.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run on the ELF from the same
+  release build (2,286.2 s total, no retry).  A direct Dolphin `-e` boot of
+  the DOL timed out before game start (recorded as a failed pre-run attempt);
+  final SD baseline verified.
+- Details: `docs/REVC-87-WII-SAVE-DELETE-REPORTING.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-86 - Wii save failure reporting and FileMgr write errors
 
 - Fixed `CFileMgr::GetErrorReadWrite`: it now returns `myfeof(fd) ||
