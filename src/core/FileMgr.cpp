@@ -224,7 +224,14 @@ myfeof(int fd)
 	if(fd <= 0 || fd >= NUMFILES || myfiles[fd].file == nil)
 		return -1;
 	return feof(myfiles[fd].file);
-//	return ferror(myfiles[fd].file);
+}
+
+static int
+myferror(int fd)
+{
+	if(fd <= 0 || fd >= NUMFILES || myfiles[fd].file == nil)
+		return -1;
+	return ferror(myfiles[fd].file);
 }
 
 
@@ -371,5 +378,7 @@ CFileMgr::CloseFile(int fd)
 int
 CFileMgr::GetErrorReadWrite(int fd)
 {
-	return myfeof(fd);
+	/* Reads report a short file as EOF; writes report a failed write in
+	 * ferror.  Both must be treated as save read/write errors. */
+	return myfeof(fd) || myferror(fd);
 }

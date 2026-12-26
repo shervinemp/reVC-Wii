@@ -65,37 +65,40 @@ C_PcSave::SaveSlot(int32 slot)
 		if (!IsQuickSave)
 #endif
 			DoGameSpecificStuffBeforeSave();
-		if (GenericSave(file)) {
-			if (!!CFileMgr::CloseFile(file))
-				nErrorCode = SAVESTATUS_ERR_SAVE_CLOSE;
-			return 0;
+		bool saved = GenericSave(file);
+		int closeResult = CFileMgr::CloseFile(file);
+		if (!saved)
+			return 2;
+		if (closeResult != 0) {
+			nErrorCode = SAVESTATUS_ERR_SAVE_CLOSE;
+			return 2;
 		}
-
-		return 2;
+		return 0;
 	}
 	PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_CREATE;
-	return false;
+	return 2;
 }
 
 bool
 C_PcSave::PcClassSaveRoutine(int32 file, uint8 *data, uint32 size)
 {
-	CFileMgr::Write(file, (const char*)&size, sizeof(size));
-	if (CFileMgr::GetErrorReadWrite(file)) {
+	uint32 paddedSize = align4bytes(size);
+	if (CFileMgr::Write(file, (const char*)&size, sizeof(size)) != sizeof(size) ||
+	    CFileMgr::GetErrorReadWrite(file)) {
 		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
 		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(ValidSaveName) - 1);
 		return false;
 	}
 
-	CFileMgr::Write(file, (const char*)data, align4bytes(size));
+	size_t dataWritten = CFileMgr::Write(file, (const char*)data, paddedSize);
 	CheckSum += (uint8) size;
 	CheckSum += (uint8) (size >> 8);
 	CheckSum += (uint8) (size >> 16);
 	CheckSum += (uint8) (size >> 24);
-	for (int i = 0; i < align4bytes(size); i++) {
+	for (uint32 i = 0; i < paddedSize; i++) {
 		CheckSum += *data++;
 	}
-	if (CFileMgr::GetErrorReadWrite(file)) {
+	if (dataWritten != paddedSize || CFileMgr::GetErrorReadWrite(file)) {
 		nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
 		strncpy(SaveFileNameJustSaved, ValidSaveName, sizeof(ValidSaveName) - 1);
 		return false;

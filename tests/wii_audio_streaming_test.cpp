@@ -38,9 +38,12 @@
 #define AUDIO_WII
 #define WII_AUDIO_DEBUG
 
+#include <assert.h>
+#include <errno.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -1421,6 +1424,538 @@ scenario_cache_legacy_version_rejected(void)
 	remove(TestCachePath);
 }
 
+/* ------------------------------------- save failure detection (REVC-86) --- */
+/* PCSave.cpp and FileMgr.cpp are included whole with their stdio operations
+ * mapped to local wrappers so the tests can simulate a short write, a write
+ * error indicator, a close failure and a missing save directory.  The macros
+ * are removed immediately after each include; all test helpers below use the
+ * real stdio functions. */
+static int g_saveIoFopenCalls;
+static int g_saveIoWriteCalls;
+static int g_saveIoCloseCalls;
+static int g_saveIoFailWriteOnCall;
+static bool g_saveIoFailWriteSetsError;
+static bool g_saveIoFailWriteReturnsFull;
+static bool g_saveIoErrorFlag;
+static bool g_saveIoFailClose;
+
+static FILE *testSaveIoFopen(const char *path, const char *mode);
+static size_t testSaveIoFwrite(const void *ptr, size_t size, size_t nmemb,
+                               FILE *stream);
+static int testSaveIoFclose(FILE *stream);
+static int testSaveIoFeof(FILE *stream);
+static int testSaveIoFerror(FILE *stream);
+
+static char *
+testFileMgrCasePath(const char *path, bool)
+{
+	size_t length = strlen(path);
+	char *copy = (char*)malloc(length + 1);
+	if(copy != 0)
+		memcpy(copy, path, length + 1);
+	return copy;
+}
+
+static void
+testFileMgrDebug(const char *, ...)
+{
+}
+
+#define casepath testFileMgrCasePath
+#define debug testFileMgrDebug
+#define fopen testSaveIoFopen
+#define fwrite testSaveIoFwrite
+#define fclose testSaveIoFclose
+#define feof testSaveIoFeof
+#define ferror testSaveIoFerror
+
+#ifndef WII_FILEMGR_SOURCE
+#define WII_FILEMGR_SOURCE "../src/core/FileMgr.cpp"
+#endif
+#include WII_FILEMGR_SOURCE
+
+#undef fopen
+#undef fwrite
+#undef fclose
+#undef feof
+#undef ferror
+#undef casepath
+#undef debug
+
+static FILE *
+testSaveIoFopen(const char *path, const char *mode)
+{
+	g_saveIoFopenCalls++;
+	return fopen(path, mode);
+}
+
+static size_t
+testSaveIoFwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream)
+{
+	g_saveIoWriteCalls++;
+	if(g_saveIoFailWriteOnCall > 0 &&
+	   g_saveIoWriteCalls == g_saveIoFailWriteOnCall){
+		if(g_saveIoFailWriteReturnsFull){
+			if(g_saveIoFailWriteSetsError)
+				g_saveIoErrorFlag = true;
+			return fwrite(ptr, size, nmemb, stream);
+		}
+		size_t partial = nmemb > 0 ? nmemb - 1 : 0;
+		if(partial > 0 && size > 0)
+			fwrite(ptr, size, partial, stream);
+		if(g_saveIoFailWriteSetsError)
+			g_saveIoErrorFlag = true;
+		return partial;
+	}
+	return fwrite(ptr, size, nmemb, stream);
+}
+
+static int
+testSaveIoFclose(FILE *stream)
+{
+	g_saveIoCloseCalls++;
+	int result = fclose(stream);
+	if(g_saveIoFailClose){
+		g_saveIoFailClose = false;
+		return EOF;
+	}
+	return result;
+}
+
+static int
+testSaveIoFeof(FILE *stream)
+{
+	return feof(stream);
+}
+
+static int
+testSaveIoFerror(FILE *stream)
+{
+	return g_saveIoErrorFlag ? 1 : ferror(stream);
+}
+
+/* Minimal engine surface required by PCSave.cpp. */
+struct SYSTEMTIME
+{
+	unsigned short wYear;
+	unsigned short wMonth;
+	unsigned short wDayOfWeek;
+	unsigned short wDay;
+	unsigned short wHour;
+	unsigned short wMinute;
+	unsigned short wSecond;
+	unsigned short wMilliseconds;
+};
+
+#ifndef MAX_PATH
+#define MAX_PATH 260
+#endif
+
+static void
+DeleteFile(const char *path)
+{
+	if(path != 0)
+		remove(path);
+}
+
+#define __GTA_GAME_H__
+enum eLevelName
+{
+	LEVEL_IGNORE = -1,
+	LEVEL_GENERIC = 0,
+	LEVEL_BEACH,
+	LEVEL_MAINLAND,
+	NUM_LEVELS
+};
+
+#ifndef WII_PCSAVE_SOURCE
+#define WII_PCSAVE_SOURCE "../src/save/PCSave.cpp"
+#endif
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-overflow"
+#endif
+#include WII_PCSAVE_SOURCE
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
+/* Globals and link stubs referenced by PCSave.cpp but owned by other engine
+ * translation units. */
+char DefaultPCSaveFileName[260];
+char ValidSaveName[260];
+char LoadFileName[256];
+wchar SlotFileName[SAVE_SLOT_COUNT][260];
+wchar SlotSaveDate[SAVE_SLOT_COUNT][70];
+int CheckSum;
+eLevelName m_LevelToLoad = LEVEL_GENERIC;
+int Slots[SAVE_SLOT_COUNT];
+bool b_FoundRecentSavedGameWantToLoad;
+bool JustLoadedDontFadeInYet;
+bool StillToFadeOut;
+uint32 TimeStartedCountingForFade;
+uint32 TimeToStayFadedBeforeFadeOut = 1750;
+char SaveFileNameJustSaved[260];
+
+static int g_saveGenericMode;
+static int g_saveGenericCalls;
+static int g_saveBeforeSaveCalls;
+
+CText TheText;
+
+wchar *
+CText::Get(const char *key)
+{
+	(void)key;
+	static wchar empty[8] = { 0 };
+	return empty;
+}
+
+void
+CMessages::InsertNumberInString(wchar *src, int32 n1, int32 n2, int32 n3,
+                                int32 n4, int32 n5, int32 n6, wchar *dst)
+{
+	(void)src;
+	(void)n1;
+	(void)n2;
+	(void)n3;
+	(void)n4;
+	(void)n5;
+	(void)n6;
+	if(dst != 0)
+		dst[0] = 0;
+}
+
+void
+AsciiToUnicode(const char *src, wchar *dst)
+{
+	(void)src;
+	if(dst != 0)
+		dst[0] = 0;
+}
+
+char *
+UnicodeToAsciiForSaveLoad(wchar *src)
+{
+	(void)src;
+	static char month[4] = "JAN";
+	return month;
+}
+
+const char *
+_psGetUserFilesFolder()
+{
+	return "";
+}
+
+int
+align4bytes(int32 size)
+{
+	return (size + 3) & ~3;
+}
+
+void
+DoGameSpecificStuffBeforeSave()
+{
+	g_saveBeforeSaveCalls++;
+}
+
+void
+MakeValidSaveName(int32 slot)
+{
+	size_t maxBase = sizeof(ValidSaveName) - 16;
+	size_t baseLength = strlen(DefaultPCSaveFileName);
+	if(baseLength > maxBase)
+		baseLength = maxBase;
+	memcpy(ValidSaveName, DefaultPCSaveFileName, baseLength);
+	snprintf(ValidSaveName + baseLength, sizeof(ValidSaveName) - baseLength,
+	         "%i.b", (int)(slot + 1));
+}
+
+bool
+CheckDataNotCorrupt(int32 slot, char *name)
+{
+	(void)slot;
+	(void)name;
+	return false;
+}
+
+bool
+GenericSave(int file)
+{
+	g_saveGenericCalls++;
+	if(g_saveGenericMode == 1){
+		CFileMgr::Write(file, "PART", 4);
+		PcSaveHelper.nErrorCode = SAVESTATUS_ERR_SAVE_WRITE;
+		return false;
+	}
+	CFileMgr::Write(file, "GTAVC_SAVE_TEST", 15);
+	return true;
+}
+
+static void
+resetSaveIo(void)
+{
+	g_saveIoFopenCalls = 0;
+	g_saveIoWriteCalls = 0;
+	g_saveIoCloseCalls = 0;
+	g_saveIoFailWriteOnCall = 0;
+	g_saveIoFailWriteSetsError = false;
+	g_saveIoFailWriteReturnsFull = false;
+	g_saveIoErrorFlag = false;
+	g_saveIoFailClose = false;
+}
+
+static bool
+fileHasBytes(const char *path, size_t expected)
+{
+	FILE *file = fopen(path, "rb");
+	if(file == 0)
+		return false;
+	fseek(file, 0, SEEK_END);
+	long length = ftell(file);
+	fclose(file);
+	return length == (long)expected;
+}
+
+static void
+scenario_filemgr_read_write_error_detection(void)
+{
+	const char *readPath = "revc86-save-test-read.b";
+	const char *normalPath = "revc86-save-test-normal.b";
+	const char *errorPath = "revc86-save-test-error.b";
+	remove(readPath);
+	remove(normalPath);
+	remove(errorPath);
+
+	FILE *fixture = fopen(readPath, "wb");
+	CHECK(fixture != 0, "filemgr: could not create read fixture");
+	if(fixture != 0){
+		fwrite("AB", 1, 2, fixture);
+		fclose(fixture);
+	}
+	resetSaveIo();
+	int fd = CFileMgr::OpenFile(readPath, "rb");
+	CHECK(fd > 0, "filemgr: open read fixture failed fd=%d", fd);
+	if(fd > 0){
+		char buffer[4] = { 0, 0, 0, 0 };
+		size_t got = CFileMgr::Read(fd, buffer, sizeof(buffer));
+		CHECK(got == 2, "filemgr: short read got=%u want 2", (unsigned)got);
+		CHECK(CFileMgr::GetErrorReadWrite(fd) != 0,
+		      "filemgr: EOF/short read was not reported as an error");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr: close read fixture failed");
+	}
+	remove(readPath);
+
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(normalPath, "wb");
+	CHECK(fd > 0, "filemgr: open normal write failed fd=%d", fd);
+	if(fd > 0){
+		CHECK(CFileMgr::Write(fd, "DATA", 4) == 4,
+		      "filemgr: clean write returned short count");
+		CHECK(CFileMgr::GetErrorReadWrite(fd) == 0,
+		      "filemgr: clean write reported an error");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr: close normal write failed");
+	}
+	remove(normalPath);
+
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(errorPath, "wb");
+	CHECK(fd > 0, "filemgr: open error write failed fd=%d", fd);
+	if(fd > 0){
+		g_saveIoFailWriteOnCall = 1;
+		g_saveIoFailWriteSetsError = true;
+		size_t wrote = CFileMgr::Write(fd, "DATA", 4);
+		CHECK(wrote < 4, "filemgr: simulated write failure wrote=%u",
+		      (unsigned)wrote);
+		CHECK(CFileMgr::GetErrorReadWrite(fd) != 0,
+		      "filemgr: write error indicator was not reported");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "filemgr: close error write failed");
+	}
+	remove(errorPath);
+}
+
+static void
+scenario_pcclass_save_routine_write_checks(void)
+{
+	const char *okPath = "revc86-save-routine-ok.b";
+	const char *failPath = "revc86-save-routine-fail.b";
+	uint8 data[8] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+	remove(okPath);
+	remove(failPath);
+
+	resetSaveIo();
+	int fd = CFileMgr::OpenFile(okPath, "wb");
+	CHECK(fd > 0, "save routine: open failed fd=%d", fd);
+	if(fd > 0){
+		CheckSum = 0;
+		PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+		bool ok = PcSaveHelper.PcClassSaveRoutine(fd, data, 3);
+		CHECK(ok, "save routine: valid write returned false");
+		CHECK(CheckSum == 173, "save routine: checksum=%d want 173",
+		      CheckSum);
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "save routine: close failed");
+	}
+	CHECK(fileHasBytes(okPath, 8),
+	      "save routine: valid write file size is not 8 bytes");
+	remove(okPath);
+
+	/* Short header write: only the Write return-count check can see this. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(failPath, "wb");
+	CHECK(fd > 0, "save routine: open header-fail failed fd=%d", fd);
+	if(fd > 0){
+		CheckSum = 0;
+		strcpy(ValidSaveName, "revc86-save-header-check");
+		PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+		g_saveIoFailWriteOnCall = 1;
+		g_saveIoFailWriteSetsError = false;
+		bool ok = PcSaveHelper.PcClassSaveRoutine(fd, data, 5);
+		CHECK(!ok, "save routine: short header write was accepted");
+		CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_ERR_SAVE_WRITE,
+		      "save routine: short header error code=%d want write",
+		      (int)PcSaveHelper.nErrorCode);
+		CHECK(strcmp(SaveFileNameJustSaved, ValidSaveName) == 0,
+		      "save routine: failed header did not record save name");
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "save routine: close header-fail failed");
+	}
+	remove(failPath);
+
+	/* Short data write: only the Write return-count check can see this. */
+	resetSaveIo();
+	fd = CFileMgr::OpenFile(failPath, "wb");
+	CHECK(fd > 0, "save routine: open data-fail failed fd=%d", fd);
+	if(fd > 0){
+		CheckSum = 0;
+		strcpy(ValidSaveName, "revc86-save-data-check");
+		PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+		g_saveIoFailWriteOnCall = 2;
+		g_saveIoFailWriteSetsError = false;
+		bool ok = PcSaveHelper.PcClassSaveRoutine(fd, data, 5);
+		CHECK(!ok, "save routine: short data write was accepted");
+		CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_ERR_SAVE_WRITE,
+		      "save routine: short data error code=%d want write",
+		      (int)PcSaveHelper.nErrorCode);
+		CHECK(CFileMgr::CloseFile(fd) == 0,
+		      "save routine: close data-fail failed");
+	}
+	remove(failPath);
+
+	/* Full-count writes with the error indicator set: caught by
+	 * GetErrorReadWrite in both header and data paths. */
+	for(int failCall = 1; failCall <= 2; failCall++){
+		resetSaveIo();
+		fd = CFileMgr::OpenFile(failPath, "wb");
+		CHECK(fd > 0, "save routine: open error-flag failed fd=%d", fd);
+		if(fd > 0){
+			CheckSum = 0;
+			strcpy(ValidSaveName, "revc86-save-error-flag");
+			PcSaveHelper.nErrorCode = SAVESTATUS_SUCCESSFUL;
+			g_saveIoFailWriteOnCall = failCall;
+			g_saveIoFailWriteReturnsFull = true;
+			g_saveIoFailWriteSetsError = true;
+			bool ok = PcSaveHelper.PcClassSaveRoutine(fd, data, 5);
+			CHECK(!ok,
+			      "save routine: error indicator on write %d was accepted",
+			      failCall);
+			CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_ERR_SAVE_WRITE,
+			      "save routine: error-flag code=%d want write",
+			      (int)PcSaveHelper.nErrorCode);
+			CHECK(g_saveIoWriteCalls == failCall,
+			      "save routine: error on write %d did not stop writes (calls=%d)",
+			      failCall, g_saveIoWriteCalls);
+			CHECK(CFileMgr::CloseFile(fd) == 0,
+			      "save routine: close error-flag failed");
+		}
+		remove(failPath);
+	}
+}
+
+static void
+scenario_save_slot_failure_reporting(void)
+{
+	const char *base = "revc86-save-slot-GTAVCsf";
+	const char *written = "revc86-save-slot-GTAVCsf1.b";
+	remove(written);
+
+	strcpy(DefaultPCSaveFileName, base);
+	g_saveGenericMode = 0;
+	g_saveGenericCalls = 0;
+	g_saveBeforeSaveCalls = 0;
+	resetSaveIo();
+	int8 result = PcSaveHelper.SaveSlot(0);
+	CHECK(result == 0, "save slot: success returned %d", (int)result);
+	CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_SUCCESSFUL,
+	      "save slot: success error code=%d", (int)PcSaveHelper.nErrorCode);
+	CHECK(g_saveGenericCalls == 1, "save slot: GenericSave calls=%d want 1",
+	      g_saveGenericCalls);
+	CHECK(g_saveBeforeSaveCalls == 1,
+	      "save slot: before-save calls=%d want 1", g_saveBeforeSaveCalls);
+	CHECK(g_saveIoCloseCalls == 1,
+	      "save slot: success fclose calls=%d want 1", g_saveIoCloseCalls);
+	CHECK(fileHasBytes(written, 15),
+	      "save slot: saved file does not contain stub payload");
+	remove(written);
+
+	strcpy(DefaultPCSaveFileName, "revc86-save-missing-dir-86/GTAVCsf");
+	g_saveGenericCalls = 0;
+	g_saveBeforeSaveCalls = 0;
+	resetSaveIo();
+	result = PcSaveHelper.SaveSlot(0);
+	CHECK(result != 0,
+	      "save slot: create failure returned success (%d)", (int)result);
+	CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_ERR_SAVE_CREATE,
+	      "save slot: create failure code=%d want create",
+	      (int)PcSaveHelper.nErrorCode);
+	CHECK(g_saveGenericCalls == 0,
+	      "save slot: GenericSave called on create failure");
+	CHECK(g_saveIoCloseCalls == 0,
+	      "save slot: close called on create failure");
+
+	strcpy(DefaultPCSaveFileName, base);
+	remove(written);
+	g_saveGenericMode = 1;
+	g_saveGenericCalls = 0;
+	g_saveBeforeSaveCalls = 0;
+	resetSaveIo();
+	result = PcSaveHelper.SaveSlot(0);
+	CHECK(result != 0,
+	      "save slot: GenericSave failure returned success (%d)",
+	      (int)result);
+	CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_ERR_SAVE_WRITE,
+	      "save slot: GenericSave failure code=%d want write",
+	      (int)PcSaveHelper.nErrorCode);
+	CHECK(g_saveIoCloseCalls == 1,
+	      "save slot: GenericSave failure left file open (fclose=%d)",
+	      g_saveIoCloseCalls);
+	remove(written);
+
+	g_saveGenericMode = 0;
+	g_saveGenericCalls = 0;
+	g_saveBeforeSaveCalls = 0;
+	resetSaveIo();
+	g_saveIoFailClose = true;
+	result = PcSaveHelper.SaveSlot(0);
+	CHECK(result != 0,
+	      "save slot: close failure returned success (%d)", (int)result);
+	CHECK(PcSaveHelper.nErrorCode == SAVESTATUS_ERR_SAVE_CLOSE,
+	      "save slot: close failure code=%d want close",
+	      (int)PcSaveHelper.nErrorCode);
+	CHECK(g_saveGenericCalls == 1,
+	      "save slot: close failure GenericSave calls=%d want 1",
+	      g_saveGenericCalls);
+	CHECK(g_saveIoCloseCalls == 1,
+	      "save slot: close failure fclose calls=%d want 1",
+	      g_saveIoCloseCalls);
+	resetSaveIo();
+	remove(written);
+}
+
 int
 main(void)
 {
@@ -1436,6 +1971,9 @@ main(void)
 	scenario_cache_atomic_publish();
 	scenario_cache_write_failures_are_atomic();
 	scenario_cache_legacy_version_rejected();
+	scenario_filemgr_read_write_error_detection();
+	scenario_pcclass_save_routine_write_checks();
+	scenario_save_slot_failure_reporting();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");
 	return g_fails == 0 ? 0 : 1;
