@@ -317,7 +317,8 @@ public:
 	explicit WiiWavDecoder(bool trace)
 	 : m_file(NULL), m_ioBuffer(NULL), m_dataOffset(0), m_dataSize(0),
 	   m_sampleRate(0), m_channels(0), m_blockSize(0), m_encoding(0),
-	   m_samplesPerBlock(0), m_adpcmBuffer(NULL), m_trace(trace)
+	   m_samplesPerBlock(0), m_adpcmBuffer(NULL), m_imaFrame(0), m_imaGroup(0),
+	   m_imaGroupSample(0), m_trace(trace)
 	{
 	}
 
@@ -363,6 +364,8 @@ public:
 				break;
 			uint32_t chunkSize = readLittle32(chunkHeader + 4);
 			if(memcmp(chunkHeader, "fmt ", 4) == 0){
+				free(m_adpcmBuffer);
+				m_adpcmBuffer = NULL;
 				uint8_t format[16];
 				if(chunkSize < sizeof(format) ||
 				   fread(format, 1, sizeof(format), m_file) != sizeof(format))
@@ -446,6 +449,10 @@ public:
 		m_samplesPerBlock = 0;
 		free(m_adpcmBuffer);
 		m_adpcmBuffer = NULL;
+		memset(m_imaStates, 0, sizeof(m_imaStates));
+		m_imaFrame = 0;
+		m_imaGroup = 0;
+		m_imaGroupSample = 0;
 	}
 
 	uint32_t Decode(void *buffer, uint32_t capacity)
@@ -456,9 +463,9 @@ public:
 		if(position < m_dataOffset)
 			return 0;
 		uint32_t consumed = (uint32_t)(position - m_dataOffset);
-		if(consumed >= m_dataSize)
-			return 0;
 		if(m_encoding == 1){
+			if(consumed >= m_dataSize)
+				return 0;
 			uint32_t size = capacity - capacity % m_blockSize;
 			if(size > m_dataSize - consumed)
 				size = m_dataSize - consumed;
@@ -467,42 +474,73 @@ public:
 		}
 
 		uint32_t frameSize = m_channels * sizeof(int16_t);
-		uint32_t blocks = capacity / (m_samplesPerBlock * frameSize);
-		uint32_t blocksLeft = (m_dataSize - consumed) / m_blockSize;
-		if(blocks > blocksLeft)
-			blocks = blocksLeft;
+		uint32_t maxFrames = capacity / frameSize;
+		if(maxFrames == 0)
+			return 0;
 		int16_t *output = (int16_t*)buffer;
 		uint32_t framesDecoded = 0;
-		for(uint32_t block = 0; block < blocks; block++){
-			if(fread(m_adpcmBuffer, 1, m_blockSize, m_file) != m_blockSize)
-				break;
-			ImaState states[2];
-			uint8_t *input = m_adpcmBuffer;
-			for(uint32_t channel = 0; channel < m_channels; channel++){
-				states[channel].sample = (int16_t)readLittle16(input);
-				states[channel].stepIndex = input[2] > 88 ? 88 : input[2];
-				output[(framesDecoded * m_channels) + channel] =
-					(int16_t)states[channel].sample;
-				input += 4;
-			}
-
-			for(uint32_t frame = 1; frame < m_samplesPerBlock; frame += 8){
-				uint32_t groupFrames = m_samplesPerBlock - frame;
-				if(groupFrames > 8)
-					groupFrames = 8;
-				for(uint32_t channel = 0; channel < m_channels; channel++){
-					for(uint32_t sample = 0; sample < groupFrames; sample++){
-						uint8_t packed = input[sample / 2];
-						uint8_t nibble = (sample & 1) == 0 ?
-						                 packed & 0x0F : packed >> 4;
-						output[((framesDecoded + frame + sample) *
-						        m_channels) + channel] =
-							decodeImaSample(states[channel], nibble);
-					}
+		while(framesDecoded < maxFrames){
+			if(m_imaFrame == 0){
+				if(consumed >= m_dataSize)
+					break;
+				if(fread(m_adpcmBuffer, 1, m_blockSize, m_file) !=
+				   m_blockSize)
+					break;
+				consumed += m_blockSize;
+				uint8_t *input = m_adpcmBuffer;
+				for(uint32_t channel = 0; channel < m_channels;
+				    channel++){
+					m_imaStates[channel].sample =
+						(int16_t)readLittle16(input);
+					m_imaStates[channel].stepIndex =
+						input[2] > 88 ? 88 : input[2];
+					output[(framesDecoded * m_channels) + channel] =
+						(int16_t)m_imaStates[channel].sample;
 					input += 4;
 				}
+				framesDecoded++;
+				m_imaFrame = 1;
+				m_imaGroup = 0;
+				m_imaGroupSample = 0;
+				if(m_imaFrame >= m_samplesPerBlock)
+					m_imaFrame = 0;
+				continue;
 			}
-			framesDecoded += m_samplesPerBlock;
+
+			uint32_t groupFrames = 8 - m_imaGroupSample;
+			uint32_t blockRemaining = m_samplesPerBlock - m_imaFrame;
+			if(groupFrames > blockRemaining)
+				groupFrames = blockRemaining;
+			uint32_t outputRemaining = maxFrames - framesDecoded;
+			if(groupFrames > outputRemaining)
+				groupFrames = outputRemaining;
+			if(groupFrames == 0){
+				m_imaFrame = 0;
+				continue;
+			}
+			uint8_t *group = m_adpcmBuffer + m_channels * 4 +
+			                 m_imaGroup * (m_channels * 4);
+			for(uint32_t channel = 0; channel < m_channels; channel++){
+				for(uint32_t sample = 0; sample < groupFrames; sample++){
+					uint32_t index = m_imaGroupSample + sample;
+					uint8_t packed =
+						group[channel * 4 + index / 2];
+					uint8_t nibble = (index & 1) == 0 ?
+					                 packed & 0x0F : packed >> 4;
+					output[((framesDecoded + sample) * m_channels) +
+					       channel] =
+						decodeImaSample(m_imaStates[channel], nibble);
+				}
+			}
+			framesDecoded += groupFrames;
+			m_imaFrame += groupFrames;
+			m_imaGroupSample += groupFrames;
+			if(m_imaGroupSample == 8){
+				m_imaGroupSample = 0;
+				m_imaGroup++;
+			}
+			if(m_imaFrame >= m_samplesPerBlock)
+				m_imaFrame = 0;
 		}
 		return framesDecoded * frameSize;
 	}
@@ -515,7 +553,10 @@ public:
 		uint64_t offset = frames / m_samplesPerBlock * m_blockSize;
 		if(offset > m_dataSize)
 			offset = m_dataSize;
-		return fseek(m_file, m_dataOffset + (long)offset, SEEK_SET) == 0;
+		if(fseek(m_file, m_dataOffset + (long)offset, SEEK_SET) != 0)
+			return false;
+		m_imaFrame = 0;
+		return true;
 	}
 
 	uint32_t Tell() const
@@ -525,8 +566,13 @@ public:
 		long position = ftell(m_file);
 		if(position <= m_dataOffset)
 			return 0;
-		uint32_t frames = (uint32_t)(position - m_dataOffset) /
-		                  m_blockSize * m_samplesPerBlock;
+		uint32_t blocksRead = (uint32_t)(position - m_dataOffset) /
+		                      m_blockSize;
+		uint32_t frames;
+		if(m_encoding != 1 && m_imaFrame > 0 && blocksRead > 0)
+			frames = (blocksRead - 1) * m_samplesPerBlock + m_imaFrame;
+		else
+			frames = blocksRead * m_samplesPerBlock;
 		return (uint32_t)((uint64_t)frames * 1000u / m_sampleRate);
 	}
 
@@ -557,6 +603,10 @@ private:
 	uint32_t m_encoding;
 	uint32_t m_samplesPerBlock;
 	uint8_t *m_adpcmBuffer;
+	ImaState m_imaStates[2];
+	uint32_t m_imaFrame;
+	uint32_t m_imaGroup;
+	uint32_t m_imaGroupSample;
 	bool m_trace;
 };
 
