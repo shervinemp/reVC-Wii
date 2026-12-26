@@ -180,30 +180,50 @@ WiiAudioStream::StartPrepared()
 		       (void*)m_decoder);
 		return false;
 	}
+	bool paused = m_paused;
 	m_playing = true;
-	m_paused = false;
 	m_timerOffset = 0;
-	// Decided before the first buffer is queued, because that is where each buffer is
-	// copied across to the remote.
-	m_routed = m_remoteCall &&
-		WiiSpeakerBeginCall(GetLength(), m_decoder->GetSampleRate());
-	if(m_remoteCall)
-		WiiTraceReport("WII speaker: phone route=%s rate=%u length=%ums\n",
-		               m_routed ? "remote" : "tv",
-		               m_decoder->GetSampleRate(), GetLength());
+	if(paused){
+		// PauseStream can arrive before a preloaded line is started.  Stay silent
+		// until PauseStream(false) clears the pause; a paused line is not routed to
+		// the remote, matching Pause(true) aborting a routed call.
+		m_routed = false;
+	}else{
+		m_paused = false;
+		// Decided before the first buffer is queued, because that is where each buffer is
+		// copied across to the remote.
+		m_routed = m_remoteCall &&
+			WiiSpeakerBeginCall(GetLength(), m_decoder->GetSampleRate());
+		if(m_remoteCall)
+			WiiTraceReport("WII speaker: phone route=%s rate=%u length=%ums\n",
+			               m_routed ? "remote" : "tv",
+			               m_decoder->GetSampleRate(), GetLength());
+	}
 	if(!BeginVoice()){
 		wiiLog("[WII][AUDIO][STREAM %d] ASND start failed\n", m_voice);
 		m_playing = false;
+		if(m_routed){
+			WiiSpeakerEndCall();
+			m_routed = false;
+		}
 		return false;
 	}
+	if(paused)
+		ASND_PauseVoice(m_voice, 1);
 	return true;
 }
 
 void
 WiiAudioStream::Pause(bool pause)
 {
-	if(!m_playing || m_voice < 0)
+	if(m_voice < 0)
 		return;
+	if(!m_playing){
+		// A preloaded line can be paused before it starts (the mission-audio path
+		// does this); remember the request so StartPrepared keeps it paused.
+		m_paused = pause;
+		return;
+	}
 	if(m_paused != pause)
 		WII_AUDIO_TRACE_LOG("[WII][AUDIO][STREAM %d] pause=%s position=%ums\n",
 		       m_voice, pause ? "yes" : "no", GetPosition());
@@ -262,16 +282,20 @@ WiiAudioStream::Service()
 void
 WiiAudioStream::SetLoop(bool loop)
 {
-	/* Enabling loop on a stream that already finished must restart playback;
-	 * clearing the flag alone left m_playing=false and the stream silent. */
-	bool restart = loop && !m_loop && m_decoderEnded && m_playing;
+	/* Enabling loop on a stream whose decoder reached EOF must let Service decode
+	 * from the start again.  If the stream already finished (m_playing=false)
+	 * resume it; if the last buffers are still playing, leave the voice alone so
+	 * Service appends the refilled buffers instead of restarting the voice mid-tail. */
 	if(loop && !m_loop && m_decoderEnded){
 		m_decoderEnded = false;
 		m_finishLogged = false;
+		if(!m_playing && m_queuedBuffers != 0){
+			m_playing = true;
+			m_timerOffset = 0;
+			m_startPosition = 0;
+		}
 	}
 	m_loop = loop;
-	if(restart && !BeginVoice())
-		m_playing = false;
 }
 
 void
@@ -326,16 +350,14 @@ bool
 WiiAudioStream::FillBuffer(Buffer &buffer)
 {
 	uint32_t bytes = m_decoder->Decode(buffer.data, BufferCapacity);
+	uint32_t frameSize = m_decoder->GetChannels() * sizeof(uint16_t);
+	bytes -= bytes % frameSize;
 	if(bytes == 0 && m_loop){
 		if(!m_decoder->Seek(0))
 			return false;
 		bytes = m_decoder->Decode(buffer.data, BufferCapacity);
+		bytes -= bytes % frameSize;
 	}
-	if(bytes == 0)
-		return false;
-
-	uint32_t frameSize = m_decoder->GetChannels() * sizeof(uint16_t);
-	bytes -= bytes % frameSize;
 	if(bytes == 0)
 		return false;
 	uint32_t flushSize = (bytes + 31u) & ~31u;
