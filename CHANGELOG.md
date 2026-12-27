@@ -4,6 +4,33 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-92 - Wii SFX cache intrusive-LRU optimization
+
+- **Priority shift:** starting with REVC-92, lane work prioritizes deeper
+  decompilation coverage/naming/documentation and performant native
+  reimplementations/optimizations (audio streaming/cache, FileMgr/save,
+  renderer/model/skinning hot paths, data structures/fast paths) over
+  additional defensive validation checks.  Exactness gates, baseline/mutation
+  evidence and honest limits remain required.
+- Replaced `WiiSfxCache`'s full-table LRU scan (`lastUse` serial age over all
+  `m_sampleCount` = 524 entries on every eviction) with an intrusive
+  doubly-linked LRU list embedded in the entry array: O(1) hit/insert/link/
+  unlink updates, eviction from the oldest resident entry while skipping only
+  pinned entries.  Behavior, budget accounting, pins, stats and failure paths
+  are unchanged.  Commit
+  `5da08aa08e8d28d0d4b6765c144306615230c6a8`.
+- Extended `tests/wii_audio_streaming_test.cpp` with scripted and 600-operation
+  deterministic differential LRU equivalence checks (42 new checks, 404
+  total); exact parent and optimized source both pass 404/0 (expected for an
+  equivalent optimization); all 25 host tests pass; 12/12 curated LRU-list
+  mutants killed.
+- Rebuilt release ELF/DOL from `5da08aa0` (ELF 37,532,908 B SHA256
+  `ff7fa675.`; DOL 5,455,408 B SHA256 `15702f76.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run on the ELF from the same
+  release build (2,855.4 s total, no retry); final SD baseline verified.
+- Details: `docs/REVC-92-WII-SFX-CACHE-LRU-OPTIMIZATION.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-91 - Wii save slot probe month validation
 
 - Fixed `C_PcSave::PopulateSlotInfo`: a non-empty save header with month 0 or
