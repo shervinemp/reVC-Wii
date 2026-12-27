@@ -1,38 +1,38 @@
 # Release identity
 
-## REVC-90 (current release)
+## REVC-91 (current release)
 
-- Fix commit: `d4b5be51836af1868aeda751fc8a9174563471de` (parent
-  `902ccaa50eee676b847599620918c8f57b1b50f7`), branch `coop-debug`, clean tree
+- Fix commit: `63b1f5734f4b921e9d099073345c2aacfacb07ac` (parent
+  `0d22e66e0b54b34c05482f88abde038df5315945`), branch `coop-debug`, clean tree
   (the pre-existing untracked `build-log.txt` and `build-wii-release/` are
   excluded from the commit and build identity).
 - Build: `CMAKE_BUILD_TYPE=Release`, `REVC_WII_MEMSET_GUARD=OFF`,
   `/usr/bin/cmake --build build-wii-release --target reVC -j4`; embedded
-  build stamp `'Dec 26 2026 18:24:35 UTC'`, embedded git SHA
-  `d4b5be51836af1868aeda751fc8a9174563471de`.
-- ELF `build-wii-release/src/reVC.elf`: 37,530,636 B, MD5
-  `E536EB4894EC645563DEFB16B00B6F1C`, SHA256
-  `8698e2d6fe24676e7fa5248fa1d7f0b6f423fe3a2bd0efbdbbd4cefcec796766`.
-- DOL `build-wii-release/src/reVC.dol`: 5,455,312 B, MD5
-  `C145DBC32A78923E4219F765686D0CD2`, SHA256
-  `65dcdfef7f2169c3405095fc3f7107d7f0ba496d840615d45927b36ad8ac3f78`.
-- Loadable image: 5,455,040 B, raw SHA256
-  `dfc7643013e1e1ce867b2c09de30551e6e2c666b6a2253bf9f79486352cab4be`,
+  build stamp `'Dec 26 2026 19:11:58 UTC'`, embedded git SHA
+  `63b1f5734f4b921e9d099073345c2aacfacb07ac`.
+- ELF `build-wii-release/src/reVC.elf`: 37,530,284 B, MD5
+  `A507F88083D914F7FCFC0C2F095F2334`, SHA256
+  `70df714490c1e3c8f603e5c114968f526cca8ace216ab79f7f5c271211871392`.
+- DOL `build-wii-release/src/reVC.dol`: 5,455,152 B, MD5
+  `732E087882257051A56010694017FC0E`, SHA256
+  `e974a799dd67b932ee4c7d979f44b3ef8dfac9d5c667eca778c7965a8a0d6f43`.
+- Loadable image: 5,454,884 B, raw SHA256
+  `59d36fdf529ce66a0c8a74ade6bc52cf51687902d3524e8d16ceb3cbc1da95df`,
   normalized SHA256
-  `2523226b0412d57e3c5c5547af2c648f6b5d954276d9a90bdd5d21fe51eed344`
+  `b1c31fea42c5a83f4a03c81b8891d479448dfbc5af5ad53b6570fa152404c029`
   (stamp and git SHA normalized to NUL bytes); `__wrap_ symbols: 0`, no
-  `WII memguard` string. Release gate record `revc90-release-gate.txt`:
-  968 B, SHA256
-  `826f08a2f10e178ee3f389180a3594692cffc29046db6bb60c27d6b82914497f`.
+  `WII memguard` string. Release gate record `revc91-release-gate.txt`:
+  978 B, SHA256
+  `cf94b7cf84b63590552f7e5a51e4e5ef877975397fabccc28a3d8227a23bbd79`.
 - Verification: 25/25 host test files pass (`wii_audio_streaming_test`
-  349 checks, 0 failures; 8 failures against parent source); 11/11 curated
-  mutants killed; all 13 hidden, muted release gates passed in one
-  uninterrupted invocation on the rebuilt ELF (2,181.9 s total, each gate's
+  362 checks, 0 failures; 6 failures against exact parent source); 10/10
+  curated mutants killed; all 13 hidden, muted release gates passed in one
+  uninterrupted invocation on the rebuilt ELF (2,587.3 s total, each gate's
   only game run).  Final shared SD baseline restored and verified.
-- Detailed record: `docs/REVC-90-WII-FILEMGR-TEXT-WRITE-REPORTING.md`.
+- Detailed record: `docs/REVC-91-WII-SAVE-SLOT-MONTH-VALIDATION.md`.
 
 `RELEASE-IDENTITY.md` and `CHANGELOG.md` were created for REVC-84 after being
 absent from the repository and its history; this file records the current
-REVC-90 release identity. Per-unit release identities and evidence for
-REVC-80..89 are in `docs/REVC-*.md`, `COOP-REVIEW.md` and the prior REVC-89
+REVC-91 release identity. Per-unit release identities and evidence for
+REVC-80..90 are in `docs/REVC-*.md`, `COOP-REVIEW.md` and the prior REVC-90
 identity in this file's git history.

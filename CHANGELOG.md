@@ -4,6 +4,28 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-91 - Wii save slot probe month validation
+
+- Fixed `C_PcSave::PopulateSlotInfo`: a non-empty save header with month 0 or
+  13 was marked `SLOT_OK` with its name copied and `CheckDataNotCorrupt`
+  called before the date switch, whose `default: assert(0)` aborted debug
+  builds or (with `NDEBUG`) fell through with an uninitialized `month`
+  pointer.  Headers with `SaveDateTime.wMonth < 1 || > 12` are now marked
+  `SLOT_CORRUPTED` before name copy/corruption checks; the switch default is
+  defensive (`SLOT_CORRUPTED; continue`).  Empty-marker and valid 1..12
+  behavior is unchanged.  Commit
+  `63b1f5734f4b921e9d099073345c2aacfacb07ac`.
+- Extended `tests/wii_audio_streaming_test.cpp` with month 0, month 13 and
+  valid January slot probe checks (13 new checks, 362 total; 6 failures
+  against the exact parent source); all 25 host tests pass; 10/10 curated
+  mutants killed.
+- Rebuilt release ELF/DOL from `63b1f573` (ELF 37,530,284 B SHA256
+  `70df7144.`; DOL 5,455,152 B SHA256 `e974a799.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run on the ELF from the same
+  release build (2,587.3 s total, no retry); final SD baseline verified.
+- Details: `docs/REVC-91-WII-SAVE-SLOT-MONTH-VALIDATION.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-90 - Wii FileMgr text-mode write failure reporting
 
 - Fixed `CFileMgr` text-mode writes: `myfputc` now checks the CR `fputc`
