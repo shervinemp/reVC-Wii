@@ -2385,6 +2385,82 @@ scenario_save_slot_probe_header_validation(void)
 	DefaultPCSaveFileName[0] = '\0';
 }
 
+static void
+scenario_save_slot_probe_month_validation(void)
+{
+	static const wchar validName[] = {
+		'R', 'E', 'V', 'C', '9', '1', ' ', 'S', 'A', 'V', 'E', 0
+	};
+	const char *prefix = "revc91-save-month-GTAVCsf";
+	char paths[SAVE_SLOT_COUNT][260];
+	SaveSlotHeaderFixture header;
+
+	snprintf(DefaultPCSaveFileName, sizeof(DefaultPCSaveFileName), "%s",
+	         prefix);
+	for(int i = 0; i < SAVE_SLOT_COUNT; i++){
+		snprintf(paths[i], sizeof(paths[i]), "%s%d.b", prefix, i + 1);
+		remove(paths[i]);
+	}
+
+	/* Month 0 is outside the valid 1..12 range and must be rejected. */
+	initSaveSlotHeader(header, validName);
+	header.SaveDateTime.wMonth = 0;
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 4;
+	CHECK(writeSaveSlotFixture(paths[4], &header, sizeof(header), true),
+	      "slot month: could not create month-0 fixture");
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[4] == SLOT_CORRUPTED,
+	      "slot month: month 0 slot=%d want corrupted", Slots[4]);
+	CHECK(SlotFileName[4][0] == 0,
+	      "slot month: month 0 populated a slot name");
+	CHECK(g_saveCheckCorruptCalls == 0,
+	      "slot month: month 0 CheckDataNotCorrupt calls=%d want 0",
+	      g_saveCheckCorruptCalls);
+	remove(paths[4]);
+
+	/* Month 13 is outside the valid range and must be rejected. */
+	initSaveSlotHeader(header, validName);
+	header.SaveDateTime.wMonth = 13;
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 5;
+	CHECK(writeSaveSlotFixture(paths[5], &header, sizeof(header), true),
+	      "slot month: could not create month-13 fixture");
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[5] == SLOT_CORRUPTED,
+	      "slot month: month 13 slot=%d want corrupted", Slots[5]);
+	CHECK(SlotFileName[5][0] == 0,
+	      "slot month: month 13 populated a slot name");
+	CHECK(g_saveCheckCorruptCalls == 0,
+	      "slot month: month 13 CheckDataNotCorrupt calls=%d want 0",
+	      g_saveCheckCorruptCalls);
+	remove(paths[5]);
+
+	/* January (the lower valid bound) is still accepted. */
+	initSaveSlotHeader(header, validName);
+	header.SaveDateTime.wMonth = 1;
+	resetSaveIo();
+	g_saveCheckCorruptMask = 1u << 6;
+	CHECK(writeSaveSlotFixture(paths[6], &header, sizeof(header), true),
+	      "slot month: could not create January fixture");
+	PcSaveHelper.PopulateSlotInfo();
+	CHECK(Slots[6] == SLOT_OK,
+	      "slot month: valid January was not accepted (slot=%d)", Slots[6]);
+	CHECK(wideEquals(SlotFileName[6], validName),
+	      "slot month: valid January name was not copied");
+	CHECK(g_saveCheckCorruptCalls == 1,
+	      "slot month: January CheckDataNotCorrupt calls=%d want 1",
+	      g_saveCheckCorruptCalls);
+	CHECK(g_saveCheckCorruptSlot == 6,
+	      "slot month: January CheckDataNotCorrupt slot=%d want 6",
+	      g_saveCheckCorruptSlot);
+	remove(paths[6]);
+
+	for(int i = 0; i < SAVE_SLOT_COUNT; i++)
+		remove(paths[i]);
+	DefaultPCSaveFileName[0] = '\0';
+}
+
 int
 main(void)
 {
@@ -2406,6 +2482,7 @@ main(void)
 	scenario_save_slot_failure_reporting();
 	scenario_save_slot_deletion_reporting();
 	scenario_save_slot_probe_header_validation();
+	scenario_save_slot_probe_month_validation();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");
 	return g_fails == 0 ? 0 : 1;

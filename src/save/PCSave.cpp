@@ -150,10 +150,14 @@ C_PcSave::PopulateSlotInfo()
 			if (headerRead != sizeof(header) || CFileMgr::GetErrorReadWrite(file)) {
 				Slots[i] = SLOT_CORRUPTED;
 			} else if (strncmp((char*)&header, TopLineEmptyFile, sizeof(TopLineEmptyFile)-1) != 0) {
-				Slots[i] = SLOT_OK;
-				memcpy(SlotFileName[i], &header.FileName, sizeof(header.FileName));
-				
-				SlotFileName[i][24] = '\0';
+				if (header.SaveDateTime.wMonth < 1 || header.SaveDateTime.wMonth > 12) {
+					Slots[i] = SLOT_CORRUPTED;
+				} else {
+					Slots[i] = SLOT_OK;
+					memcpy(SlotFileName[i], &header.FileName, sizeof(header.FileName));
+
+					SlotFileName[i][24] = '\0';
+				}
 			}
 			CFileMgr::CloseFile(file);
 		}
@@ -183,7 +187,9 @@ C_PcSave::PopulateSlotInfo()
 				case 10: month = "OCT"; break;
 				case 11: month = "NOV"; break;
 				case 12: month = "DEC"; break;
-				default: assert(0);
+				default:
+					Slots[i] = SLOT_CORRUPTED;
+					continue;
 				}
 				char date[70];
 #ifdef MORE_LANGUAGES
