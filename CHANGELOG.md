@@ -4,6 +4,31 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-93 - Wii IMA ADPCM full-group decoder fast path
+
+- Native optimization in `src/audio/WiiAudioDecoder.cpp` (+28): when
+  `m_imaGroupSample == 0 && groupFrames == 8`, decode a whole 8-sample IMA
+  group directly per channel (local `ImaState`, low/high nibble pair decode,
+  frame stride `m_channels`, one state store, group/frame/block bookkeeping);
+  partial groups and all other paths keep the existing loop.  Commit
+  `d664f123acfed3cdd0a282e8b46c22b934643bda`.
+- `tests/wii_audio_test.cpp` (+73) adds
+  `scenario_decoder_wav_ima_partial_group_resume` (520-byte stereo IMA WAV
+  fixture, varied small decode capacities across 512 calls, PCM/frame/Tell/
+  end/Seek/single-call equality, zero live allocations/double frees):
+  `wii_audio` 286 -> 298 checks; exact parent and fixed source both pass
+  298/0; all 25 host test files pass (`count 25 failed 0`); 15 curated
+  mutants: 14 killed, 1 equivalent (`disable_fast_path`), 0 survived.
+- Rebuilt release ELF `37,533,544 B` SHA256 `283fd628.`; DOL `5,455,664 B`
+  SHA256 `0b2d7cbe.`.  Hidden/muted Dolphin `hd` gate accepted in attempt 3
+  (`exitCode=0`, 194.8 s, `maxVisibleWindows=0`, 0 faults, Shutdown complete
+  1); attempts 1/2 hit host-load timeout/Stop-CPU stall with 0 faults.  After
+  the accepted `hd` gate, remaining 12/13 gates were not run because REVC
+  work was stopped by user directive (base game accepted; resume only for
+  multiplayer polish scope).  Shared SD baseline restored and verified.
+- Details: `docs/REVC-93-WII-IMA-ADPCM-FULL-GROUP-FAST-PATH.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-92 - Wii SFX cache intrusive-LRU optimization
 
 - **Priority shift:** starting with REVC-92, lane work prioritizes deeper

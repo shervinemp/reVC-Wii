@@ -1,6 +1,44 @@
 # Release identity
 
-## REVC-92 (current release)
+## REVC-93 (current release)
+
+- Optimization commit: `d664f123acfed3cdd0a282e8b46c22b934643bda` (parent
+  `e7c9029aa4fdd3d2337406fc9720511946c3fa68`), branch `coop-debug`, clean
+  tracked tree (pre-existing untracked `build-log.txt` and
+  `build-wii-release/` excluded from the commit; release outputs live in
+  `build-wii-release/`).
+- Change: `WiiAudioDecoder.cpp` whole 8-sample IMA ADPCM group fast path
+  (per-channel local state, nibble pair decode, exact frame stride and group/
+  block bookkeeping); partial groups fall through to existing loop.  No
+  wall-clock/frame-time claim; behavior preserved and covered by host
+  equivalence test `scenario_decoder_wav_ima_partial_group_resume`.
+- Build: `CMAKE_BUILD_TYPE=Release`, `REVC_WII_MEMSET_GUARD=OFF`, embedded
+  stamp `'Dec 26 2026 21:58:35 UTC'`, embedded git SHA
+  `d664f123acfed3cdd0a282e8b46c22b934643bda` (OAL audio, GX).
+- ELF `build-wii-release/src/reVC.elf`: 37,533,544 B, MD5
+  `F02B1872F5005ED13271908341391273`, SHA256
+  `283fd628d002dd566dcb17dc568d2f205f0f9e7240646808b6f31cb449b88142`.
+- DOL `build-wii-release/src/reVC.dol`: 5,455,664 B, MD5
+  `720F6708317D5004A019F9ADD1A32867`, SHA256
+  `0b2d7cbee6445078b5c29cf62fce98706993f1aef00ef5325278a543388d345c`.
+- Loadable image: 5,455,384 B, raw SHA256
+  `45365934f27beaab5a13bb721a17e04465fd161b6809e4579d5214a4737ae146`,
+  normalized SHA256
+  `52d6f759c642f4dc83c4b4f379454f0affee5147ff17868907a38172bacec9cb`;
+  `__wrap_ symbols: 0`, no `WII memguard` string. Release gate record
+  `revc93-release-gate.txt` 978 B SHA256
+  `17d7ba827b4c43f5d3ec3b84872d33d45e325ae2dacae73c46a84bc6d40aa99c`.
+- Verification: 25/25 host tests pass (`wii_audio` 298 checks, +12; parent
+  and fixed both 298/0), 15 mutants (14 killed, 1 equivalent, 0 survived).
+  **Partial Dolphin release coverage:** hidden muted `hd` gate passed in
+  attempt 3 (`exitCode=0`, 194.8 s, `maxVisibleWindows=0`, 0 faults,
+  Shutdown complete 1); attempts 1/2 hit host-load timeout/Stop-CPU stall
+  with no faults.  Remaining 12/13 gates were not run: REVC lane stopped
+  after this unit per 2026-12-26 user directive (base game accepted; resume
+  only for multiplayer polish).  Shared SD baseline restored and verified.
+- Detailed record: `docs/REVC-93-WII-IMA-ADPCM-FULL-GROUP-FAST-PATH.md`.
+
+## REVC-92 (previous release)
 
 - Optimization commit: `5da08aa08e8d28d0d4b6765c144306615230c6a8` (parent
   `a65d44ecd0613924c4d52460a5c695c880b2b151`), branch `coop-debug`, clean tree
@@ -44,6 +82,7 @@
 
 `RELEASE-IDENTITY.md` and `CHANGELOG.md` were created for REVC-84 after being
 absent from the repository and its history; this file records the current
-REVC-92 release identity. Per-unit release identities and evidence for
-REVC-80..91 are in `docs/REVC-*.md`, `COOP-REVIEW.md` and the prior REVC-91
-identity in this file's git history.
+REVC-93 release identity.  Per-unit release identities and evidence for
+REVC-80..92 are in `docs/REVC-*.md`, `COOP-REVIEW.md` and prior identities in
+this file's git history.  REVC work is paused after REVC-93 per user directive
+unless explicitly scoped to multiplayer polish.
