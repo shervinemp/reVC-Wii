@@ -4,6 +4,26 @@
 REVC-84; this file records the latest unit and points to the full per-unit
 history in `COOP-REVIEW.md` and `docs/REVC-*.md`.
 
+## REVC-90 - Wii FileMgr text-mode write failure reporting
+
+- Fixed `CFileMgr` text-mode writes: `myfputc` now checks the CR `fputc`
+  result during LF-to-CRLF expansion, and the text `myfwrite` loop stops on
+  `myfputc(...) == EOF`, sets the per-slot `writeError` flag when short and
+  returns the completed element count.  Previously it ignored both results,
+  checked read-side `feof` and returned the full count while continuing to
+  write after failure.  Commit
+  `d4b5be51836af1868aeda751fc8a9174563471de`.
+- Extended `tests/wii_audio_streaming_test.cpp` with clean text-write,
+  CR-failure, LF-failure and reopen-reset checks (349 checks on the fix; 8
+  failures against the parent source); all 25 host tests pass; 11/11 curated
+  mutants killed.
+- Rebuilt release ELF/DOL from `d4b5be51` (ELF 37,530,636 B SHA256
+  `8698e2d6.`; DOL 5,455,312 B SHA256 `65dcdfef.`); all 13 hidden, muted
+  Dolphin gates passed in one uninterrupted run on the ELF from the same
+  release build (2,181.9 s total, no retry); final SD baseline verified.
+- Details: `docs/REVC-90-WII-FILEMGR-TEXT-WRITE-REPORTING.md`,
+  `RELEASE-IDENTITY.md`, `COOP-REVIEW.md`.
+
 ## REVC-89 - Wii save slot probe header validation
 
 - Fixed `C_PcSave::PopulateSlotInfo`: it ignored the `CFileMgr::Read` result
