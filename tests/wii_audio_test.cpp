@@ -1654,6 +1654,78 @@ scenario_decoder_wav_ima_blocks(void)
 }
 
 static void
+scenario_decoder_wav_ima_partial_group_resume(void)
+{
+	const char *path = "revc93-wav-ima-partial.wav";
+	remove(path);
+	const uint32_t blockSize = 520;
+	const uint32_t rate = 1000;
+	const uint32_t framesPerBlock = (blockSize / 2 - 4) * 2 + 1;
+	std::vector<uint8_t> data = makeImaBlock(2, blockSize, 0x93AB);
+	std::vector<int16_t> ref;
+	refDecodeImaBlocks(data, 2, blockSize, ref);
+	CHECK(ref.size() == framesPerBlock * 2,
+	      "partial group ref samples=%u expected=%u",
+	      (unsigned)ref.size(), (unsigned)(framesPerBlock * 2));
+	CHECK(writeWav(path, 0x11, 2, rate, (uint16_t)blockSize, 4, data),
+	      "partial group WAV write failed");
+	std::vector<uint8_t> out(4096 + 512);
+	resetDecoderAllocCounters();
+	{
+		WiiWavDecoder decoder(false);
+		CHECK(decoder.Open(path), "partial group Open failed");
+		const uint32_t capacities[] = {
+			4, 6, 10, 14, 18, 22, 30, 38, 42, 50, 54, 58, 62
+		};
+		const uint32_t capacityCount =
+			sizeof(capacities) / sizeof(capacities[0]);
+		uint32_t frameOffset = 0;
+		uint32_t calls = 0;
+		bool allOk = true;
+		while(calls < 512){
+			uint32_t capacity = capacities[calls % capacityCount];
+			uint32_t n = decoder.Decode(out.data(), capacity);
+			calls++;
+			if(n == 0)
+				break;
+			if(n % 4 != 0){
+				allOk = false;
+				break;
+			}
+			uint32_t frames = n / 4;
+			if(frameOffset + frames > framesPerBlock ||
+			   !pcmBytesMatch(out, 0, ref, frameOffset, frames, 2)){
+				allOk = false;
+				break;
+			}
+			frameOffset += frames;
+		}
+		CHECK(allOk, "partial group resume mismatch at offset=%u",
+		      frameOffset);
+		CHECK(frameOffset == framesPerBlock,
+		      "partial group frames=%u want %u", frameOffset,
+		      framesPerBlock);
+		CHECK(decoder.Tell() == framesPerBlock * 1000u / rate,
+		      "partial group Tell=%u", decoder.Tell());
+		CHECK(decoder.Decode(out.data(), 2052) == 0,
+		      "partial group did not end");
+		CHECK(decoder.Seek(0), "partial group Seek(0) failed");
+		uint32_t whole = decoder.Decode(out.data(), 2052);
+		CHECK(whole == framesPerBlock * 4,
+		      "partial group single-call decode=%u expected=%u", whole,
+		      framesPerBlock * 4);
+		CHECK(whole == framesPerBlock * 4 &&
+		      memcmp(out.data(), ref.data(), whole) == 0,
+		      "partial group single-call content mismatch");
+	}
+	CHECK(g_decoderLiveAllocs == 0, "partial group live allocs=%d",
+	      g_decoderLiveAllocs);
+	CHECK(g_decoderDoubleFrees == 0, "partial group double frees=%d",
+	      g_decoderDoubleFrees);
+	remove(path);
+}
+
+static void
 scenario_decoder_duplicate_fmt(void)
 {
 	const char *path = "revc83-wav-duplicate-fmt.wav";
@@ -1749,6 +1821,7 @@ main(void)
 	scenario_underrun_position();
 	scenario_prepare_failure_cleanup();
 	scenario_decoder_wav_ima_blocks();
+	scenario_decoder_wav_ima_partial_group_resume();
 	scenario_decoder_duplicate_fmt();
 	printf("wii_audio: %d checks, %d failures - %s\n", g_checks, g_fails,
 	       g_fails == 0 ? "all tests passed" : "FAILED");

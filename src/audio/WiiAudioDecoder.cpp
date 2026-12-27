@@ -520,6 +520,34 @@ public:
 			}
 			uint8_t *group = m_adpcmBuffer + m_channels * 4 +
 			                 m_imaGroup * (m_channels * 4);
+			if(m_imaGroupSample == 0 && groupFrames == 8){
+				/* Whole 8-sample group: unpack each 4-byte channel group
+				 * as low/high nibble pairs and keep the IMA state in a
+				 * local across all eight samples. */
+				int16_t *destination = output +
+				                       framesDecoded * m_channels;
+				for(uint32_t channel = 0; channel < m_channels;
+				    channel++){
+					ImaState state = m_imaStates[channel];
+					const uint8_t *packed = group + channel * 4;
+					int16_t *frame = destination + channel;
+					for(uint32_t pair = 0; pair < 4; pair++){
+						uint8_t value = packed[pair];
+						frame[0] =
+							decodeImaSample(state, value & 0x0F);
+						frame[m_channels] =
+							decodeImaSample(state, value >> 4);
+						frame += m_channels * 2;
+					}
+					m_imaStates[channel] = state;
+				}
+				framesDecoded += 8;
+				m_imaFrame += 8;
+				m_imaGroup++;
+				if(m_imaFrame >= m_samplesPerBlock)
+					m_imaFrame = 0;
+				continue;
+			}
 			for(uint32_t channel = 0; channel < m_channels; channel++){
 				for(uint32_t sample = 0; sample < groupFrames; sample++){
 					uint32_t index = m_imaGroupSample + sample;
