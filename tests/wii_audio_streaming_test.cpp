@@ -142,6 +142,11 @@ static int testCacheIoRemove(const char *path);
 #undef rename
 #undef remove
 
+#ifndef WII_SFXCACHE_SOURCE
+#define WII_SFXCACHE_SOURCE "../src/audio/WiiSfxCache.cpp"
+#endif
+#include WII_SFXCACHE_SOURCE
+
 static FILE *
 testCacheIoFopen(const char *path, const char *mode)
 {
@@ -258,6 +263,12 @@ void WiiTraceReport(const char *format, ...)
 {
 	(void)format;
 	g_traceCount++;
+}
+
+extern "C" void DCFlushRange(void *start, uint32_t length)
+{
+	(void)start;
+	(void)length;
 }
 
 /* ----------------------------------------------------------- fake decoder --- */
@@ -2461,6 +2472,373 @@ scenario_save_slot_probe_month_validation(void)
 	DefaultPCSaveFileName[0] = '\0';
 }
 
+/* ------------------------------------ SFX cache LRU order (REVC-92) --- */
+static const char *SfxCacheTestPath = "revc92-sfx-cache.bin";
+static const uint32_t SfxCacheFixtureSize = 4096;
+
+static uint8_t
+sfxCachePatternByte(uint32_t position)
+{
+	return (uint8_t)((position * 37u + 11u) & 0xFFu);
+}
+
+static bool
+writeSfxCacheFixture(void)
+{
+	FILE *file = fopen(SfxCacheTestPath, "wb");
+	if(file == 0)
+		return false;
+	bool ok = true;
+	for(uint32_t i = 0; i < SfxCacheFixtureSize; i++){
+		if(fputc(sfxCachePatternByte(i), file) == EOF){
+			ok = false;
+			break;
+		}
+	}
+	if(fclose(file) != 0)
+		ok = false;
+	return ok;
+}
+
+static bool
+verifySfxCacheData(const uint8_t *data, uint32_t offset, uint32_t size)
+{
+	if(data == 0 || offset > SfxCacheFixtureSize ||
+	   size > SfxCacheFixtureSize - offset)
+		return false;
+	for(uint32_t i = 0; i < size; i++)
+		if(data[i] != sfxCachePatternByte(offset + i))
+			return false;
+	return true;
+}
+
+static void
+scenario_sfx_cache_lru_order(void)
+{
+	CHECK(writeSfxCacheFixture(), "sfx cache: could not create fixture");
+	FILE *file = fopen(SfxCacheTestPath, "rb");
+	CHECK(file != 0, "sfx cache: could not open fixture");
+	if(file == 0){
+		remove(SfxCacheTestPath);
+		return;
+	}
+
+	{
+		WiiSfxCache cache;
+		CHECK(!cache.Initialise(NULL, 4, 96),
+		      "sfx cache: NULL file accepted");
+		CHECK(!cache.Initialise(file, 0, 96),
+		      "sfx cache: zero sample count accepted");
+		CHECK(!cache.Initialise(file, 4, 31),
+		      "sfx cache: under-32 budget accepted");
+		CHECK(cache.Initialise(file, 5, 96),
+		      "sfx cache: basic initialise failed");
+		CHECK(cache.GetBudget() == 96,
+		      "sfx cache: budget=%u want 96", cache.GetBudget());
+		CHECK(cache.GetResidentBytes() == 0 && cache.GetHits() == 0 &&
+		      cache.GetMisses() == 0 && cache.GetEvictions() == 0,
+		      "sfx cache: initial counters not zero");
+
+		const uint8_t *p0 = cache.Acquire(0, 0, 32);
+		const uint8_t *p1 = cache.Acquire(1, 128, 32);
+		const uint8_t *p2 = cache.Acquire(2, 256, 32);
+		CHECK(verifySfxCacheData(p0, 0, 32) &&
+		      verifySfxCacheData(p1, 128, 32) &&
+		      verifySfxCacheData(p2, 256, 32),
+		      "sfx cache: initial loads returned wrong bytes");
+		CHECK(cache.GetResidentBytes() == 96 && cache.GetMisses() == 3 &&
+		      cache.GetEvictions() == 0,
+		      "sfx cache: initial resident=%u misses=%u evictions=%u",
+		      cache.GetResidentBytes(), cache.GetMisses(),
+		      cache.GetEvictions());
+
+		/* Release 1 and 2 so they are evictable; sample 0 stays pinned. */
+		cache.Release(1);
+		cache.Release(2);
+
+		/* Touching sample 0 makes sample 1 the oldest unpinned entry. */
+		CHECK(cache.Acquire(0, 0, 32) == p0,
+		      "sfx cache: resident hit returned a different pointer");
+		CHECK(cache.GetHits() == 1,
+		      "sfx cache: hit count=%u want 1", cache.GetHits());
+		const uint8_t *p3 = cache.Acquire(3, 384, 32);
+		CHECK(verifySfxCacheData(p3, 384, 32),
+		      "sfx cache: eviction load returned wrong bytes");
+		CHECK(cache.GetEvictions() == 1 && cache.GetResidentBytes() == 96,
+		      "sfx cache: first eviction count=%u resident=%u",
+		      cache.GetEvictions(), cache.GetResidentBytes());
+
+		cache.Release(0);
+		cache.Release(0);
+		const uint8_t *p4 = cache.Acquire(4, 512, 32);
+		CHECK(verifySfxCacheData(p4, 512, 32),
+		      "sfx cache: second eviction load returned wrong bytes");
+		CHECK(cache.GetEvictions() == 2 && cache.GetMisses() == 5 &&
+		      cache.GetHits() == 1 && cache.GetResidentBytes() == 96,
+		      "sfx cache: second eviction hits=%u misses=%u evictions=%u "
+		      "resident=%u", cache.GetHits(), cache.GetMisses(),
+		      cache.GetEvictions(), cache.GetResidentBytes());
+
+		/* Order after the loads is [0,3,4].  Touch 0 then 3 so all three
+		 * resident entries are pinned and the head is pinned. */
+		CHECK(cache.Acquire(0, 0, 32) == p0,
+		      "sfx cache: sample 0 lost after eviction of sample 2");
+		CHECK(cache.Acquire(3, 384, 32) == p3,
+		      "sfx cache: sample 3 lost after eviction of sample 2");
+		CHECK(cache.Acquire(1, 128, 32) == NULL,
+		      "sfx cache: evicted a pinned entry");
+		CHECK(cache.GetResidentBytes() == 96 && cache.GetMisses() == 5 &&
+		      cache.GetEvictions() == 2,
+		      "sfx cache: all-pinned miss changed state resident=%u "
+		      "misses=%u evictions=%u", cache.GetResidentBytes(),
+		      cache.GetMisses(), cache.GetEvictions());
+
+		/* Unpin 0 and 3 but keep 4 pinned.  Order is [4,0,3], so the next
+		 * miss must skip pinned head 4 and evict 0. */
+		cache.Release(0);
+		cache.Release(0);
+		cache.Release(3);
+		cache.Release(3);
+		const uint8_t *p1b = cache.Acquire(1, 128, 32);
+		CHECK(verifySfxCacheData(p1b, 128, 32),
+		      "sfx cache: reload after pinned-head skip failed");
+		CHECK(cache.GetEvictions() == 3 && cache.GetMisses() == 6 &&
+		      cache.GetResidentBytes() == 96,
+		      "sfx cache: pinned-head skip evictions=%u misses=%u "
+		      "resident=%u", cache.GetEvictions(), cache.GetMisses(),
+		      cache.GetResidentBytes());
+
+		/* Evicting the head must unlink it cleanly for subsequent order. */
+		cache.Release(4);
+		cache.Release(3);
+		const uint8_t *p2b = cache.Acquire(2, 256, 32);
+		CHECK(verifySfxCacheData(p2b, 256, 32),
+		      "sfx cache: reload after pinned head unpinned failed");
+		CHECK(cache.GetEvictions() == 4 && cache.GetMisses() == 7,
+		      "sfx cache: next eviction=%u misses=%u",
+		      cache.GetEvictions(), cache.GetMisses());
+		cache.Release(1);
+		const uint8_t *p0b = cache.Acquire(0, 0, 32);
+		CHECK(verifySfxCacheData(p0b, 0, 32),
+		      "sfx cache: later eviction returned wrong bytes");
+		CHECK(cache.GetEvictions() == 5 && cache.GetMisses() == 8 &&
+		      cache.GetResidentBytes() == 96,
+		      "sfx cache: later eviction=%u misses=%u resident=%u",
+		      cache.GetEvictions(), cache.GetMisses(),
+		      cache.GetResidentBytes());
+
+		cache.Shutdown();
+		CHECK(cache.GetBudget() == 0 && cache.GetResidentBytes() == 0 &&
+		      cache.GetHits() == 0 && cache.GetMisses() == 0 &&
+		      cache.GetEvictions() == 0,
+		      "sfx cache: shutdown did not reset counters");
+		CHECK(cache.Acquire(0, 0, 32) == NULL,
+		      "sfx cache: acquire after shutdown succeeded");
+
+		/* Reinitialise and verify a mismatched-size hit still updates LRU
+		 * order: sample 0 is oldest, a mismatched Acquire returns NULL but
+		 * moves 0 to the newest position, so the next miss evicts 1. */
+		CHECK(cache.Initialise(file, 4, 96),
+		      "sfx cache: second initialise failed");
+		const uint8_t *q0 = cache.Acquire(0, 0, 32);
+		const uint8_t *q1 = cache.Acquire(1, 128, 32);
+		const uint8_t *q2 = cache.Acquire(2, 256, 32);
+		CHECK(verifySfxCacheData(q0, 0, 32) &&
+		      verifySfxCacheData(q1, 128, 32) &&
+		      verifySfxCacheData(q2, 256, 32),
+		      "sfx cache: second initialise loads failed");
+		cache.Release(0);
+		cache.Release(1);
+		cache.Release(2);
+		CHECK(cache.Acquire(0, 0, 64) == NULL,
+		      "sfx cache: mismatched size returned data");
+		CHECK(cache.GetHits() == 0 && cache.GetMisses() == 3,
+		      "sfx cache: mismatched size changed counts hits=%u misses=%u",
+		      cache.GetHits(), cache.GetMisses());
+		const uint8_t *q3 = cache.Acquire(3, 384, 32);
+		CHECK(verifySfxCacheData(q3, 384, 32),
+		      "sfx cache: post-mismatch eviction returned wrong bytes");
+		CHECK(cache.GetEvictions() == 1 && cache.GetMisses() == 4,
+		      "sfx cache: post-mismatch evictions=%u misses=%u",
+		      cache.GetEvictions(), cache.GetMisses());
+		CHECK(cache.Acquire(0, 0, 32) == q0,
+		      "sfx cache: mismatch touch did not keep sample 0 resident "
+		      "(evictions=%u misses=%u)", cache.GetEvictions(),
+		      cache.GetMisses());
+		CHECK(cache.GetHits() == 1,
+		      "sfx cache: post-mismatch hit count=%u want 1",
+		      cache.GetHits());
+	}
+	fclose(file);
+	remove(SfxCacheTestPath);
+}
+
+static uint32_t
+sfxCacheNextRandom(uint32_t &state)
+{
+	state ^= state << 13;
+	state ^= state >> 17;
+	state ^= state << 5;
+	return state;
+}
+
+static void
+scenario_sfx_cache_lru_differential(void)
+{
+	CHECK(writeSfxCacheFixture(),
+	      "sfx cache differential: could not create fixture");
+	FILE *file = fopen(SfxCacheTestPath, "rb");
+	CHECK(file != 0, "sfx cache differential: could not open fixture");
+	if(file == 0){
+		remove(SfxCacheTestPath);
+		return;
+	}
+
+	const uint32_t sampleCount = 12;
+	const uint32_t budget = 192;
+	const uint32_t sizes[sampleCount] = {
+		32, 64, 32, 96, 32, 64, 16, 48, 32, 64, 16, 80
+	};
+	struct ReferenceEntry
+	{
+		bool resident;
+		uint32_t allocationSize;
+		uint32_t dataSize;
+		uint32_t offset;
+		uint32_t lastUse;
+		uint32_t pins;
+	};
+	ReferenceEntry reference[sampleCount] = {};
+	uint32_t referenceSerial = 0;
+	uint32_t referenceHits = 0;
+	uint32_t referenceMisses = 0;
+	uint32_t referenceEvictions = 0;
+	uint32_t referenceResident = 0;
+
+	auto referenceRelease = [&](uint32_t sample){
+		if(reference[sample].pins > 0)
+			reference[sample].pins--;
+	};
+	auto referenceEvict = [&]() -> bool {
+		int victim = -1;
+		uint32_t victimAge = 0;
+		for(uint32_t i = 0; i < sampleCount; i++){
+			ReferenceEntry &entry = reference[i];
+			if(!entry.resident || entry.pins != 0)
+				continue;
+			uint32_t age = referenceSerial - entry.lastUse;
+			if(victim < 0 || age > victimAge){
+				victim = (int)i;
+				victimAge = age;
+			}
+		}
+		if(victim < 0)
+			return false;
+		referenceResident -= reference[victim].allocationSize;
+		memset(&reference[victim], 0, sizeof(reference[victim]));
+		referenceEvictions++;
+		return true;
+	};
+	auto referenceAcquire = [&](uint32_t sample, uint32_t offset,
+	                            uint32_t size) -> bool {
+		if(sample >= sampleCount || size == 0)
+			return false;
+		ReferenceEntry &entry = reference[sample];
+		entry.lastUse = ++referenceSerial;
+		if(entry.resident){
+			if(entry.dataSize != size)
+				return false;
+			entry.pins++;
+			referenceHits++;
+			return true;
+		}
+		uint32_t allocationSize = (size + 31u) & ~31u;
+		if(allocationSize > budget)
+			return false;
+		while(referenceResident > budget - allocationSize)
+			if(!referenceEvict())
+				return false;
+		entry.resident = true;
+		entry.allocationSize = allocationSize;
+		entry.dataSize = size;
+		entry.offset = offset;
+		entry.pins = 1;
+		referenceResident += allocationSize;
+		referenceMisses++;
+		return true;
+	};
+
+	{
+		WiiSfxCache cache;
+		CHECK(cache.Initialise(file, sampleCount, budget),
+		      "sfx cache differential: initialise failed");
+		uint32_t randomState = 0x92C0FFEEu;
+		bool ok = true;
+		for(uint32_t op = 0; op < 600 && ok; op++){
+			uint32_t random = sfxCacheNextRandom(randomState);
+			bool acquire = (random & 1u) == 0;
+			uint32_t sample = (random >> 8) % sampleCount;
+			uint32_t offset = sample * 128u + ((random >> 16) % 32u);
+			uint32_t size = sizes[sample];
+			if(acquire){
+				const uint8_t *data = cache.Acquire(sample, offset, size);
+				bool expected = referenceAcquire(sample, offset, size);
+				if((data != 0) != expected){
+					CHECK(false, "sfx cache differential: op=%u sample=%u "
+					      "acquire=%d expected=%d", op, sample,
+					      data != 0 ? 1 : 0, expected ? 1 : 0);
+					ok = false;
+					break;
+				}
+				if(data != 0){
+					if(!verifySfxCacheData(data,
+					                       reference[sample].offset,
+					                       size)){
+						CHECK(false, "sfx cache differential: "
+						      "op=%u sample=%u wrong bytes", op,
+						      sample);
+						ok = false;
+						break;
+					}
+					if(((random >> 4) & 1u) != 0){
+						cache.Release(sample);
+						referenceRelease(sample);
+					}
+				}
+			}else{
+				cache.Release(sample);
+				referenceRelease(sample);
+			}
+			if(cache.GetHits() != referenceHits ||
+			   cache.GetMisses() != referenceMisses ||
+			   cache.GetEvictions() != referenceEvictions ||
+			   cache.GetResidentBytes() != referenceResident){
+				CHECK(false, "sfx cache differential: op=%u stats "
+				      "hits=%u/%u misses=%u/%u evictions=%u/%u "
+				      "resident=%u/%u", op, cache.GetHits(),
+				      referenceHits, cache.GetMisses(),
+				      referenceMisses, cache.GetEvictions(),
+				      referenceEvictions, cache.GetResidentBytes(),
+				      referenceResident);
+				ok = false;
+				break;
+			}
+		}
+		CHECK(ok, "sfx cache differential: sequence mismatch");
+		CHECK(cache.GetHits() > 0 && cache.GetMisses() > 0 &&
+		      cache.GetEvictions() > 0,
+		      "sfx cache differential: insufficient coverage hits=%u "
+		      "misses=%u evictions=%u", cache.GetHits(),
+		      cache.GetMisses(), cache.GetEvictions());
+		cache.Shutdown();
+		CHECK(cache.GetBudget() == 0 && cache.GetResidentBytes() == 0 &&
+		      cache.Acquire(0, 0, 32) == NULL,
+		      "sfx cache differential: shutdown did not clear cache");
+	}
+	fclose(file);
+	remove(SfxCacheTestPath);
+}
+
 int
 main(void)
 {
@@ -2483,6 +2861,8 @@ main(void)
 	scenario_save_slot_deletion_reporting();
 	scenario_save_slot_probe_header_validation();
 	scenario_save_slot_probe_month_validation();
+	scenario_sfx_cache_lru_order();
+	scenario_sfx_cache_lru_differential();
 	printf("wii_audio_streaming: %d checks, %d failures - %s\n", g_checks,
 	       g_fails, g_fails == 0 ? "all tests passed" : "FAILED");
 	return g_fails == 0 ? 0 : 1;

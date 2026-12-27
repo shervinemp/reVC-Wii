@@ -24,25 +24,32 @@ public:
 	uint32_t GetEvictions() const { return m_evictions; }
 
 private:
+	static constexpr uint32_t NoEntry = 0xFFFFFFFFu;
+
 	struct Entry
 	{
 		uint8_t *data;
 		uint32_t allocationSize;
 		uint32_t dataSize;
-		uint32_t lastUse;
 		uint32_t pins;
+		uint32_t prev;
+		uint32_t next;
 	};
 
+	void LinkMostRecent(uint32_t index);
+	void Unlink(uint32_t index);
+	void Touch(uint32_t index);
 	bool MakeRoom(uint32_t required);
 	bool EvictLeastRecentlyUsed();
-	void Evict(Entry &entry);
+	void Evict(uint32_t index);
 
 	FILE *m_file;
 	Entry *m_entries;
 	uint32_t m_sampleCount;
 	uint32_t m_budget;
 	uint32_t m_residentBytes;
-	uint32_t m_useSerial;
+	uint32_t m_lruHead;
+	uint32_t m_lruTail;
 	uint32_t m_hits;
 	uint32_t m_misses;
 	uint32_t m_evictions;

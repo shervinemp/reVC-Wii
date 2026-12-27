@@ -19,8 +19,8 @@ align32(uint32_t size)
 
 WiiSfxCache::WiiSfxCache()
  : m_file(NULL), m_entries(NULL), m_sampleCount(0), m_budget(0),
-	m_residentBytes(0), m_useSerial(0), m_hits(0), m_misses(0),
-	m_evictions(0)
+	m_residentBytes(0), m_lruHead(NoEntry), m_lruTail(NoEntry), m_hits(0),
+	m_misses(0), m_evictions(0)
 {
 }
 
@@ -59,10 +59,52 @@ WiiSfxCache::Shutdown()
 	m_sampleCount = 0;
 	m_budget = 0;
 	m_residentBytes = 0;
-	m_useSerial = 0;
+	m_lruHead = NoEntry;
+	m_lruTail = NoEntry;
 	m_hits = 0;
 	m_misses = 0;
 	m_evictions = 0;
+}
+
+/* Intrusive LRU list: m_lruHead is the oldest resident entry and m_lruTail
+ * the newest.  Acquisitions update order in O(1); eviction walks only past
+ * pinned entries instead of scanning the whole sample table on every miss. */
+void
+WiiSfxCache::LinkMostRecent(uint32_t index)
+{
+	Entry &entry = m_entries[index];
+	entry.prev = m_lruTail;
+	entry.next = NoEntry;
+	if(m_lruTail != NoEntry)
+		m_entries[m_lruTail].next = index;
+	else
+		m_lruHead = index;
+	m_lruTail = index;
+}
+
+void
+WiiSfxCache::Unlink(uint32_t index)
+{
+	Entry &entry = m_entries[index];
+	if(entry.prev != NoEntry)
+		m_entries[entry.prev].next = entry.next;
+	else
+		m_lruHead = entry.next;
+	if(entry.next != NoEntry)
+		m_entries[entry.next].prev = entry.prev;
+	else
+		m_lruTail = entry.prev;
+	entry.prev = NoEntry;
+	entry.next = NoEntry;
+}
+
+void
+WiiSfxCache::Touch(uint32_t index)
+{
+	if(m_lruTail == index)
+		return;
+	Unlink(index);
+	LinkMostRecent(index);
 }
 
 const uint8_t*
@@ -72,8 +114,8 @@ WiiSfxCache::Acquire(uint32_t sample, uint32_t offset, uint32_t size)
 		return NULL;
 
 	Entry &entry = m_entries[sample];
-	entry.lastUse = ++m_useSerial;
 	if(entry.data != NULL){
+		Touch(sample);
 		if(entry.dataSize != size)
 			return NULL;
 		entry.pins++;
@@ -101,6 +143,7 @@ WiiSfxCache::Acquire(uint32_t sample, uint32_t offset, uint32_t size)
 	entry.allocationSize = allocationSize;
 	entry.dataSize = size;
 	entry.pins = 1;
+	LinkMostRecent(sample);
 	m_residentBytes += allocationSize;
 	m_misses++;
 	return entry.data;
@@ -128,30 +171,26 @@ WiiSfxCache::MakeRoom(uint32_t required)
 bool
 WiiSfxCache::EvictLeastRecentlyUsed()
 {
-	Entry *victim = NULL;
-	uint32_t victimAge = 0;
-	for(uint32_t i = 0; i < m_sampleCount; i++){
+	for(uint32_t i = m_lruHead; i != NoEntry; i = m_entries[i].next){
 		Entry &entry = m_entries[i];
-		if(entry.data == NULL || entry.pins != 0)
-			continue;
-		uint32_t age = m_useSerial - entry.lastUse;
-		if(victim == NULL || age > victimAge){
-			victim = &entry;
-			victimAge = age;
+		if(entry.data != NULL && entry.pins == 0){
+			Evict(i);
+			return true;
 		}
 	}
-	if(victim == NULL)
-		return false;
-	Evict(*victim);
-	return true;
+	return false;
 }
 
 void
-WiiSfxCache::Evict(Entry &entry)
+WiiSfxCache::Evict(uint32_t index)
 {
+	Entry &entry = m_entries[index];
+	Unlink(index);
 	free(entry.data);
 	m_residentBytes -= entry.allocationSize;
 	memset(&entry, 0, sizeof(entry));
+	entry.prev = NoEntry;
+	entry.next = NoEntry;
 	m_evictions++;
 }
 
